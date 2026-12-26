@@ -100,7 +100,12 @@ fn phase2_rvas_and_offsets_are_non_icf_and_verified() {
     assert_eq!(p2.len(), 13);
     assert!(p2.iter().all(|(_, rva, _, _)| !rva.icf_shared));
     let all = all_gameplay_hook_targets();
-    assert_eq!(all.len(), 53);
+    assert_eq!(all.len(), 54);
+    assert_eq!(
+        rvas::proto::action_manager::GET_STANDING_MOVEMENT.rva,
+        0x82B300
+    );
+    assert!(!rvas::proto::action_manager::GET_STANDING_MOVEMENT.icf_shared);
     assert!(all.iter().all(|(_, rva, _, _)| !rva.icf_shared));
     assert_eq!(crate::game_sync::RVA_OPERABLE_CAN_EXECUTE.rva, 0x878EF0);
     assert!(!crate::game_sync::RVA_OPERABLE_CAN_EXECUTE.icf_shared);

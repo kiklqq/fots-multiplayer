@@ -154,7 +154,12 @@ fn all_targeted_rvas_and_offsets_are_non_icf_and_verified() {
     assert!(!rvas::proto::actor::GET_DISPLAY_NAME_A1.icf_shared);
 
     let targets = gameplay_hook_targets();
-    assert_eq!(targets.len(), 20);
+    assert_eq!(targets.len(), 21);
+    assert_eq!(
+        rvas::proto::action_manager::GET_STANDING_MOVEMENT.rva,
+        0x82B300
+    );
+    assert!(!rvas::proto::action_manager::GET_STANDING_MOVEMENT.icf_shared);
     assert!(targets
         .iter()
         .all(|(_, rva, _, _)| !rva.icf_shared && rva.rva != rvas::proto::actor::GET_NAME.rva));

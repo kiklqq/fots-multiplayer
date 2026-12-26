@@ -18,6 +18,9 @@ use crate::avatar::carry_math::{
 };
 use crate::avatar::devices::RVA_ITEM_GET_CONTENTS;
 use crate::avatar::hair::clone_unity_object;
+use crate::avatar::leash_walk::{
+    clear_local_leash_move_pull, compute_standing_leash_pull_vector, set_local_leash_move_pull,
+};
 use crate::avatar::peer_actions::{
     apply_peer_push, configure_cloned_operation_template, OFFSET_OPERABLE_CACHED_COMMANDS,
     OFFSET_OPERABLE_OPERATIONS, OFFSET_OPERABLE_OPERATIONS_ORIG, OFFSET_OP_TMPL_COMMAND,
@@ -685,6 +688,7 @@ unsafe fn destroy_visual_leash_obj(obj: VisualLeashObj) {
 /// Unity main thread only.
 pub unsafe fn clear_all_visual_leashes() {
     clear_world_tie_leash_cache();
+    clear_local_leash_move_pull();
     let removed: Vec<VisualLeashObj> = {
         let mut map = visual_leashes().lock().unwrap_or_else(|e| e.into_inner());
         map.drain().map(|(_, v)| v).collect()
@@ -783,6 +787,7 @@ pub unsafe fn tick_local_leashed_physics(
     dt_secs: f32,
 ) -> LeashTickResult {
     if !is_unity_object_alive(local_char) {
+        clear_local_leash_move_pull();
         return LeashTickResult::Slack;
     }
 
@@ -792,19 +797,28 @@ pub unsafe fn tick_local_leashed_physics(
     );
     if control_mode == 0 {
         let Some(tf) = Component::transform(local_char) else {
+            clear_local_leash_move_pull();
             return LeashTickResult::Slack;
         };
         let Some(cur_pos) = Transform::position(tf).map(NetVec3::from) else {
+            clear_local_leash_move_pull();
             return LeashTickResult::Slack;
         };
-        let (res, next_pos) =
-            compute_standing_leash_step(cur_pos, anchor_pos, max_length_m, gravity, dt_secs);
-        if let Some(next) = next_pos {
+        let (res, pull_vec, emergency_clamp) =
+            compute_standing_leash_pull_vector(cur_pos, anchor_pos, max_length_m, gravity, dt_secs);
+        if let Some((dir, strength)) = pull_vec {
+            set_local_leash_move_pull(dir, strength);
+        } else {
+            clear_local_leash_move_pull();
+        }
+        if let Some(clamped_pos) = emergency_clamp {
             let _guard = SuppressGuard::enter(SuppressCategory::Transforms);
-            let _ = Transform::set_position(tf, next.into());
+            let _ = Transform::set_position(tf, clamped_pos.into());
         }
         return res;
     }
+
+    clear_local_leash_move_pull();
 
     // Ragdoll / 0G mode: reuse clamped `carry_math` spring-damper on chest (fallback hip) RB.
     let rc = read_character_ragdoll(local_char);

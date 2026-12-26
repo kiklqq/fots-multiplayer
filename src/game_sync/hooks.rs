@@ -161,6 +161,7 @@ static ORIG_CHARACTER_ON_ENABLE: AtomicUsize = AtomicUsize::new(0);
 static ORIG_CHARACTER_REFRESH_PUPPET_ACTIVITY: AtomicUsize = AtomicUsize::new(0);
 static ORIG_TIME_SET_TIME_SCALE: AtomicUsize = AtomicUsize::new(0);
 static ORIG_PLAYER_MANAGER_SET_FAST_FORWARD: AtomicUsize = AtomicUsize::new(0);
+static ORIG_ACTION_MANAGER_GET_STANDING_MOVEMENT: AtomicUsize = AtomicUsize::new(0);
 
 // Use `extern "C-unwind"` for detours and trampolines so managed C++ SEH exceptions thrown
 // inside IL2CPP unwind transparently to `il2cpp_runtime_invoke`'s catch handler instead of aborting.
@@ -186,6 +187,12 @@ type FnCharacterExecuteFixedUpdate =
     unsafe extern "C-unwind" fn(*mut Il2CppObject, u8, *const MethodInfo);
 type FnCharacterRefreshPuppetActivity =
     unsafe extern "C-unwind" fn(*mut Il2CppObject, u8, f32, *const MethodInfo);
+type FnActionManagerGetStandingMovement =
+    unsafe extern "C-unwind" fn(
+        *mut fots_modloader_il2cpp::Vector3,
+        *mut Il2CppObject,
+        *const MethodInfo,
+    ) -> *mut fots_modloader_il2cpp::Vector3;
 
 unsafe fn record_door_toggle(this: *mut Il2CppObject, action: DoorAction) {
     if OUTBOUND_SYNC_ENABLED.load(Ordering::Acquire)
@@ -613,9 +620,37 @@ unsafe extern "C-unwind" fn detour_player_manager_set_fast_forward(
     }
 }
 
+/// Windows x64 `sret` detour on `Proto.ActionManager::GetStandingMovement()` (`0x82B300`, `#540`):
+/// injects camera-relative standing leash pull directly into the native movement input vector so
+/// walking / crouch-walking / bound-leg hopping animations and wall/door collision work natively.
+unsafe extern "C-unwind" fn detour_action_manager_get_standing_movement(
+    sret: *mut fots_modloader_il2cpp::Vector3,
+    this: *mut Il2CppObject,
+    method: *const MethodInfo,
+) -> *mut fots_modloader_il2cpp::Vector3 {
+    let orig_addr = ORIG_ACTION_MANAGER_GET_STANDING_MOVEMENT.load(Ordering::Acquire);
+    let ret = if orig_addr != 0 {
+        let orig: FnActionManagerGetStandingMovement = core::mem::transmute(orig_addr);
+        orig(sret, this, method)
+    } else {
+        if !sret.is_null() {
+            *sret = fots_modloader_il2cpp::Vector3 {
+                x: 0.0,
+                y: 0.0,
+                z: 0.0,
+            };
+        }
+        sret
+    };
+    if is_outbound_sync_enabled() && !ret.is_null() {
+        *ret = crate::avatar::modify_standing_movement_for_leash(*ret);
+    }
+    ret
+}
+
 pub(crate) type GameplayHookTarget = (&'static str, MethodRva, *mut c_void, &'static AtomicUsize);
 
-pub(crate) fn gameplay_hook_targets() -> [GameplayHookTarget; 20] {
+pub(crate) fn gameplay_hook_targets() -> [GameplayHookTarget; 21] {
     [
         (
             "Door::Unlock",
@@ -736,6 +771,12 @@ pub(crate) fn gameplay_hook_targets() -> [GameplayHookTarget; 20] {
             RVA_PLAYER_MANAGER_SET_FAST_FORWARD,
             detour_player_manager_set_fast_forward as *mut c_void,
             &ORIG_PLAYER_MANAGER_SET_FAST_FORWARD,
+        ),
+        (
+            "ActionManager::GetStandingMovement",
+            rvas::proto::action_manager::GET_STANDING_MOVEMENT,
+            detour_action_manager_get_standing_movement as *mut c_void,
+            &ORIG_ACTION_MANAGER_GET_STANDING_MOVEMENT,
         ),
     ]
 }

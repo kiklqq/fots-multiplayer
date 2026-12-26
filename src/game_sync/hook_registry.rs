@@ -16,7 +16,7 @@ use fots_modloader_sdk::hooks::HookGuard;
 use std::sync::atomic::Ordering;
 
 pub(crate) fn all_gameplay_hook_targets() -> Vec<GameplayHookTarget> {
-    let mut all = Vec::with_capacity(53);
+    let mut all = Vec::with_capacity(54);
     all.extend_from_slice(&gameplay_hook_targets());
     all.extend_from_slice(&phase2_hook_targets());
     all.extend_from_slice(&reaction_hook_targets());

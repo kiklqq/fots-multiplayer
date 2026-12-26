@@ -23,6 +23,7 @@ pub mod expressions;
 pub mod hair;
 pub mod head_look;
 pub mod leash;
+pub mod leash_walk;
 pub mod nicknames;
 pub mod peer_actions;
 pub mod pose;
@@ -151,6 +152,7 @@ pub use leash::{
     trigger_local_leash_yank, LeashTickResult, MP_CMD_LEASH, MP_CMD_TAKE_LEASH,
     MP_CMD_TIE_LEASH_HERE, MP_CMD_UNLEASH, MP_CMD_YANK_LEASH,
 };
+pub use leash_walk::*;
 pub use nicknames::NicknameOverrides;
 pub use peer_actions::*;
 pub use pose::{
