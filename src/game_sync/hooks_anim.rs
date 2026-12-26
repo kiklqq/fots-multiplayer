@@ -1103,14 +1103,12 @@ unsafe extern "C-unwind" fn detour_char_calculate_list_of_operations(
     operation_templates: *mut Il2CppObject,
     method: *const MethodInfo,
 ) -> *mut Il2CppObject {
-    if is_outbound_sync_enabled() && is_local_player_ptr(this) && is_unity_object_alive(operable) {
-        if is_protected_avatar_ptr(operable) {
-            crate::avatar::refresh_equip_held_submenu_for_clone(this, operable);
-        } else if operable != this
-            && crate::game_sync::peer_ops_state::local_held_leash_target_peer() != 0
-        {
-            crate::avatar::ensure_world_operable_tie_leash_op(operable);
-        }
+    if is_outbound_sync_enabled() && is_local_player_ptr(this) {
+        crate::game_sync::sit_melee::prepare_root_wheel_operations(
+            this,
+            operable,
+            operation_templates,
+        );
     }
     let orig_addr = ORIG_CHAR_CALCULATE_LIST_OF_OPERATIONS.load(Ordering::Acquire);
     if orig_addr != 0 {

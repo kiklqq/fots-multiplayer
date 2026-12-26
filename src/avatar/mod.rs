@@ -104,11 +104,7 @@ pub use devices::{
     InjectorTickOutput, MP_CMD_INJECT_APHRODISIAC, MP_CMD_INJECT_SEDATIVE, MP_CMD_INJECT_STIMULANT,
     MP_CMD_PAIR_REMOTE,
 };
-pub use equip_submenu::{
-    filter_and_dedup_wear_options, format_equip_submenu_root_label,
-    is_excluded_device_wearable_name, refresh_equip_held_submenu_for_clone, WearOptionSpec,
-    EQUIP_SUBMENU_POOL_SIZE, MP_CMD_EQUIP_HELD_OPT, OFFSET_OP_TMPL_ICON,
-};
+pub use equip_submenu::*;
 pub use expressions::{
     resolve_expression_descriptor, ExpressionPhase, ExpressionSlot, ExpressionStepOutput,
     ExpressionTrack, RemoteExpressionPlayer, ResolvedExpressionDesc,

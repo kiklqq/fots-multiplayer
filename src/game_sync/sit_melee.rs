@@ -465,3 +465,25 @@ pub(crate) unsafe fn is_excluded_device_wearable_item(item: *mut Il2CppObject) -
     crate::avatar::is_excluded_device_wearable_name(&prefab)
         || crate::avatar::is_excluded_device_wearable_name(&obj_name)
 }
+
+/// Prepare dynamic MP ActionWheel templates on root wheel open (`override_templates.is_null()`).
+///
+/// Skipping rebuild when `!override_templates.is_null()` preserves `parentTemplate.children`
+/// pointers sitting on `actionWheel.stack` while drilling into multi-level submenus (`#524`/`#525`).
+///
+/// # Safety
+/// Must be called on the Unity main thread inside `Character::CalculateListOfOperations`.
+pub(crate) unsafe fn prepare_root_wheel_operations(
+    local_char: *mut Il2CppObject,
+    operable: *mut Il2CppObject,
+    override_templates: *mut Il2CppObject,
+) {
+    if !override_templates.is_null() || !is_unity_object_alive(operable) {
+        return;
+    }
+    if crate::avatar::is_protected_avatar_ptr(operable) {
+        crate::avatar::refresh_equip_held_submenu_for_clone(local_char, operable);
+    } else if operable != local_char && local_held_leash_target_peer() != 0 {
+        crate::avatar::ensure_world_operable_tie_leash_op(operable);
+    }
+}
