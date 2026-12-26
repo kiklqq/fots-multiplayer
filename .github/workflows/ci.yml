@@ -1,0 +1,18 @@
+name: CI
+
+on:
+  push:
+    branches: [develop, prod]
+  pull_request:
+    branches: [develop, prod]
+
+jobs:
+  ci:
+    permissions:
+      contents: write
+    uses: kiklqq/fots-modloader/.github/workflows/rust-ci.yml@prod
+    with:
+      artifacts: "target/release/multiplayer.dll"
+      artifact_name: fots-multiplayer-win64
+      bun_dir: relay
+      publish_release: ${{ github.event_name == 'push' && github.ref == 'refs/heads/prod' }}

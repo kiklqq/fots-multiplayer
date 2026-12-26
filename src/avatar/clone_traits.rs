@@ -1,0 +1,204 @@
+//! Cloned dummy `Proto.CharacterModel` trait resting/freezing (calm breathing) and cloned
+//! non-hair worn-item stripping so remote `PeerBody(peer_id)` clothes attach with zero duplicates.
+
+use crate::avatar::clone_guards::{
+    clear_item_persistence_flags, neutralize_nested_contents_recursive,
+};
+use crate::game_sync::{
+    METHOD_ITEM_DO_DESTROY, METHOD_ITEM_REMOVE_ITEM, METHOD_OBJECT_DESTROY, TYPE_SYSTEM_STRING,
+};
+use crate::suppress::{SuppressCategory, SuppressGuard};
+use fots_modloader_il2cpp::{Il2CppApi, Il2CppObject};
+use fots_modloader_sdk::generated::offsets;
+use fots_modloader_sdk::il2cpp::{read_field, resolve_class, write_value_field, Il2CppList};
+use fots_modloader_sdk::il2cpp_args;
+use fots_modloader_sdk::unity::{is_unity_object_alive, Component};
+use std::collections::HashSet;
+
+/// Verified `Proto.CharacterModel.allowChangingSkinMaterials` offset (`+0x35`, `dump.cs`).
+pub const OFFSET_CHARACTER_MODEL_ALLOW_CHANGING_SKIN_MATERIALS: usize = 0x35;
+
+/// Verified `Proto.Trait` field offsets (`dump.cs` TypeDefIndex 2783).
+pub const OFFSET_TRAIT_VALUE: usize = 0x20;
+pub const OFFSET_TRAIT_PREVIOUS_VALUE: usize = 0x24;
+pub const OFFSET_TRAIT_FROZEN: usize = 0x50;
+
+/// Verified `(offset, rested_value)` pairs for all 14 `Proto.Trait` fields on `Proto.CharacterModel`.
+/// Setting `stamina = 1.0` and `pleasure/orgasm/afterglow/wetness/oil/sweat = 0.0` (with
+/// `frozen = 1`) guarantees `GetBreathingSpeed()` and `GetBreathingStrength()` stay calmly rested.
+pub const CHARACTER_MODEL_RESTED_TRAITS: &[(usize, f32)] = &[
+    (0x50, 1.0),  // health
+    (0x68, 1.0),  // willpower
+    (0x70, 1.0),  // comfort
+    (0x88, 1.0),  // stamina
+    (0xA0, 1.0),  // focus
+    (0xD0, 0.0),  // desire
+    (0xD8, 0.0),  // pleasure
+    (0xE0, 0.0),  // orgasm
+    (0xE8, 0.0),  // afterglow
+    (0xF0, 0.5),  // temperature (normal = 0.5)
+    (0xF8, 1.0),  // balance
+    (0x100, 0.0), // wetness
+    (0x108, 0.0), // oil
+    (0x110, 0.0), // sweat
+];
+
+/// Returns `true` if a cloned item in a remote dummy avatar's `Item.contents` should be stripped
+/// so the remote peer's authoritative `PeerBody(peer_id)` clothes & restraints can attach cleanly
+/// with zero duplicates.
+///
+/// Visible/equipment items (`displayed_on_screen == true`: clothes, underwear, footwear,
+/// restraints, keys, inventory) are ALWAYS stripped; hidden attachments (`displayed_on_screen ==
+/// false`: hair, eyebrows, eyelashes, internal body sub-meshes) are preserved here (and swapped
+/// by `skin::apply_dummy_skin_and_appearance`).
+#[inline]
+pub const fn should_strip_cloned_dummy_item(displayed_on_screen: bool) -> bool {
+    displayed_on_screen
+}
+
+/// Set a single `Proto.Trait` instance to `target_value` and freeze natural variation so it never
+/// drifts on a cloned dummy avatar.
+///
+/// # Safety
+/// `trait_ptr` must be null or point to a valid writable `Proto.Trait` (at least `0x54` bytes).
+pub unsafe fn set_trait_rested_and_frozen(trait_ptr: *mut Il2CppObject, target_value: f32) {
+    if trait_ptr.is_null() {
+        return;
+    }
+    write_value_field::<f32>(trait_ptr, OFFSET_TRAIT_VALUE, target_value);
+    write_value_field::<f32>(trait_ptr, OFFSET_TRAIT_PREVIOUS_VALUE, target_value);
+    write_value_field::<u8>(trait_ptr, OFFSET_TRAIT_FROZEN, 1);
+}
+
+/// Reset and freeze all 14 `Proto.Trait` fields on `clone_model` to calm, rested defaults so
+/// `CharacterModel::GetBreathingSpeed()` / `GetBreathingStrength()` never report 100% exhaustion.
+///
+/// Refuses to touch `clone_model` if it aliases `local_model`.
+///
+/// # Safety
+/// Must be called on the Unity main thread (or with valid aligned test buffers).
+pub unsafe fn reset_cloned_model_traits_to_rested(
+    clone_model: *mut Il2CppObject,
+    local_model: *mut Il2CppObject,
+) -> usize {
+    if clone_model.is_null() || (!local_model.is_null() && clone_model == local_model) {
+        return 0;
+    }
+    let mut updated = 0usize;
+    for &(off, val) in CHARACTER_MODEL_RESTED_TRAITS {
+        let trait_ptr: *mut Il2CppObject = read_field(clone_model, off);
+        if !trait_ptr.is_null() {
+            set_trait_rested_and_frozen(trait_ptr, val);
+            updated += 1;
+        }
+    }
+    updated
+}
+
+unsafe fn collect_item_ptrs_recursive(container: *mut Il2CppObject, out: &mut HashSet<usize>) {
+    if !is_unity_object_alive(container) {
+        return;
+    }
+    let contents_ptr: *mut Il2CppObject =
+        read_field(container, offsets::proto::item::instance::CONTENTS);
+    let Some(list) = Il2CppList::<*mut Il2CppObject>::from_raw(contents_ptr) else {
+        return;
+    };
+    for &item in list.as_slice() {
+        if is_unity_object_alive(item) && out.insert(item as usize) {
+            collect_item_ptrs_recursive(item, out);
+        }
+    }
+}
+
+/// Allocate a 0-length managed `System.String[]` for `Proto.Item::RemoveItem` calls.
+///
+/// # Safety
+/// Must be called on the Unity main thread after `il2cpp_init`.
+pub(crate) unsafe fn allocate_empty_string_array() -> *mut Il2CppObject {
+    Il2CppApi::get()
+        .and_then(|api| {
+            resolve_class(TYPE_SYSTEM_STRING)
+                .ok()
+                .map(|cls| (api.il2cpp_array_new)(cls, 0))
+        })
+        .unwrap_or(core::ptr::null_mut())
+}
+
+/// Neutralize persistence flags on `item`, detach it from `owner` via `Item::RemoveItem`, and
+/// destroy both the managed `Item` (`DoDestroy`) and its `GameObject` (`Object::Destroy`).
+///
+/// # Safety
+/// Must be called on the Unity main thread under `SuppressCategory::Items`.
+pub(crate) unsafe fn remove_and_destroy_item(
+    owner: *mut Il2CppObject,
+    item: *mut Il2CppObject,
+    empty_str_arr: *mut Il2CppObject,
+) {
+    clear_item_persistence_flags(item);
+    let _ = METHOD_ITEM_REMOVE_ITEM.invoke_instance(owner, &mut il2cpp_args![item, empty_str_arr]);
+    let _ = METHOD_ITEM_DO_DESTROY.invoke_instance(item, &mut []);
+    if let Some(go) = Component::game_object(item) {
+        let _ = METHOD_OBJECT_DESTROY.invoke_static(&mut il2cpp_args![go]);
+    }
+}
+
+/// Remove and destroy all cloned non-hair worn/inventory items (`displayedOnScreen != 0`) from
+/// `clone_char` under `SuppressCategory::Items` so the remote peer's authoritative
+/// `PeerBody(peer_id)` clothes and restraints attach cleanly without duplicates.
+///
+/// Defensively collects all of `local_char`'s item pointers first and refuses to touch any
+/// aliased item pointer.
+///
+/// # Safety
+/// Must be called on the Unity main thread with live, distinct `clone_char` and `local_char`.
+pub(crate) unsafe fn strip_cloned_non_hair_items(
+    clone_char: *mut Il2CppObject,
+    local_char: *mut Il2CppObject,
+) -> usize {
+    if !is_unity_object_alive(clone_char) || (!local_char.is_null() && clone_char == local_char) {
+        return 0;
+    }
+    let _items_guard = SuppressGuard::enter(SuppressCategory::Items);
+
+    let mut local_items = HashSet::new();
+    if is_unity_object_alive(local_char) {
+        collect_item_ptrs_recursive(local_char, &mut local_items);
+    }
+
+    let mut to_strip: Vec<*mut Il2CppObject> = Vec::new();
+    let contents_ptr: *mut Il2CppObject =
+        read_field(clone_char, offsets::proto::item::instance::CONTENTS);
+    if let Some(list) = Il2CppList::<*mut Il2CppObject>::from_raw(contents_ptr) {
+        for &item in list.as_slice() {
+            if !is_unity_object_alive(item) || local_items.contains(&(item as usize)) {
+                continue;
+            }
+            let displayed: u8 =
+                read_field(item, offsets::proto::item::instance::DISPLAYED_ON_SCREEN);
+            if should_strip_cloned_dummy_item(displayed != 0) {
+                to_strip.push(item);
+            }
+        }
+    }
+
+    if to_strip.is_empty() {
+        return 0;
+    }
+
+    let empty_str_arr = allocate_empty_string_array();
+
+    let mut stripped = 0usize;
+    for item in to_strip {
+        if !is_unity_object_alive(item) || local_items.contains(&(item as usize)) {
+            continue;
+        }
+        let mut visited = HashSet::new();
+        visited.insert(item as usize);
+        let _ = neutralize_nested_contents_recursive(item, &mut visited);
+        remove_and_destroy_item(clone_char, item, empty_str_arr);
+        stripped += 1;
+    }
+
+    stripped
+}

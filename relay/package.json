@@ -1,0 +1,16 @@
+{
+  "name": "fots-relay",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Standalone zero-game-logic Discovery + 12-byte Opaque UDP Relay Server with Automatic Host Migration for Flight of the Swallow Multiplayer",
+  "scripts": {
+    "start": "bun run src/index.ts",
+    "dev": "bun --watch run src/index.ts",
+    "test": "bun test",
+    "typecheck": "bun x tsc --noEmit"
+  },
+  "devDependencies": {
+    "@types/bun": "latest"
+  }
+}

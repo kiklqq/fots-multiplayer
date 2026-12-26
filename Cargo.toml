@@ -1,0 +1,24 @@
+[package]
+name = "fots-multiplayer"
+version = "0.0.1"
+edition = "2021"
+license = "MIT"
+authors = ["kiklqq"]
+description = "Multiplayer co-op mod for Flight of the Swallow (Renet2 UDP / Relay, entity & ragdoll sync, carry, RP chat)"
+
+[lib]
+name = "multiplayer"
+crate-type = ["cdylib"]
+
+[dependencies]
+crossbeam-channel = "0.5"
+flate2 = "1"
+fots-modloader-abi = { git = "https://github.com/kiklqq/fots-modloader" }
+fots-modloader-il2cpp = { git = "https://github.com/kiklqq/fots-modloader" }
+fots-modloader-sdk = { git = "https://github.com/kiklqq/fots-modloader" }
+postcard = { version = "1", features = ["alloc"] }
+renet2 = "1"
+renet2_netcode = "1"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+ureq = { version = "3", default-features = false, features = ["native-tls", "json"] }
