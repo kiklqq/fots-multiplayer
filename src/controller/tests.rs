@@ -855,6 +855,7 @@ fn client_spawner_spawn_and_drop_normalize_prefab_track_loose_samples_and_sync_t
     let drop_pos = NetVec3::new(4.1, -149.9, 6.8);
     client.handle_local_phase2_event(LocalGameEvent::ItemOwnerChanged {
         item_guid: guid,
+        old_owner_ptr: 0,
         target_ptr: 0,
         target_guid: None,
         params: Vec::new(),

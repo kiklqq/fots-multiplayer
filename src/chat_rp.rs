@@ -945,6 +945,156 @@ pub fn filter_incoming_rp_chat(
     }
 }
 
+/// Automatic player-to-player interaction kinds rendered as proximity `/me` RP chat actions (`#415`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum AutoRpInteraction<'a> {
+    PutOnItem { item: &'a str, target: &'a str },
+    RemoveItem { item: &'a str, target: &'a str },
+    LockItem { item: &'a str, target: &'a str },
+    UnlockItem { item: &'a str, target: &'a str },
+    SearchGear { target: &'a str },
+    HelpUp { target: &'a str },
+    Push { target: &'a str },
+    CarryShoulder { target: &'a str },
+    CarryFront { target: &'a str },
+    PutDown { target: &'a str },
+    AttachTether { target: &'a str },
+    DetachTether { target: &'a str },
+}
+
+/// Clean a Unity prefab / object name into a readable RP item label (`#415`), stripping `(Clone)` /
+/// `(Instance)` / `_worn` / trailing numeric variant suffixes and splitting `CamelCase` / `_`.
+pub fn clean_rp_item_display_name(raw: &str) -> String {
+    let mut s = raw.trim().to_string();
+    loop {
+        let lower = s.to_ascii_lowercase();
+        if let Some(prefix) = lower
+            .strip_suffix("(clone)")
+            .or_else(|| lower.strip_suffix("(instance)"))
+            .or_else(|| lower.strip_suffix("_clone"))
+            .or_else(|| lower.strip_suffix(" worn"))
+            .or_else(|| lower.strip_suffix("_worn"))
+        {
+            s.truncate(prefix.len());
+            s = s
+                .trim_end_matches(|c: char| c.is_whitespace() || c == '_' || c == '-')
+                .to_string();
+        } else {
+            break;
+        }
+    }
+    let replaced = s.replace('_', " ");
+    let mut spaced = String::with_capacity(replaced.len() + 8);
+    let mut prev: Option<char> = None;
+    for ch in replaced.chars() {
+        if let Some(p) = prev {
+            if p.is_ascii_lowercase() && ch.is_ascii_uppercase() {
+                spaced.push(' ');
+            }
+        }
+        spaced.push(ch);
+        prev = Some(ch);
+    }
+    // Trim trailing internal numeric variant tokens like "01" if preceded by a word.
+    let mut words: Vec<&str> = spaced.split_whitespace().collect();
+    if words.len() > 1
+        && words
+            .last()
+            .is_some_and(|w| w.bytes().all(|b| b.is_ascii_digit()))
+    {
+        words.pop();
+    }
+    let cleaned = words.join(" ");
+    if cleaned.is_empty() {
+        "an item".to_string()
+    } else {
+        cleaned
+    }
+}
+
+/// Format an automatic player-to-player interaction as a standard lavender `/me` RP line (`#415`).
+pub fn format_auto_rp_action(actor: &str, action: AutoRpInteraction<'_>) -> String {
+    let actor_clean = {
+        let t = actor.trim();
+        if t.is_empty() {
+            "Someone"
+        } else {
+            t
+        }
+    };
+    fn clean_target(t: &str) -> &str {
+        let trimmed = t.trim();
+        if trimmed.is_empty() {
+            "someone"
+        } else {
+            trimmed
+        }
+    }
+    match action {
+        AutoRpInteraction::PutOnItem { item, target } => {
+            let item_name = clean_rp_item_display_name(item);
+            format!(
+                "* {actor_clean} puts {item_name} on {}.",
+                clean_target(target)
+            )
+        }
+        AutoRpInteraction::RemoveItem { item, target } => {
+            let item_name = clean_rp_item_display_name(item);
+            format!(
+                "* {actor_clean} removes {item_name} from {}.",
+                clean_target(target)
+            )
+        }
+        AutoRpInteraction::LockItem { item, target } => {
+            let item_name = clean_rp_item_display_name(item);
+            format!(
+                "* {actor_clean} locks {item_name} on {}.",
+                clean_target(target)
+            )
+        }
+        AutoRpInteraction::UnlockItem { item, target } => {
+            let item_name = clean_rp_item_display_name(item);
+            format!(
+                "* {actor_clean} unlocks {item_name} on {}.",
+                clean_target(target)
+            )
+        }
+        AutoRpInteraction::SearchGear { target } => {
+            format!("* {actor_clean} searches {}'s gear.", clean_target(target))
+        }
+        AutoRpInteraction::HelpUp { target } => {
+            format!("* {actor_clean} helps {} up.", clean_target(target))
+        }
+        AutoRpInteraction::Push { target } => {
+            format!("* {actor_clean} pushes {}.", clean_target(target))
+        }
+        AutoRpInteraction::CarryShoulder { target } => {
+            format!(
+                "* {actor_clean} lifts {} onto a shoulder.",
+                clean_target(target)
+            )
+        }
+        AutoRpInteraction::CarryFront { target } => {
+            format!("* {actor_clean} picks {} up.", clean_target(target))
+        }
+        AutoRpInteraction::PutDown { target } => {
+            format!("* {actor_clean} puts {} down.", clean_target(target))
+        }
+        AutoRpInteraction::AttachTether { target } => {
+            format!(
+                "* {actor_clean} attaches a tether to {}.",
+                clean_target(target)
+            )
+        }
+        AutoRpInteraction::DetachTether { target } => {
+            format!(
+                "* {actor_clean} detaches a tether from {}.",
+                clean_target(target)
+            )
+        }
+    }
+}
+
 #[cfg(test)]
 #[path = "chat_rp_tests.rs"]
 mod tests;

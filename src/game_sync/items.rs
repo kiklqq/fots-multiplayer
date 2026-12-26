@@ -7,15 +7,15 @@
 use crate::avatar::{is_unity_object_alive, RemoteAvatarRegistry};
 use crate::game_sync::il2cpp_ops::{
     get_component_game_object, get_component_transform, get_rigidbody_velocity,
-    get_transform_position, get_transform_rotation, read_local_character, set_game_object_active,
-    set_transform_position, set_transform_rotation,
+    get_transform_parent, get_transform_position, get_transform_rotation, read_local_character,
+    set_game_object_active, set_transform_position, set_transform_rotation,
 };
 pub use crate::game_sync::items_prefab::{
     canonical_item_key, normalize_prefab_name, prefab_names_match, read_canonical_prefab_name,
     resolve_live_drop_pose, resolve_live_spawn_state, LiveSpawnState,
 };
 use crate::game_sync::items_prefab::{find_item_template_by_prefab, read_item_prefab_field};
-use crate::game_sync::methods::METHOD_GAME_OBJECT_GET_COMPONENT;
+use crate::game_sync::methods::{CachedMethod, METHOD_GAME_OBJECT_GET_COMPONENT};
 use crate::game_sync::methods_items::{
     build_managed_string_array, game_object_scene_handle, lookup_actor_by_guid,
     stamp_canonical_guid, METHOD_BLEND_SHAPES_REBUILD, METHOD_CHARACTER_REFRESH_POSTURES,
@@ -54,11 +54,15 @@ const OFFSET_GUID_COMPONENT_GUID: usize = 0x18;
 /// Offset of `GuidComponent.serializedGuid` (`[SerializeField] private byte[]`, verified `dump.cs` L50021).
 const OFFSET_GUID_COMPONENT_SERIALIZED_GUID: usize = 0x28;
 
-/// Verified `Proto.Item` / `Proto.Attachment` / `Proto.Character` offsets (`dump.cs`).
+/// Verified `Proto.Item` / `Proto.Attachment` / `Proto.ItemLock` / `Proto.Character` offsets (`dump.cs`).
+pub const OFFSET_ITEM_ATTACHMENT: usize = 0x440;
 pub const OFFSET_ITEM_CONTAINED_ATTACHMENTS: usize = 0x448;
 pub const OFFSET_ITEM_BODY_OVERRIDE_ATTACHMENTS: usize = 0x450;
 pub const OFFSET_ATTACHMENT_ACTIVE: usize = 0x10;
 pub const OFFSET_ATTACHMENT_ITEM: usize = 0x18;
+pub const OFFSET_ATTACHMENT_FORMS: usize = 0x38;
+pub const OFFSET_ITEM_LOCK_OBJECTS_WHEN_LOCKED: usize = 0x60;
+pub const OFFSET_ITEM_LOCK_OBJECTS_WHEN_UNLOCKED: usize = 0x68;
 pub const OFFSET_CHARACTER_STANCE: usize = 0x660;
 pub const OFFSET_CHARACTER_CURRENT_RESTRAINT: usize = 0x670;
 pub const OFFSET_CHARACTER_BLEND_SHAPES_CONTROLLER: usize = 0x840;
@@ -67,6 +71,90 @@ pub const OFFSET_BLEND_SHAPES_SMR_BODY: usize = 0x50;
 pub const OFFSET_CHARACTER_MODEL_BODY: usize = 0x28;
 /// `Proto.BodyOverrideZone.Arms = 3`.
 pub const BODY_OVERRIDE_ZONE_ARMS: usize = 3;
+
+static METHOD_GAME_OBJECT_GET_TRANSFORM: CachedMethod = CachedMethod::new(
+    types::unity_engine::GAME_OBJECT,
+    b"get_transform\0",
+    0,
+    "UnityEngine.GameObject::get_transform",
+);
+
+/// Pure predicate for `#406`/`#412` §1: returns `true` when a `GameObject` listed in
+/// `ItemLock.objectsToShowWhenLocked/Unlocked` stayed parented directly under the worn item's
+/// root `Transform` (never re-parented onto the wearer's skeleton) AND is absent from the active
+/// `Attachment.forms` list (e.g., `Armbinder`'s 4 legacy `(unused)` ceiling padlocks).
+#[inline]
+pub fn should_hide_orphaned_lock_go(
+    go_tf: usize,
+    go_parent_tf: usize,
+    item_tf: usize,
+    active_form_tfs: &[usize],
+) -> bool {
+    go_tf != 0 && item_tf != 0 && go_parent_tf == item_tf && !active_form_tfs.contains(&go_tf)
+}
+
+/// Deactivate orphaned static `ItemLock` visual `GameObject`s (e.g., `Armbinder`'s 4 unused
+/// ceiling padlocks left inside `objectsToShowWhenLocked +0x60`) on an actively attached item
+/// while leaving all real rigged/attached forms untouched (`#406`/`#412` §1).
+///
+/// # Safety
+/// Must be called on the Unity main thread after `il2cpp_init`.
+pub unsafe fn hide_orphaned_locked_forms(item: *mut Il2CppObject) -> usize {
+    if Il2CppApi::get().is_none() || !is_unity_object_alive(item) {
+        return 0;
+    }
+    let att: *mut Il2CppObject = read_field(item, OFFSET_ITEM_ATTACHMENT);
+    if att.is_null() || read_field::<u8>(att, OFFSET_ATTACHMENT_ACTIVE) == 0 {
+        return 0;
+    }
+    let Some(item_tf) = get_component_transform(item) else {
+        return 0;
+    };
+    let Some(lock_comp) = find_item_component(item, types::proto::ITEM_LOCK) else {
+        return 0;
+    };
+    let forms_ptr: *mut Il2CppObject = read_field(att, OFFSET_ATTACHMENT_FORMS);
+    let mut active_form_tfs: Vec<usize> = Vec::new();
+    if let Some(forms) = Il2CppList::<*mut Il2CppObject>::from_raw(forms_ptr) {
+        for &tf in forms.as_slice() {
+            if !tf.is_null() {
+                active_form_tfs.push(tf as usize);
+            }
+        }
+    }
+    let mut hidden = 0usize;
+    for list_off in [
+        OFFSET_ITEM_LOCK_OBJECTS_WHEN_LOCKED,
+        OFFSET_ITEM_LOCK_OBJECTS_WHEN_UNLOCKED,
+    ] {
+        let list_ptr: *mut Il2CppObject = read_field(lock_comp, list_off);
+        let Some(gos) = Il2CppList::<*mut Il2CppObject>::from_raw(list_ptr) else {
+            continue;
+        };
+        for &go in gos.as_slice() {
+            if !is_unity_object_alive(go) {
+                continue;
+            }
+            let Ok(go_tf) = METHOD_GAME_OBJECT_GET_TRANSFORM.invoke_instance(go, &mut []) else {
+                continue;
+            };
+            if !is_unity_object_alive(go_tf) {
+                continue;
+            }
+            let parent_tf = get_transform_parent(go_tf).map_or(0, |p| p as usize);
+            if should_hide_orphaned_lock_go(
+                go_tf as usize,
+                parent_tf,
+                item_tf as usize,
+                &active_form_tfs,
+            ) && set_game_object_active(go, false).is_ok()
+            {
+                hidden += 1;
+            }
+        }
+    }
+    hidden
+}
 
 /// RAII guard that temporarily nulls `GuidComponent.{guid, serializedGuid}` and worn-state
 /// references on a template `Proto.Item` during cloning so `OnBeforeSerialize` never repopulates a
@@ -840,6 +928,9 @@ impl SceneSyncBridge {
             // Keep worn items on DontDestroyOnLoad remote clones immune to additive deck unloads (#400).
             let _ = crate::avatar::mark_item_scene_independent(active_item);
         }
+        if data.target != TargetRef::None && is_unity_object_alive(active_item) {
+            let _ = hide_orphaned_locked_forms(active_item);
+        }
 
         if data.target == TargetRef::None && is_unity_object_alive(active_item) {
             let _t_guard = SuppressGuard::enter(SuppressCategory::Transforms);
@@ -904,6 +995,7 @@ impl SceneSyncBridge {
             .invoke_instance(lock_comp, &mut params)
             .is_ok()
         {
+            let _ = hide_orphaned_locked_forms(item);
             ApplyEntityResult::Applied
         } else {
             ApplyEntityResult::Failed

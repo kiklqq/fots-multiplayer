@@ -987,6 +987,9 @@ unsafe extern "C-unwind" fn detour_char_execute_operation(
                         .invoke_instance(local_char, &mut args)
                         .is_ok()
                     {
+                        push_local_event(LocalGameEvent::PeerInventoryOpened {
+                            target_char_ptr: this as usize,
+                        });
                         OPERATION_STATE_SUCCESS
                     } else {
                         OPERATION_STATE_FAILURE

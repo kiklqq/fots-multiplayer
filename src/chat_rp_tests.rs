@@ -443,3 +443,87 @@ fn overhead_bubble_speaker_omits_peer_own_name_and_keeps_distinct_speaker() {
     );
     assert_eq!(resolve_overhead_bubble_speaker("Intercom", ""), "Intercom");
 }
+
+#[test]
+fn auto_rp_peer_interactions_clean_item_names_and_format_emote_lines() {
+    assert_eq!(clean_rp_item_display_name("Armbinder(Clone)"), "Armbinder");
+    assert_eq!(
+        clean_rp_item_display_name("BodyHarness_01 (Clone)"),
+        "Body Harness"
+    );
+    assert_eq!(
+        clean_rp_item_display_name("Leather_Cuffs_worn"),
+        "Leather Cuffs"
+    );
+    assert_eq!(clean_rp_item_display_name("  "), "an item");
+
+    let cases = [
+        (
+            AutoRpInteraction::PutOnItem {
+                item: "BallGag(Clone)",
+                target: "Kate",
+            },
+            "* Alice puts Ball Gag on Kate.",
+        ),
+        (
+            AutoRpInteraction::RemoveItem {
+                item: "Armbinder(Clone)",
+                target: "Kate",
+            },
+            "* Alice removes Armbinder from Kate.",
+        ),
+        (
+            AutoRpInteraction::LockItem {
+                item: "Armbinder",
+                target: "Kate",
+            },
+            "* Alice locks Armbinder on Kate.",
+        ),
+        (
+            AutoRpInteraction::UnlockItem {
+                item: "Armbinder",
+                target: "Kate",
+            },
+            "* Alice unlocks Armbinder on Kate.",
+        ),
+        (
+            AutoRpInteraction::SearchGear { target: "Kate" },
+            "* Alice searches Kate's gear.",
+        ),
+        (
+            AutoRpInteraction::HelpUp { target: "Kate" },
+            "* Alice helps Kate up.",
+        ),
+        (
+            AutoRpInteraction::Push { target: "Kate" },
+            "* Alice pushes Kate.",
+        ),
+        (
+            AutoRpInteraction::CarryShoulder { target: "Kate" },
+            "* Alice lifts Kate onto a shoulder.",
+        ),
+        (
+            AutoRpInteraction::CarryFront { target: "Kate" },
+            "* Alice picks Kate up.",
+        ),
+        (
+            AutoRpInteraction::PutDown { target: "Kate" },
+            "* Alice puts Kate down.",
+        ),
+        (
+            AutoRpInteraction::AttachTether { target: "Kate" },
+            "* Alice attaches a tether to Kate.",
+        ),
+        (
+            AutoRpInteraction::DetachTether { target: "Kate" },
+            "* Alice detaches a tether from Kate.",
+        ),
+    ];
+    for (action, expected) in cases {
+        let line = format_auto_rp_action("Alice", action);
+        assert_eq!(line, expected);
+        assert_eq!(classify_rp_line(&line), (RpLineKind::Emote, RGB_EMOTE));
+        assert_eq!(rp_line_max_range_m(&line), Some(SAY_MAX_RANGE_M));
+        assert!(is_preformatted_rp_line(&line));
+    }
+}

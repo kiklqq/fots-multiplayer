@@ -4,9 +4,10 @@ use crate::avatar::{
     apply_character_preset_and_appearance, compute_right_offset_spawn,
     enumerate_available_character_names, peer_id_for_avatar_ptr, read_local_character_splats,
     read_local_character_vitals, read_world_ready_flags, remove_local_carrier_attachment,
-    resolve_character_carry_anchor, set_remote_carrier_attachment, tick_local_carried_physics,
-    tick_pending_peer_push,
+    resolve_character_carry_anchor, set_remote_carrier_attachment, sync_character_voice_audio_mute,
+    tick_local_carried_physics, tick_pending_peer_push,
 };
+use crate::chat_rp::AutoRpInteraction;
 use crate::controller::MultiplayerController;
 use crate::game_sync::{
     apply_gravity_request, drain_local_events, equip_local_starter_clothes, go_to_main_menu,
@@ -17,8 +18,8 @@ use crate::game_sync::{
 };
 use crate::profile::default_host_sync_sav_path;
 use crate::protocol::{
-    compress_world_snapshot, CharacterExpressionData, CharacterSplatsData, CharacterVocalData,
-    NetVec3, PeerActionKind,
+    compress_world_snapshot, CarryStyle, CharacterExpressionData, CharacterSplatsData,
+    CharacterVocalData, NetVec3, PeerActionKind,
 };
 use crate::transport::{GameToNet, LocalTransformSample};
 use crate::ui_state::{LogKind, NetMode};
@@ -168,6 +169,13 @@ impl MultiplayerController {
             if world_playing_ready {
                 if let Some(lc) = local_char_opt {
                     let _ = unsafe { tick_pending_peer_push(lc) };
+                    if self.mode != NetMode::Offline
+                        && local_char_alive
+                        && (lc as usize) != self.local_voice_muted_char_ptr
+                    {
+                        unsafe { sync_character_voice_audio_mute(lc, true) };
+                        self.local_voice_muted_char_ptr = lc as usize;
+                    }
                 }
             }
         }
@@ -301,28 +309,65 @@ impl MultiplayerController {
                         if let Some(target_peer_id) = peer_id_for_avatar_ptr(
                             target_char_ptr as *mut fots_modloader_il2cpp::Il2CppObject,
                         ) {
-                            let target_name = self
-                                .peers
-                                .get(&target_peer_id)
-                                .map(|p| p.info.name.clone())
-                                .unwrap_or_else(|| format!("Peer #{target_peer_id}"));
+                            let target_name = self.peer_display_name(target_peer_id);
                             if let Some(rt) = &self.runtime {
                                 let _ = rt.send(GameToNet::SendPeerAction {
                                     target_peer_id,
                                     action,
                                 });
                             }
-                            let verb = match action {
-                                PeerActionKind::Push { .. } => "Pushed",
-                                PeerActionKind::HelpStandUp => "Helping stand up:",
-                                PeerActionKind::CarryStart { .. } => "Picking up",
-                                PeerActionKind::CarryStop => "Putting down",
+                            let (verb, rp_action) = match action {
+                                PeerActionKind::Push { .. } => (
+                                    "Pushed",
+                                    AutoRpInteraction::Push {
+                                        target: &target_name,
+                                    },
+                                ),
+                                PeerActionKind::HelpStandUp => (
+                                    "Helping stand up:",
+                                    AutoRpInteraction::HelpUp {
+                                        target: &target_name,
+                                    },
+                                ),
+                                PeerActionKind::CarryStart {
+                                    style: CarryStyle::Shoulder,
+                                } => (
+                                    "Picking up",
+                                    AutoRpInteraction::CarryShoulder {
+                                        target: &target_name,
+                                    },
+                                ),
+                                PeerActionKind::CarryStart {
+                                    style: CarryStyle::Front,
+                                } => (
+                                    "Picking up",
+                                    AutoRpInteraction::CarryFront {
+                                        target: &target_name,
+                                    },
+                                ),
+                                PeerActionKind::CarryStop => (
+                                    "Putting down",
+                                    AutoRpInteraction::PutDown {
+                                        target: &target_name,
+                                    },
+                                ),
                             };
+                            self.emit_auto_rp_interaction(rp_action);
                             self.push_log(
                                 LogKind::System,
                                 None,
                                 format!("{verb} {target_name} (#{target_peer_id})"),
                             );
+                        }
+                    }
+                    LocalGameEvent::PeerInventoryOpened { target_char_ptr } => {
+                        if let Some(target_peer_id) = peer_id_for_avatar_ptr(
+                            target_char_ptr as *mut fots_modloader_il2cpp::Il2CppObject,
+                        ) {
+                            let target_name = self.peer_display_name(target_peer_id);
+                            self.emit_auto_rp_interaction(AutoRpInteraction::SearchGear {
+                                target: &target_name,
+                            });
                         }
                     }
                     LocalGameEvent::CarryPutdownRequested => {

@@ -18,6 +18,7 @@ use fots_modloader_sdk::unity::{
     get_game_manager_instance, is_unity_object_alive, read_repository, Component, Transform,
 };
 use std::collections::VecDeque;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 /// Verified `Proto.Actor` / `Proto.Character` audio & subtitle offsets (`dump.cs`).
 pub const OFFSET_ACTOR_SUBTITLE: usize = 0x1A0;
@@ -55,8 +56,10 @@ pub const RVA_REPOSITORY_GET_VOICE_PITCH: usize = 0x8BC9A0;
 pub const RVA_UTIL_GET_DETECTABLE_SOUND_MATCHING: usize = 0x93D5F0;
 pub const RVA_UI_MANAGER_DISPLAY_SUBTITLE: usize = 0x8636A0;
 pub const RVA_AUDIO_SOURCE_SET_CLIP: usize = 0x2AE0CD0;
+pub const RVA_AUDIO_SOURCE_SET_MUTE: usize = 0x2AE0F00;
 pub const RVA_AUDIO_SOURCE_SET_VOLUME: usize = 0x2AE1230;
 pub const RVA_AUDIO_SOURCE_PLAY: usize = 0x2AE06A0;
+pub const RVA_AUDIO_SOURCE_STOP: usize = 0x2AE07D0;
 pub const RVA_AUDIO_SOURCE_SET_SPATIAL_BLEND: usize = 0x2AE10C0;
 pub const RVA_AUDIO_SOURCE_SET_PITCH: usize = 0x2AE06E0; // ICF-shared: invoke-only!
 
@@ -221,6 +224,13 @@ static METHOD_AUDIO_SET_CLIP: CachedRvaMethod = CachedRvaMethod::new(
     RVA_AUDIO_SOURCE_SET_CLIP,
     "UnityEngine.AudioSource::set_clip",
 );
+static METHOD_AUDIO_SET_MUTE: CachedRvaMethod = CachedRvaMethod::new(
+    TYPE_UNITY_AUDIO_SOURCE,
+    b"set_mute\0",
+    1,
+    RVA_AUDIO_SOURCE_SET_MUTE,
+    "UnityEngine.AudioSource::set_mute",
+);
 static METHOD_AUDIO_SET_VOLUME: CachedRvaMethod = CachedRvaMethod::new(
     TYPE_UNITY_AUDIO_SOURCE,
     b"set_volume\0",
@@ -234,6 +244,13 @@ static METHOD_AUDIO_PLAY: CachedRvaMethod = CachedRvaMethod::new(
     0,
     RVA_AUDIO_SOURCE_PLAY,
     "UnityEngine.AudioSource::Play",
+);
+static METHOD_AUDIO_STOP: CachedRvaMethod = CachedRvaMethod::new(
+    TYPE_UNITY_AUDIO_SOURCE,
+    b"Stop\0",
+    0,
+    RVA_AUDIO_SOURCE_STOP,
+    "UnityEngine.AudioSource::Stop",
 );
 static METHOD_AUDIO_SET_SPATIAL_BLEND: CachedRvaMethod = CachedRvaMethod::new(
     TYPE_UNITY_AUDIO_SOURCE,
@@ -250,6 +267,75 @@ static METHOD_AUDIO_SET_PITCH: CachedMethod = CachedMethod::new(
     1,
     "UnityEngine.AudioSource::set_pitch",
 );
+
+/// Global multiplayer character voice/vocal mute flag (`#411` / `#412` / `#414`):
+/// set `true` while `mode != NetMode::Offline` and `false` on disconnect so single-player keeps
+/// normal voice-over while MP completely silences Sandy/character voice-over & breathing/groans.
+static MP_MUTE_CHARACTER_VOICES: AtomicBool = AtomicBool::new(false);
+
+/// Set whether multiplayer character voice-over, spoken reaction subtitles, and vocal/breathing
+/// audio are muted (`#411` / `#414`).
+#[inline]
+pub fn set_character_voices_muted(muted: bool) {
+    MP_MUTE_CHARACTER_VOICES.store(muted, Ordering::Release);
+}
+
+/// Returns `true` when multiplayer character voice-over & vocal/breathing audio are muted.
+#[inline]
+pub fn are_character_voices_muted() -> bool {
+    MP_MUTE_CHARACTER_VOICES.load(Ordering::Acquire)
+}
+
+/// Pure predicate deciding whether a remote `CharacterSpeechData` payload should be blocked by
+/// the MP character voice-over mute: blocks vanilla dialogue voice-over (`node_full_name` non-empty)
+/// while preserving text-only MP RP chat & vitals bubbles (`node_full_name` empty).
+#[inline]
+pub fn should_block_remote_speech_for_voice_mute(voices_muted: bool, node_full_name: &str) -> bool {
+    voices_muted && !node_full_name.trim().is_empty()
+}
+
+/// Mute or unmute `character`'s voice `AudioSource`s (`actor.audioSourceConversation +0x1A8` and
+/// `character.audioSourceBreathing +0x938`), calling `AudioSource::Stop()` when muting (`#412`/`#414`).
+/// Leaves body/foot/hand/arm/leg SFX `AudioSource`s completely untouched.
+///
+/// # Safety
+/// Must be called on the Unity main thread.
+pub unsafe fn sync_character_voice_audio_mute(character: *mut Il2CppObject, muted: bool) -> usize {
+    if !is_unity_object_alive(character) {
+        return 0;
+    }
+    let conv_src: *mut Il2CppObject = {
+        let raw: *mut Il2CppObject = read_field(character, OFFSET_ACTOR_AUDIO_SOURCE_CONVERSATION);
+        if is_unity_object_alive(raw) {
+            raw
+        } else {
+            METHOD_ACTOR_GET_AUDIO_SOURCE_CONV
+                .call0(character)
+                .ok()
+                .filter(|&p| is_unity_object_alive(p))
+                .unwrap_or(core::ptr::null_mut())
+        }
+    };
+    let breath_src: *mut Il2CppObject =
+        read_field(character, OFFSET_CHARACTER_AUDIO_SOURCE_BREATHING);
+
+    let mut updated = 0usize;
+    let mut prev_ptr: *mut Il2CppObject = core::ptr::null_mut();
+    for src in [conv_src, breath_src] {
+        if !is_unity_object_alive(src) || src == prev_ptr {
+            continue;
+        }
+        prev_ptr = src;
+        let mut mute_flag: u8 = u8::from(muted);
+        if METHOD_AUDIO_SET_MUTE.call1(src, &mut mute_flag).is_ok() {
+            updated += 1;
+        }
+        if muted {
+            let _ = METHOD_AUDIO_STOP.call0(src);
+        }
+    }
+    updated
+}
 
 /// Pure-Rust timer queue for delayed `DamageComment` vocalizations (avoids Unity coroutines on
 /// disabled `clone_char` `MonoBehaviour`).
@@ -438,6 +524,14 @@ pub unsafe fn play_remote_vocal_on_clone(
     local_char: *mut Il2CppObject,
     event: &CharacterVocalEvent,
 ) -> bool {
+    if are_character_voices_muted()
+        && matches!(
+            event,
+            CharacterVocalEvent::DamageComment { .. } | CharacterVocalEvent::Breathing { .. }
+        )
+    {
+        return false;
+    }
     if !is_unity_object_alive(clone_char) || (!local_char.is_null() && clone_char == local_char) {
         return false;
     }
@@ -580,6 +674,12 @@ pub unsafe fn play_remote_speech_on_clone(
     if speech.speech_type == 2 {
         return false;
     }
+    if should_block_remote_speech_for_voice_mute(
+        are_character_voices_muted(),
+        &speech.node_full_name,
+    ) {
+        return false;
+    }
     if !is_unity_object_alive(clone_char) || (!local_char.is_null() && clone_char == local_char) {
         return false;
     }
@@ -605,7 +705,10 @@ pub unsafe fn play_remote_speech_on_clone(
         _ => true,
     };
 
-    if within_audio_range && !speech.node_full_name.trim().is_empty() {
+    if !are_character_voices_muted()
+        && within_audio_range
+        && !speech.node_full_name.trim().is_empty()
+    {
         if let (Ok(node_name), Some(repo)) = (
             Il2CppString::new(speech.node_full_name.trim()),
             read_repository(),

@@ -223,6 +223,7 @@ fn coop_carry_end_to_end_putdown_command_and_disconnect_cleanup() {
 
 #[test]
 fn main_menu_auto_disconnect_and_awaiting_snapshot_gate_prevent_stale_scene_and_zombie_host() {
+    let _lock = crate::game_sync::hooks::outbound_sync_test_lock();
     use crate::controller::relay_migration::ActiveRelaySession;
     use crate::transport::NetToGame;
 
@@ -320,6 +321,7 @@ fn main_menu_auto_disconnect_and_awaiting_snapshot_gate_prevent_stale_scene_and_
 
 #[test]
 fn additive_elevator_deck_stream_preserves_carry_and_host_gravity_syncs_to_client() {
+    let _lock = crate::game_sync::hooks::outbound_sync_test_lock();
     // 1. Additive deck stream preserves carry, preset-applied flag, and avoids full teardown.
     let mut ctrl = MultiplayerController::new();
     ctrl.on_scene_loaded(2);
@@ -399,4 +401,220 @@ fn additive_elevator_deck_stream_preserves_carry_and_host_gravity_syncs_to_clien
 
     client.shutdown();
     host.shutdown();
+}
+
+#[test]
+fn voice_mute_tracks_mode_and_auto_rp_emits_remote_interactions_only() {
+    let _lock = crate::game_sync::hooks::outbound_sync_test_lock();
+    use crate::avatar::{are_character_voices_muted, set_character_voices_muted};
+    use crate::game_sync::LocalGameEvent;
+    use crate::protocol::{
+        ItemOwnerSyncData, NetQuat, NetVec3, PersistentGuid, SpawnEntityData, TargetRef,
+        TetherSyncData,
+    };
+    use crate::ui_state::LogKind;
+
+    set_character_voices_muted(false);
+    let mut host = MultiplayerController::new();
+    let mut client = MultiplayerController::new();
+    assert!(
+        !are_character_voices_muted(),
+        "Offline singleplayer must keep character voices unmuted"
+    );
+
+    host.on_scene_loaded(2);
+    host.handle_command(MpCommand::StartHost {
+        port: 0,
+        name: "Alice".to_string(),
+    });
+    assert!(
+        are_character_voices_muted(),
+        "Hosting multiplayer must mute character voices/subtitles/breathing"
+    );
+    let host_port = host.snapshot().bound_addr.expect("host bound_addr").port();
+    let host_addr = SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), host_port);
+    client.handle_command(MpCommand::Connect {
+        addr: host_addr,
+        name: "Bob".to_string(),
+    });
+
+    for _ in 0..160 {
+        host.tick(0.016);
+        client.tick(0.016);
+        if client.snapshot().local_peer_id != 0 && host.peers.contains_key(&2) {
+            break;
+        }
+        thread::sleep(Duration::from_millis(10));
+    }
+    assert_eq!(client.snapshot().local_peer_id, 2);
+    assert!(host.peers.contains_key(&2));
+
+    // Seed an item worn on Bob (#2) in Host's shadow ledger and test Lock/Unlock/Remove/Tether
+    // auto-/me emission without live IL2CPP pointers.
+    let item_guid = PersistentGuid([0xC1; 16]);
+    host.shadow_ledger.record_spawn(SpawnEntityData {
+        guid: item_guid,
+        prefab: "LeatherArmbinder_01(Clone)".to_string(),
+        is_item: true,
+        pos: NetVec3::ZERO,
+        rot: NetQuat::IDENTITY,
+        quantity: None,
+        spawner_peer_id: 1,
+    });
+    host.shadow_ledger.record_item_owner(ItemOwnerSyncData {
+        item_guid,
+        target: TargetRef::PeerBody(2),
+        params: Vec::new(),
+        level: 0,
+        sort_type: 0,
+        drop_pos: None,
+        drop_rot: None,
+        replaced_by_guid: None,
+        replaced_prefab: None,
+        initiator_peer_id: 1,
+    });
+
+    // Lock + duplicate lock (deduped) + unlock + remove on remote peer Bob (#2).
+    for locked in [true, true, false] {
+        host.handle_local_phase2_event(LocalGameEvent::ItemLockChanged {
+            item_guid,
+            locked,
+            with_sound: true,
+        });
+    }
+    host.handle_local_phase2_event(LocalGameEvent::ItemOwnerChanged {
+        item_guid,
+        old_owner_ptr: 0,
+        target_ptr: 0,
+        target_guid: None,
+        params: Vec::new(),
+        level: 0,
+        sort_type: 0,
+        drop_pos: Some(NetVec3::ZERO),
+        drop_rot: Some(NetQuat::IDENTITY),
+        replaced_by_guid: None,
+        replaced_prefab: None,
+        active_obj_ptr: 0,
+    });
+
+    // Lock on self (Host #1) must emit ZERO auto-/me lines.
+    let self_item = PersistentGuid([0xC2; 16]);
+    host.shadow_ledger.record_spawn(SpawnEntityData {
+        guid: self_item,
+        prefab: "BallGag".to_string(),
+        is_item: true,
+        pos: NetVec3::ZERO,
+        rot: NetQuat::IDENTITY,
+        quantity: None,
+        spawner_peer_id: 1,
+    });
+    host.shadow_ledger.record_item_owner(ItemOwnerSyncData {
+        item_guid: self_item,
+        target: TargetRef::PeerBody(1),
+        params: Vec::new(),
+        level: 0,
+        sort_type: 0,
+        drop_pos: None,
+        drop_rot: None,
+        replaced_by_guid: None,
+        replaced_prefab: None,
+        initiator_peer_id: 1,
+    });
+    host.handle_local_phase2_event(LocalGameEvent::ItemLockChanged {
+        item_guid: self_item,
+        locked: true,
+        with_sound: true,
+    });
+
+    // Detach tether previously attached to remote peer Bob (#2).
+    let tether_guid = PersistentGuid([0xC3; 16]);
+    host.shadow_ledger.record_tether(TetherSyncData {
+        tether_guid,
+        active: true,
+        immediate: false,
+        source: TargetRef::PeerBody(2),
+        target: TargetRef::None,
+        tether_data_name: "Chain".to_string(),
+        force_ragdoll: false,
+        spring_factor: 1.0,
+        damper_factor: 1.0,
+        min_distance_factor: 1.0,
+        max_distance_factor: 1.0,
+        initiator_peer_id: 1,
+    });
+    host.handle_local_phase2_event(LocalGameEvent::TetherChanged {
+        tether_guid,
+        active: false,
+        immediate: false,
+        source_ptr: 0,
+        source_guid: None,
+        target_ptr: 0,
+        target_guid: None,
+        tether_data_name: String::new(),
+        force_ragdoll: false,
+        spring_factor: 1.0,
+        damper_factor: 1.0,
+        min_distance_factor: 1.0,
+        max_distance_factor: 1.0,
+    });
+
+    // Put down carried peer via request_local_carry_stop emits PutDown auto-/me.
+    host.apply_carry_state_change(1, 2, Some(CarryStyle::Shoulder));
+    assert!(host.request_local_carry_stop("F9 button"));
+
+    // Pump network so Client receives Host's broadcasted auto-/me chat lines.
+    for _ in 0..80 {
+        host.tick(0.016);
+        client.tick(0.016);
+        thread::sleep(Duration::from_millis(5));
+    }
+
+    let client_chats: Vec<String> = client
+        .snapshot()
+        .recent_log
+        .into_iter()
+        .filter(|e| e.kind == LogKind::Chat)
+        .map(|e| e.text)
+        .collect();
+    assert_eq!(
+        client_chats
+            .iter()
+            .filter(|t| t.as_str() == "* Alice locks Leather Armbinder on Bob.")
+            .count(),
+        1,
+        "duplicate lock state must emit exactly once: {client_chats:?}"
+    );
+    assert!(
+        client_chats
+            .iter()
+            .any(|t| t == "* Alice unlocks Leather Armbinder on Bob."),
+        "expected unlock auto-/me: {client_chats:?}"
+    );
+    assert!(
+        client_chats
+            .iter()
+            .any(|t| t == "* Alice removes Leather Armbinder from Bob."),
+        "expected remove auto-/me: {client_chats:?}"
+    );
+    assert!(
+        client_chats
+            .iter()
+            .any(|t| t == "* Alice detaches a tether from Bob."),
+        "expected detach tether auto-/me: {client_chats:?}"
+    );
+    assert!(
+        client_chats.iter().any(|t| t == "* Alice puts Bob down."),
+        "expected put down auto-/me: {client_chats:?}"
+    );
+    assert!(
+        !client_chats.iter().any(|t| t.contains("Ball Gag")),
+        "self-interactions must NOT emit auto-/me spam: {client_chats:?}"
+    );
+
+    client.shutdown();
+    host.shutdown();
+    assert!(
+        !are_character_voices_muted(),
+        "Disconnecting back to Offline must restore unmuted character voices"
+    );
 }

@@ -49,7 +49,7 @@ pub use hooks::{
 pub use hooks_items::clear_security_throttle_cache;
 pub use hooks_reactions::{
     clear_vocal_cooldown_cache, VocalCooldownLimiter, BODY_EXPRESSION_TYPE_VISEME,
-    SPEECH_TYPE_THOUGHT, VOCAL_COOLDOWN_MS,
+    RVA_CHAR_EXEC_BREATHING, SPEECH_TYPE_THOUGHT, VOCAL_COOLDOWN_MS,
 };
 pub use il2cpp_ops::{
     apply_character_appearance, find_objects_of_type_all, get_component_game_object,
@@ -65,11 +65,13 @@ pub use il2cpp_ops::{
 };
 pub use items::{
     canonical_item_key, cleanup_detached_character_attachments, decode_target_ref,
-    encode_target_ref, ensure_character_blend_shapes_ready, inspect_character_arm_override_state,
-    instantiate_item_by_prefab, normalize_prefab_name, prefab_names_match,
-    read_canonical_prefab_name, resolve_live_drop_pose, resolve_live_spawn_state,
-    sample_loose_item_physics, ApplyEntityResult, DecodeTargetError, LiveSpawnState,
-    LoosePhysicsSample,
+    encode_target_ref, ensure_character_blend_shapes_ready, hide_orphaned_locked_forms,
+    inspect_character_arm_override_state, instantiate_item_by_prefab, normalize_prefab_name,
+    prefab_names_match, read_canonical_prefab_name, resolve_live_drop_pose,
+    resolve_live_spawn_state, sample_loose_item_physics, should_hide_orphaned_lock_go,
+    ApplyEntityResult, DecodeTargetError, LiveSpawnState, LoosePhysicsSample,
+    OFFSET_ATTACHMENT_FORMS, OFFSET_ITEM_ATTACHMENT, OFFSET_ITEM_LOCK_OBJECTS_WHEN_LOCKED,
+    OFFSET_ITEM_LOCK_OBJECTS_WHEN_UNLOCKED,
 };
 pub use methods::{
     ARGS_ACTOR_GET_NAME, ARGS_ANIMATOR_SET_APPLY_ROOT_MOTION, ARGS_ANIMATOR_SET_FLOAT_ID,
@@ -238,6 +240,7 @@ pub enum LocalGameEvent {
     },
     ItemOwnerChanged {
         item_guid: PersistentGuid,
+        old_owner_ptr: usize,
         target_ptr: usize,
         target_guid: Option<PersistentGuid>,
         params: Vec<String>,
@@ -289,6 +292,9 @@ pub enum LocalGameEvent {
     PeerActionRequested {
         target_char_ptr: usize,
         action: PeerActionKind,
+    },
+    PeerInventoryOpened {
+        target_char_ptr: usize,
     },
     CarryPutdownRequested,
 }

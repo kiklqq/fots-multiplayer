@@ -15,7 +15,7 @@ pub use crate::avatar::clone_traits::{
     mark_item_scene_independent_raw, reset_cloned_model_traits_to_rested,
     set_trait_rested_and_frozen, should_strip_cloned_dummy_item, CHARACTER_MODEL_RESTED_TRAITS,
     OFFSET_CHARACTER_MODEL_ALLOW_CHANGING_SKIN_MATERIALS, OFFSET_TRAIT_FROZEN,
-    OFFSET_TRAIT_PREVIOUS_VALUE, OFFSET_TRAIT_VALUE,
+    OFFSET_TRAIT_PREVIOUS_VALUE, OFFSET_TRAIT_VALUE, TYPE_MAGICA_MESH_CLOTH,
 };
 
 use crate::avatar::clone_guards::{
@@ -744,7 +744,6 @@ pub(crate) unsafe fn configure_cloned_dummy(
     let _ = ensure_cloned_speed_multipliers(clone_char, true);
     assert_clone_animated_base_layers(clone_char, local_anim);
     let clone_ragdoll = read_character_ragdoll(clone_char);
-    let clone_pm = read_character_puppet_master(clone_char);
     write_value_field::<u8>(
         clone_char,
         OFFSET_CHARACTER_HAS_MODEL,
@@ -755,11 +754,8 @@ pub(crate) unsafe fn configure_cloned_dummy(
         OFFSET_CHARACTER_HAS_RAGDOLL,
         u8::from(!clone_ragdoll.is_null()),
     );
-    write_value_field::<u8>(
-        clone_char,
-        OFFSET_CHARACTER_HAS_PUPPET,
-        u8::from(!clone_pm.is_null()),
-    );
+    // Start with `hasPuppet = 0` until `configure_cloned_puppet_master` confirms `pm_enabled` (`#412`).
+    write_value_field::<u8>(clone_char, OFFSET_CHARACTER_HAS_PUPPET, 0);
     let _ = invoke_dynamic_instance(
         clone_char,
         b"CacheAnimatedHip\0",
@@ -907,6 +903,13 @@ pub(crate) unsafe fn configure_cloned_dummy(
 
     let (pm_enabled, pm_teleported) =
         configure_cloned_puppet_master(local_char, clone_char, initial_pos, initial_rot);
+    // Only set `hasPuppet = 1` when `clone_pm` is actually enabled (`#412`) so static
+    // `puppetBone != None` attachment forms never parent onto a frozen disabled `clone_pm`.
+    write_value_field::<u8>(
+        clone_char,
+        OFFSET_CHARACTER_HAS_PUPPET,
+        u8::from(pm_enabled),
+    );
 
     log_info_host(
         "mp-avatar",

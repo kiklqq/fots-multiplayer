@@ -80,7 +80,7 @@ pub use clone::{
     RVA_BRAIN_SHUTDOWN, RVA_CHARACTER_CACHE_ANIMATED_HIP,
     RVA_CHARACTER_RECALCULATE_CACHED_SPEED_MULTIPLIERS, RVA_CHARACTER_SET_DEFAULT_AOC,
     RVA_GAME_OBJECT_GET_COMPONENTS_INTERNAL, RVA_TRANSFORM_SET_PARENT, TYPE_GROVE_BRAIN,
-    TYPE_GUID_COMPONENT, TYPE_REFERENCE_CHARACTER,
+    TYPE_GUID_COMPONENT, TYPE_MAGICA_MESH_CLOTH, TYPE_REFERENCE_CHARACTER,
 };
 pub use equip_submenu::{
     filter_and_dedup_wear_options, format_equip_submenu_root_label,
@@ -192,15 +192,17 @@ pub use ragdoll_pose::{
     RVA_TRANSFORM_SET_LOCAL_ROTATION,
 };
 pub use reactions::{
-    format_remote_subtitle_for_peer, format_remote_subtitle_text, play_remote_speech_on_clone,
-    play_remote_vocal_on_clone, refresh_clone_audio_muffling, PendingVocalQueue,
-    OFFSET_ACTOR_AUDIO_SOURCE_CONVERSATION, OFFSET_ACTOR_SUBTITLE,
-    OFFSET_CHARACTER_AUDIO_SOURCE_BODY, OFFSET_CHARACTER_AUDIO_SOURCE_BREATHING,
-    OFFSET_GAME_MANAGER_DEFAULT_UI_MANAGER, OFFSET_REPOSITORY_BREATHING_SOUNDS,
-    OFFSET_REPOSITORY_HIT_COMMENT_SOUNDS, OFFSET_REPOSITORY_HIT_SOUNDS,
-    OFFSET_SOUND_TEMPLATE_CLIPS, OFFSET_VOICE_FILE_CLIP, RVA_ACTOR_GET_AUDIO_SOURCE_CONVERSATION,
-    RVA_ACTOR_GET_VOICE, RVA_AUDIO_SOURCE_PLAY, RVA_AUDIO_SOURCE_SET_CLIP,
-    RVA_AUDIO_SOURCE_SET_PITCH, RVA_AUDIO_SOURCE_SET_SPATIAL_BLEND, RVA_AUDIO_SOURCE_SET_VOLUME,
+    are_character_voices_muted, format_remote_subtitle_for_peer, format_remote_subtitle_text,
+    play_remote_speech_on_clone, play_remote_vocal_on_clone, refresh_clone_audio_muffling,
+    set_character_voices_muted, should_block_remote_speech_for_voice_mute,
+    sync_character_voice_audio_mute, PendingVocalQueue, OFFSET_ACTOR_AUDIO_SOURCE_CONVERSATION,
+    OFFSET_ACTOR_SUBTITLE, OFFSET_CHARACTER_AUDIO_SOURCE_BODY,
+    OFFSET_CHARACTER_AUDIO_SOURCE_BREATHING, OFFSET_GAME_MANAGER_DEFAULT_UI_MANAGER,
+    OFFSET_REPOSITORY_BREATHING_SOUNDS, OFFSET_REPOSITORY_HIT_COMMENT_SOUNDS,
+    OFFSET_REPOSITORY_HIT_SOUNDS, OFFSET_SOUND_TEMPLATE_CLIPS, OFFSET_VOICE_FILE_CLIP,
+    RVA_ACTOR_GET_AUDIO_SOURCE_CONVERSATION, RVA_ACTOR_GET_VOICE, RVA_AUDIO_SOURCE_PLAY,
+    RVA_AUDIO_SOURCE_SET_CLIP, RVA_AUDIO_SOURCE_SET_MUTE, RVA_AUDIO_SOURCE_SET_PITCH,
+    RVA_AUDIO_SOURCE_SET_SPATIAL_BLEND, RVA_AUDIO_SOURCE_SET_VOLUME, RVA_AUDIO_SOURCE_STOP,
     RVA_CHARACTER_GET_HEAD, RVA_CHARACTER_GET_OUTERMOST_BREATHING_TAG,
     RVA_CHARACTER_GET_RACE_FACTION, RVA_CHARACTER_GET_RACE_TAG,
     RVA_CHARACTER_GET_SUBTITLE_READABILITY, RVA_CHARACTER_RECALCULATE_AUDIO_MIXER_GROUPS,
@@ -689,6 +691,9 @@ impl RemoteAvatarRegistry {
         enforce_cloned_puppet_master_safety(local_char, clone_char);
         rebuild_cloned_blend_shapes(clone_char, local_char);
         refresh_clone_audio_muffling(clone_char);
+        if are_character_voices_muted() {
+            let _ = sync_character_voice_audio_mute(clone_char, true);
+        }
 
         let char_handle = match GcHandle::new(clone_char, false) {
             Ok(h) => h,
@@ -1060,6 +1065,22 @@ impl RemoteAvatarRegistry {
             }
         }
         marked
+    }
+
+    /// Mute or unmute voice/breathing `AudioSource`s on all currently bound remote clones (`#414`).
+    ///
+    /// # Safety
+    /// Must be called on the Unity main thread.
+    pub unsafe fn sync_all_avatars_voice_mute(&self, muted: bool) -> usize {
+        let local_char = read_local_character().unwrap_or(core::ptr::null_mut());
+        let mut updated = 0usize;
+        for slot in self.bound.values() {
+            let ptr = slot.char_ptr();
+            if is_unity_object_alive(ptr) && ptr != local_char {
+                updated += sync_character_voice_audio_mute(ptr, muted);
+            }
+        }
+        updated
     }
 
     /// Unbind `peer_id`, unregistering protection & nickname override, destroying `cloneRootGo`

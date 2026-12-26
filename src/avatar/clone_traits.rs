@@ -4,16 +4,30 @@
 use crate::avatar::clone_guards::{
     clear_item_persistence_flags, neutralize_nested_contents_recursive,
 };
+use crate::avatar::is_protected_avatar_ptr;
 use crate::game_sync::{
     METHOD_ITEM_DO_DESTROY, METHOD_ITEM_REMOVE_ITEM, METHOD_OBJECT_DESTROY, TYPE_SYSTEM_STRING,
 };
 use crate::suppress::{SuppressCategory, SuppressGuard};
 use fots_modloader_il2cpp::{Il2CppApi, Il2CppObject};
-use fots_modloader_sdk::generated::offsets;
+use fots_modloader_sdk::generated::{offsets, TypeMeta};
 use fots_modloader_sdk::il2cpp::{read_field, resolve_class, write_value_field, Il2CppList};
 use fots_modloader_sdk::il2cpp_args;
-use fots_modloader_sdk::unity::{is_unity_object_alive, Component};
+use fots_modloader_sdk::unity::{
+    is_unity_object_alive, read_local_character, Behaviour, Component, GameObject,
+};
 use std::collections::HashSet;
+
+/// Verified `MagicaCloth.MagicaMeshCloth` metadata (`dump.cs` Image 12 `MagicaCloth.dll`,
+/// `TypeDefIndex: 11996`, `#417`/`#419`): disabled on remote clones so clothing renders cleanly
+/// via `SkinnedMeshRenderer` without ceiling stretch / `teamId == -1` particle explosions while
+/// keeping hair `MagicaBoneCloth` intact.
+pub const TYPE_MAGICA_MESH_CLOTH: TypeMeta = TypeMeta {
+    assembly: "MagicaCloth.dll",
+    namespace: "MagicaCloth",
+    name: "MagicaMeshCloth",
+    typedef_index: 11996,
+};
 
 /// Verified `Proto.CharacterModel.allowChangingSkinMaterials` offset (`+0x35`, `dump.cs`).
 pub const OFFSET_CHARACTER_MODEL_ALLOW_CHANGING_SKIN_MATERIALS: usize = 0x35;
@@ -216,9 +230,47 @@ pub unsafe fn mark_item_scene_independent_raw(item: *mut Il2CppObject) -> bool {
     true
 }
 
+/// Disable all `MagicaCloth.MagicaMeshCloth` (`TypeDefIndex: 11996`) components under `go`
+/// (skipping any pointer aliased with `local_char`'s hierarchy) so remote clone clothing renders
+/// cleanly via `SkinnedMeshRenderer` with zero ceiling stretch while preserving hair
+/// `MagicaBoneCloth` (`#417` / `#419`).
+unsafe fn disable_clone_mesh_cloth_under_go(
+    go: *mut Il2CppObject,
+    local_char: *mut Il2CppObject,
+) -> usize {
+    if !is_unity_object_alive(go) {
+        return 0;
+    }
+    let mut local_cloths: HashSet<usize> = HashSet::new();
+    if is_unity_object_alive(local_char) {
+        if let Some(local_go) = Component::game_object(local_char) {
+            if local_go == go {
+                return 0;
+            }
+            for c in GameObject::get_components_in_children(local_go, TYPE_MAGICA_MESH_CLOTH, true)
+            {
+                if !c.is_null() {
+                    local_cloths.insert(c as usize);
+                }
+            }
+        }
+    }
+    let mut disabled = 0usize;
+    for c in GameObject::get_components_in_children(go, TYPE_MAGICA_MESH_CLOTH, true) {
+        if is_unity_object_alive(c)
+            && !local_cloths.contains(&(c as usize))
+            && Behaviour::set_enabled(c, false).is_ok()
+        {
+            disabled += 1;
+        }
+    }
+    disabled
+}
+
 /// Stamp `Proto.Actor.sceneIndependent (+0xC9) = 1` on a live `Proto.Item` attached to a remote
-/// `clone_char` so additive elevator deck scene unloads can never destroy worn clothes/restraints
-/// (`#400` / `#402`).
+/// `clone_char` AND disable `MagicaCloth.MagicaMeshCloth` on both the item and its owning remote
+/// clone (since `Attachment::Attach` re-parents worn cloth forms onto `clone_char`'s skeleton,
+/// `#400` / `#402` / `#417` / `#419`).
 ///
 /// # Safety
 /// Must be called on the Unity main thread.
@@ -226,7 +278,18 @@ pub unsafe fn mark_item_scene_independent(item: *mut Il2CppObject) -> bool {
     if !is_unity_object_alive(item) {
         return false;
     }
-    mark_item_scene_independent_raw(item)
+    let ok = mark_item_scene_independent_raw(item);
+    let local_char = read_local_character().unwrap_or(core::ptr::null_mut());
+    if let Some(item_go) = Component::game_object(item) {
+        let _ = disable_clone_mesh_cloth_under_go(item_go, local_char);
+    }
+    let owner: *mut Il2CppObject = read_field(item, offsets::proto::item::instance::CONTAINED_IN);
+    if is_unity_object_alive(owner) && owner != local_char && is_protected_avatar_ptr(owner) {
+        if let Some(owner_go) = Component::game_object(owner) {
+            let _ = disable_clone_mesh_cloth_under_go(owner_go, local_char);
+        }
+    }
+    ok
 }
 
 unsafe fn mark_contents_scene_independent_recursive(
@@ -276,5 +339,9 @@ pub unsafe fn mark_clone_contents_scene_independent(
     }
     let mut visited = HashSet::new();
     visited.insert(clone_char as usize);
-    mark_contents_scene_independent_recursive(clone_char, &local_items, &mut visited)
+    let marked = mark_contents_scene_independent_recursive(clone_char, &local_items, &mut visited);
+    if let Some(clone_go) = Component::game_object(clone_char) {
+        let _ = disable_clone_mesh_cloth_under_go(clone_go, local_char);
+    }
+    marked
 }

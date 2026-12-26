@@ -99,7 +99,7 @@ fn phase2_rvas_and_offsets_are_non_icf_and_verified() {
     assert_eq!(p2.len(), 13);
     assert!(p2.iter().all(|(_, rva, _, _)| !rva.icf_shared));
     let all = all_gameplay_hook_targets();
-    assert_eq!(all.len(), 50);
+    assert_eq!(all.len(), 51);
     assert!(all.iter().all(|(_, rva, _, _)| !rva.icf_shared));
     assert_eq!(RVA_DOOR_ENGAGE.rva, 0x7BCC20);
     assert_eq!(RVA_DOOR_ENGAGE.arity, 3);
@@ -187,8 +187,18 @@ fn phase2_rvas_and_offsets_are_non_icf_and_verified() {
 
     // Phase B & C reaction hook RVAs (all verified non-ICF) + RagdollController/Conversation offsets
     let reactions = super::hooks_reactions::reaction_hook_targets();
-    assert_eq!(reactions.len(), 5);
+    assert_eq!(reactions.len(), 6);
     assert!(reactions.iter().all(|(_, rva, _, _)| !rva.icf_shared));
+    assert_eq!(RVA_CHAR_EXEC_BREATHING.rva, 0x72A7A0);
+    assert_eq!(RVA_CHAR_EXEC_BREATHING.arity, 3);
+    assert!(!RVA_CHAR_EXEC_BREATHING.icf_shared);
+    assert_eq!(OFFSET_ITEM_ATTACHMENT, 0x440);
+    assert_eq!(OFFSET_ATTACHMENT_FORMS, 0x38);
+    assert_eq!(OFFSET_ITEM_LOCK_OBJECTS_WHEN_LOCKED, 0x60);
+    assert_eq!(OFFSET_ITEM_LOCK_OBJECTS_WHEN_UNLOCKED, 0x68);
+    assert!(should_hide_orphaned_lock_go(0x100, 0x200, 0x200, &[0x300]));
+    assert!(!should_hide_orphaned_lock_go(0x300, 0x200, 0x200, &[0x300]));
+    assert!(!should_hide_orphaned_lock_go(0x100, 0x999, 0x200, &[0x300]));
     assert_eq!(rvas::proto::game_manager::SUBTITLE.rva, 0x847630);
     assert_eq!(rvas::proto::character::PLAY_DAMAGE_COMMENT.rva, 0x745430);
     assert_eq!(rvas::proto::character::PLAY_DAMAGE_SOUND.rva, 0x745890);

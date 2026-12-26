@@ -16,8 +16,10 @@ use self::shadow_ledger::ShadowLedger;
 use crate::autotest::AutotestDriver;
 use crate::avatar::{
     is_unity_object_alive, remove_local_carrier_attachment, resolve_character_carry_anchor,
-    set_remote_carrier_attachment, stop_local_carried_physics, NicknameOverrides,
+    set_character_voices_muted, set_remote_carrier_attachment, stop_local_carried_physics,
+    sync_character_voice_audio_mute, NicknameOverrides,
 };
+use crate::chat_rp::{format_auto_rp_action, AutoRpInteraction};
 use crate::discovery::{DiscoveryWorker, RoomSummary};
 use crate::game_sync::hooks_anim::{clear_all_peer_bound_arms, set_local_carry_hook_state};
 use crate::game_sync::{
@@ -168,6 +170,7 @@ pub struct MultiplayerController {
     pub(crate) chat_rp_seq: u64,
     pub(crate) local_appearance: CharacterAppearance,
     pub(crate) local_nickname_char_ptr: usize,
+    pub(crate) local_voice_muted_char_ptr: usize,
 
     pub(crate) suppress_client_ai: bool,
     pub(crate) loading_barrier_active: bool,
@@ -269,6 +272,7 @@ impl MultiplayerController {
             chat_rp_seq: 1,
             local_appearance,
             local_nickname_char_ptr: 0,
+            local_voice_muted_char_ptr: 0,
             suppress_client_ai: false,
             loading_barrier_active: false,
             loading_pending_peers: Vec::new(),
@@ -344,7 +348,43 @@ impl MultiplayerController {
         self.mode = mode;
         self.suppress_client_ai = mode == NetMode::Client;
         SUPPRESS_CLIENT_AI.store(self.suppress_client_ai, Ordering::Release);
-        MP_CONNECTED.store(mode != NetMode::Offline, Ordering::Release);
+        let connected = mode != NetMode::Offline;
+        MP_CONNECTED.store(connected, Ordering::Release);
+        set_character_voices_muted(connected);
+        if Il2CppApi::get().is_some() {
+            if let Some(lc) =
+                unsafe { read_local_character() }.filter(|&ch| unsafe { is_unity_object_alive(ch) })
+            {
+                unsafe { sync_character_voice_audio_mute(lc, connected) };
+                self.local_voice_muted_char_ptr = if connected { lc as usize } else { 0 };
+            } else {
+                self.local_voice_muted_char_ptr = 0;
+            }
+            unsafe {
+                self.scene_bridge
+                    .avatars()
+                    .sync_all_avatars_voice_mute(connected);
+            }
+        } else if !connected {
+            self.local_voice_muted_char_ptr = 0;
+        }
+    }
+
+    pub(crate) fn peer_display_name(&self, peer_id: u32) -> String {
+        self.peers
+            .get(&peer_id)
+            .map(|p| p.info.name.clone())
+            .unwrap_or_else(|| format!("Peer #{peer_id}"))
+    }
+
+    /// Broadcast an automatic proximity `/me` RP chat line for a player-to-player interaction (`#415`).
+    pub(crate) fn emit_auto_rp_interaction(&mut self, action: AutoRpInteraction<'_>) {
+        let formatted = format_auto_rp_action(&self.profile.player_name, action);
+        if let Some(rt) = &self.runtime {
+            let _ = rt.send(GameToNet::SendChat(formatted));
+        } else {
+            self.push_log(LogKind::Chat, None, formatted);
+        }
     }
 
     pub(crate) fn sync_local_nickname_override(&mut self, il2cpp_ready: bool) {
@@ -588,6 +628,7 @@ impl MultiplayerController {
         clear_vocal_cooldown_cache();
         self.scene_bridge.clear();
         self.local_nickname_char_ptr = 0;
+        self.local_voice_muted_char_ptr = 0;
         NicknameOverrides::global().clear();
     }
 
@@ -693,6 +734,7 @@ impl MultiplayerController {
             }
         }
         self.prev_local_pos = None;
+        self.local_voice_muted_char_ptr = 0;
         self.presets_enumerated_in_world = false;
         self.local_preset_applied_in_world = false;
         if self.awaiting_snapshot_load_finish {
@@ -718,6 +760,7 @@ impl MultiplayerController {
         clear_vocal_cooldown_cache();
         self.scene_bridge.clear();
         self.local_nickname_char_ptr = 0;
+        self.local_voice_muted_char_ptr = 0;
         NicknameOverrides::global().clear();
         if Il2CppApi::get().is_some() {
             unsafe {
@@ -874,11 +917,7 @@ impl MultiplayerController {
         let Some((carried_peer_id, _style)) = self.carry_table.carrying(self.local_peer_id) else {
             return false;
         };
-        let target_name = self
-            .peers
-            .get(&carried_peer_id)
-            .map(|p| p.info.name.clone())
-            .unwrap_or_else(|| format!("Peer #{carried_peer_id}"));
+        let target_name = self.peer_display_name(carried_peer_id);
         if let Some(rt) = &self.runtime {
             let _ = rt.send(GameToNet::SendPeerAction {
                 target_peer_id: carried_peer_id,
@@ -892,6 +931,9 @@ impl MultiplayerController {
         } else {
             self.apply_carry_state_change(self.local_peer_id, carried_peer_id, None);
         }
+        self.emit_auto_rp_interaction(AutoRpInteraction::PutDown {
+            target: &target_name,
+        });
         true
     }
 

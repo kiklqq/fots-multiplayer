@@ -2,13 +2,15 @@
 //! tethers, dynamic spawn/despawn, `PendingEntityQueue` self-healing replay, and loose item
 //! physics streaming (15 Hz + reliable rest pose on sleep).
 
+use crate::avatar::peer_id_for_avatar_ptr;
+use crate::chat_rp::AutoRpInteraction;
 use crate::controller::{
     MultiplayerController, PendingHostWornSnapshot, TrackedLooseItem, LOOSE_ITEM_MIN_SAMPLES,
 };
 use crate::game_sync::{
-    encode_target_ref, lookup_actor_by_guid, normalize_prefab_name, read_local_character,
-    resolve_live_drop_pose, resolve_live_spawn_state, sample_loose_item_physics, ApplyEntityResult,
-    LocalGameEvent, PendingEntityAction,
+    encode_target_ref, lookup_actor_by_guid, normalize_prefab_name, read_canonical_prefab_name,
+    read_local_character, resolve_live_drop_pose, resolve_live_spawn_state,
+    sample_loose_item_physics, ApplyEntityResult, LocalGameEvent, PendingEntityAction,
 };
 use crate::plugin::log_info_host;
 use crate::protocol::{
@@ -94,6 +96,7 @@ impl MultiplayerController {
             }
             LocalGameEvent::ItemOwnerChanged {
                 item_guid,
+                old_owner_ptr,
                 target_ptr,
                 target_guid,
                 params,
@@ -113,6 +116,36 @@ impl MultiplayerController {
                     self.scene_bridge.avatars(),
                 );
                 let active_guid = replaced_by_guid.unwrap_or(item_guid);
+                let old_target = self.resolve_previous_item_target(
+                    item_guid,
+                    old_owner_ptr,
+                    local_char,
+                    local_pid,
+                );
+                let item_label = self.resolve_rp_item_label(
+                    item_guid,
+                    active_guid,
+                    active_obj_ptr,
+                    replaced_prefab.as_deref(),
+                );
+                if let Some(TargetRef::PeerBody(old_pid)) = old_target {
+                    if old_pid != local_pid && target != TargetRef::PeerBody(old_pid) {
+                        let target_name = self.peer_display_name(old_pid);
+                        self.emit_auto_rp_interaction(AutoRpInteraction::RemoveItem {
+                            item: &item_label,
+                            target: &target_name,
+                        });
+                    }
+                }
+                if let TargetRef::PeerBody(new_pid) = target {
+                    if new_pid != local_pid && old_target != Some(TargetRef::PeerBody(new_pid)) {
+                        let target_name = self.peer_display_name(new_pid);
+                        self.emit_auto_rp_interaction(AutoRpInteraction::PutOnItem {
+                            item: &item_label,
+                            target: &target_name,
+                        });
+                    }
+                }
                 if target == TargetRef::None {
                     // Re-read world pose AFTER `Item::ExecuteOperation("drop")` finishes calling
                     // `Item::Drop(actor)` so we never send pre-drop `(0,0,0)` sky coordinates.
@@ -148,12 +181,39 @@ impl MultiplayerController {
                 item_guid,
                 locked,
                 with_sound,
-            } => Some(GameToNet::ItemLockSync(ItemLockSyncData {
-                item_guid,
-                locked,
-                with_sound,
-                initiator_peer_id: local_pid,
-            })),
+            } => {
+                let prev_locked = self
+                    .shadow_ledger
+                    .entity_ledger
+                    .get(&item_guid)
+                    .and_then(|r| r.lock.as_ref())
+                    .map(|l| l.locked);
+                if prev_locked != Some(locked) {
+                    if let Some(remote_pid) = self.resolve_item_remote_wearer(item_guid, local_pid)
+                    {
+                        let item_label = self.resolve_rp_item_label(item_guid, item_guid, 0, None);
+                        let target_name = self.peer_display_name(remote_pid);
+                        let action = if locked {
+                            AutoRpInteraction::LockItem {
+                                item: &item_label,
+                                target: &target_name,
+                            }
+                        } else {
+                            AutoRpInteraction::UnlockItem {
+                                item: &item_label,
+                                target: &target_name,
+                            }
+                        };
+                        self.emit_auto_rp_interaction(action);
+                    }
+                }
+                Some(GameToNet::ItemLockSync(ItemLockSyncData {
+                    item_guid,
+                    locked,
+                    with_sound,
+                    initiator_peer_id: local_pid,
+                }))
+            }
             LocalGameEvent::ItemSecurityChanged {
                 item_guid,
                 security,
@@ -201,6 +261,38 @@ impl MultiplayerController {
                     local_pid,
                     self.scene_bridge.avatars(),
                 );
+                let prev_tether = self
+                    .shadow_ledger
+                    .entity_ledger
+                    .get(&tether_guid)
+                    .and_then(|r| r.tether.as_ref())
+                    .cloned();
+                let prev_active = prev_tether.as_ref().map(|t| t.active);
+                if prev_active != Some(active) {
+                    let pick_remote = |a: TargetRef, b: TargetRef| match (a, b) {
+                        (TargetRef::PeerBody(pid), _) if pid != local_pid => Some(pid),
+                        (_, TargetRef::PeerBody(pid)) if pid != local_pid => Some(pid),
+                        _ => None,
+                    };
+                    let remote_pid = pick_remote(source, target).or_else(|| {
+                        prev_tether
+                            .as_ref()
+                            .and_then(|t| pick_remote(t.source, t.target))
+                    });
+                    if let Some(pid) = remote_pid {
+                        let target_name = self.peer_display_name(pid);
+                        let action = if active {
+                            AutoRpInteraction::AttachTether {
+                                target: &target_name,
+                            }
+                        } else {
+                            AutoRpInteraction::DetachTether {
+                                target: &target_name,
+                            }
+                        };
+                        self.emit_auto_rp_interaction(action);
+                    }
+                }
                 Some(GameToNet::TetherSync(TetherSyncData {
                     tether_guid,
                     active,
@@ -232,6 +324,7 @@ impl MultiplayerController {
             | LocalGameEvent::CharacterAnim(_)
             | LocalGameEvent::RagdollPoseSampled(_)
             | LocalGameEvent::PeerActionRequested { .. }
+            | LocalGameEvent::PeerInventoryOpened { .. }
             | LocalGameEvent::CarryPutdownRequested => None,
         };
 
@@ -256,6 +349,107 @@ impl MultiplayerController {
             }
             let _ = rt.send(msg);
         }
+    }
+
+    fn resolve_previous_item_target(
+        &self,
+        item_guid: PersistentGuid,
+        old_owner_ptr: usize,
+        local_char: Option<*mut fots_modloader_il2cpp::Il2CppObject>,
+        local_pid: u32,
+    ) -> Option<TargetRef> {
+        if old_owner_ptr != 0 {
+            let encoded = encode_target_ref(
+                old_owner_ptr,
+                None,
+                local_char,
+                local_pid,
+                self.scene_bridge.avatars(),
+            );
+            if encoded != TargetRef::None {
+                return Some(encoded);
+            }
+        }
+        self.shadow_ledger
+            .entity_ledger
+            .get(&item_guid)
+            .and_then(|r| r.owner.as_ref())
+            .map(|o| o.target)
+    }
+
+    fn resolve_item_remote_wearer(&self, item_guid: PersistentGuid, local_pid: u32) -> Option<u32> {
+        if let Some(TargetRef::PeerBody(pid)) = self
+            .shadow_ledger
+            .entity_ledger
+            .get(&item_guid)
+            .and_then(|r| r.owner.as_ref())
+            .map(|o| o.target)
+        {
+            if pid != local_pid {
+                return Some(pid);
+            }
+        }
+        if Il2CppApi::get().is_some() {
+            if let Some(item_obj) = unsafe { lookup_actor_by_guid(item_guid) } {
+                let owner_ptr: *mut fots_modloader_il2cpp::Il2CppObject = unsafe {
+                    fots_modloader_sdk::il2cpp::read_field(
+                        item_obj,
+                        fots_modloader_sdk::generated::offsets::proto::item::instance::CONTAINED_IN,
+                    )
+                };
+                if let Some(pid) = peer_id_for_avatar_ptr(owner_ptr) {
+                    if pid != local_pid {
+                        return Some(pid);
+                    }
+                }
+            }
+        }
+        None
+    }
+
+    fn resolve_rp_item_label(
+        &self,
+        item_guid: PersistentGuid,
+        active_guid: PersistentGuid,
+        active_obj_ptr: usize,
+        replaced_prefab: Option<&str>,
+    ) -> String {
+        if let Some(p) = replaced_prefab.filter(|s| !s.trim().is_empty()) {
+            return p.to_string();
+        }
+        if Il2CppApi::get().is_some() {
+            if active_obj_ptr != 0 {
+                let name = unsafe {
+                    read_canonical_prefab_name(
+                        active_obj_ptr as *mut fots_modloader_il2cpp::Il2CppObject,
+                    )
+                };
+                if !name.is_empty() {
+                    return name;
+                }
+            }
+            if let Some(item_obj) = unsafe {
+                lookup_actor_by_guid(active_guid).or_else(|| lookup_actor_by_guid(item_guid))
+            } {
+                let name = unsafe { read_canonical_prefab_name(item_obj) };
+                if !name.is_empty() {
+                    return name;
+                }
+            }
+        }
+        for g in [active_guid, item_guid] {
+            if let Some(prefab) = self
+                .shadow_ledger
+                .entity_ledger
+                .get(&g)
+                .and_then(|r| r.spawn.as_ref())
+                .map(|s| s.prefab.as_str())
+                .filter(|s| !s.trim().is_empty())
+            {
+                return prefab.to_string();
+            }
+        }
+        String::new()
     }
 
     fn track_loose_item(&mut self, guid: PersistentGuid) {

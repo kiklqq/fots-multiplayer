@@ -110,10 +110,10 @@ fn gameplay_hooks_install_toggle_and_remove_via_host_api() {
 
     let mut hooks = unsafe { GameplayHooks::install_via_host(api) }
         .expect("install_via_host should succeed with mock HookApi");
-    assert_eq!(hooks.len(), 50);
+    assert_eq!(hooks.len(), 51);
     assert!(hooks.is_enabled());
-    assert_eq!(MOCK_CREATED.load(Ordering::Acquire), 50);
-    assert_eq!(MOCK_ENABLED.load(Ordering::Acquire), 50);
+    assert_eq!(MOCK_CREATED.load(Ordering::Acquire), 51);
+    assert_eq!(MOCK_ENABLED.load(Ordering::Acquire), 51);
 
     let recorded = mock_rvas()
         .lock()
@@ -222,6 +222,10 @@ fn gameplay_hooks_install_toggle_and_remove_via_host_api() {
         "Character::CalculateListOfOperations missing"
     );
     assert!(
+        recorded.contains(&0x72A7A0),
+        "Character::ExecBreathing missing"
+    );
+    assert!(
         !recorded.contains(&0x6D4760),
         "Actor::get_Name must NOT be hooked"
     );
@@ -232,14 +236,14 @@ fn gameplay_hooks_install_toggle_and_remove_via_host_api() {
 
     hooks.set_enabled(false).expect("disable via host");
     assert!(!hooks.is_enabled());
-    assert_eq!(MOCK_DISABLED.load(Ordering::Acquire), 50);
+    assert_eq!(MOCK_DISABLED.load(Ordering::Acquire), 51);
 
     hooks.set_enabled(true).expect("re-enable via host");
     assert!(hooks.is_enabled());
-    assert_eq!(MOCK_ENABLED.load(Ordering::Acquire), 100);
+    assert_eq!(MOCK_ENABLED.load(Ordering::Acquire), 102);
 
     drop(hooks);
-    assert_eq!(MOCK_REMOVED.load(Ordering::Acquire), 50);
+    assert_eq!(MOCK_REMOVED.load(Ordering::Acquire), 51);
 }
 
 #[derive(Default)]

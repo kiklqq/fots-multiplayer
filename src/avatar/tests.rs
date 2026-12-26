@@ -774,3 +774,36 @@ fn verified_speed_multiplier_and_animator_layer_constants_match_re() {
         1
     );
 }
+
+#[test]
+#[allow(clippy::assertions_on_constants)]
+fn mp_character_voice_mute_flag_speech_filter_and_audio_rvas() {
+    assert_eq!(RVA_AUDIO_SOURCE_SET_MUTE, 0x2AE0F00);
+    assert_eq!(RVA_AUDIO_SOURCE_STOP, 0x2AE07D0);
+    assert_eq!(OFFSET_ACTOR_AUDIO_SOURCE_CONVERSATION, 0x1A8);
+    assert_eq!(OFFSET_CHARACTER_AUDIO_SOURCE_BREATHING, 0x938);
+
+    // Vanilla dialogue voice-over (`node_full_name` non-empty) is blocked when muted;
+    // text-only MP RP chat & vitals bubbles (`node_full_name` empty) remain visible!
+    assert!(should_block_remote_speech_for_voice_mute(
+        true,
+        "Sandy/Hurt_01"
+    ));
+    assert!(!should_block_remote_speech_for_voice_mute(
+        false,
+        "Sandy/Hurt_01"
+    ));
+    assert!(!should_block_remote_speech_for_voice_mute(true, ""));
+    assert!(!should_block_remote_speech_for_voice_mute(true, "   "));
+
+    set_character_voices_muted(true);
+    assert!(are_character_voices_muted());
+    set_character_voices_muted(false);
+    assert!(!are_character_voices_muted());
+
+    // `#417`/`#419`: verified `MagicaCloth.MagicaMeshCloth` TypeMeta.
+    assert_eq!(TYPE_MAGICA_MESH_CLOTH.assembly, "MagicaCloth.dll");
+    assert_eq!(TYPE_MAGICA_MESH_CLOTH.namespace, "MagicaCloth");
+    assert_eq!(TYPE_MAGICA_MESH_CLOTH.name, "MagicaMeshCloth");
+    assert_eq!(TYPE_MAGICA_MESH_CLOTH.typedef_index, 11996);
+}

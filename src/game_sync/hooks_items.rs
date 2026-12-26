@@ -246,7 +246,16 @@ unsafe extern "C-unwind" fn detour_item_set_owner(
         && is_persistent_flag_set(this)
         && marked_for_destroy == 0;
     if !capture {
-        return orig(this, new_owner, params, level, sort_type, method);
+        let ret = orig(this, new_owner, params, level, sort_type, method);
+        if !new_owner.is_null() {
+            let target_item = if is_unity_object_alive(ret) {
+                ret
+            } else {
+                this
+            };
+            let _ = crate::game_sync::hide_orphaned_locked_forms(target_item);
+        }
+        return ret;
     }
 
     let old_guid = read_persistent_guid(this);
@@ -327,8 +336,13 @@ unsafe extern "C-unwind" fn detour_item_set_owner(
         (None, None)
     };
 
+    if !new_owner.is_null() {
+        let _ = crate::game_sync::hide_orphaned_locked_forms(active_obj);
+    }
+
     push_local_event(LocalGameEvent::ItemOwnerChanged {
         item_guid,
+        old_owner_ptr: old_owner as usize,
         target_ptr: new_owner as usize,
         target_guid,
         params: params_vec,
@@ -355,10 +369,13 @@ unsafe extern "C-unwind" fn detour_item_lock_lock(
         let orig: FnItemLockLock = core::mem::transmute(orig_addr);
         orig(this, locked, with_sound, method);
     }
-    if should_record_item_hook() && !this.is_null() {
+    if !this.is_null() {
         let item_ptr: *mut Il2CppObject =
             read_field(this, offsets::proto::item_extension::instance::ITEM);
-        if !item_ptr.is_null() && is_persistent_flag_set(item_ptr) {
+        if !item_ptr.is_null() {
+            let _ = crate::game_sync::hide_orphaned_locked_forms(item_ptr);
+        }
+        if should_record_item_hook() && !item_ptr.is_null() && is_persistent_flag_set(item_ptr) {
             if let Some(item_guid) = read_persistent_guid(item_ptr) {
                 let actual_locked =
                     read_field::<u8>(this, offsets::proto::item_lock::instance::LOCKED) != 0;

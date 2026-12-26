@@ -4,17 +4,19 @@
 //! - `Proto.Character::PlayDamageComment` (`0x745430`)
 //! - `Proto.Character::PlayDamageSound` (`0x745890`)
 //! - `Proto.GameManager::Subtitle` (`0x847630`)
+//! - `Proto.Character::ExecBreathing` (`0x72A7A0`)
 //!
-//! All 5 targets are verified `icf_shared = false` and execute strictly on the Unity main thread.
+//! All 6 targets are verified `icf_shared = false` and execute strictly on the Unity main thread.
 //! Detours use `extern "C-unwind"` so managed IL2CPP exceptions unwind cleanly across Rust FFI.
 
+use crate::avatar::{are_character_voices_muted, is_protected_avatar_ptr};
 use crate::game_sync::hooks::{is_outbound_sync_enabled, push_local_event, GameplayHookTarget};
 use crate::game_sync::{read_local_character, LocalGameEvent};
 use crate::protocol::{CharacterSpeechData, CharacterVocalEvent, ExpressionAction};
 use crate::suppress::{is_suppressed, SuppressCategory};
 use core::ffi::c_void;
 use fots_modloader_il2cpp::{Il2CppObject, Il2CppString as RawIl2CppString, MethodInfo};
-use fots_modloader_sdk::generated::{offsets, rvas, types};
+use fots_modloader_sdk::generated::{offsets, rvas, types, MethodRva};
 use fots_modloader_sdk::il2cpp::invoke::CachedRvaMethod;
 use fots_modloader_sdk::il2cpp::{read_field, Il2CppString};
 use std::collections::HashMap;
@@ -31,11 +33,20 @@ pub const BODY_EXPRESSION_TYPE_VISEME: i32 = 4;
 /// Per-type cooldown window for high-frequency hit/pain vocal hooks (150 ms).
 pub const VOCAL_COOLDOWN_MS: u64 = 150;
 
+/// Verified non-ICF RVA for `Proto.Character::ExecBreathing(string type_str, string direction_str)`
+/// (`dump.cs`, `#412`/`#415`). Suppressed while `are_character_voices_muted()` is true in MP.
+pub const RVA_CHAR_EXEC_BREATHING: MethodRva = MethodRva {
+    rva: 0x72A7A0,
+    arity: 3,
+    icf_shared: false,
+};
+
 static ORIG_GM_SUBTITLE: AtomicUsize = AtomicUsize::new(0);
 static ORIG_CHAR_PLAY_DAMAGE_COMMENT: AtomicUsize = AtomicUsize::new(0);
 static ORIG_CHAR_PLAY_DAMAGE_SOUND: AtomicUsize = AtomicUsize::new(0);
 static ORIG_CHAR_START_BODY_EXPRESSION: AtomicUsize = AtomicUsize::new(0);
 static ORIG_CHAR_STOP_BODY_EXPRESSION: AtomicUsize = AtomicUsize::new(0);
+static ORIG_CHAR_EXEC_BREATHING: AtomicUsize = AtomicUsize::new(0);
 
 static METHOD_DIALOGUE_NODE_GET_FULL_NAME: CachedRvaMethod = CachedRvaMethod::new(
     types::proto_dialogue::NODE,
@@ -144,6 +155,13 @@ type FnCharStartBodyExpression = unsafe extern "C-unwind" fn(
 type FnCharStopBodyExpression =
     unsafe extern "C-unwind" fn(*mut Il2CppObject, i32, f32, *const MethodInfo);
 
+type FnCharExecBreathing = unsafe extern "C-unwind" fn(
+    *mut Il2CppObject,
+    *mut RawIl2CppString,
+    *mut RawIl2CppString,
+    *const MethodInfo,
+);
+
 /// Read `convo.node (+0x58).get_FullName()` safely (`Proto.Dialogue.Node` is a plain C# class,
 /// NOT a `UnityEngine.Object`, so `invoke_managed_instance` is required).
 unsafe fn read_dialogue_node_full_name(convo: *mut Il2CppObject) -> Option<String> {
@@ -167,6 +185,13 @@ unsafe fn is_local_player_ptr(actor: *mut Il2CppObject) -> bool {
     !actor.is_null() && read_local_character().is_some_and(|local| local == actor)
 }
 
+#[inline]
+unsafe fn should_mute_actor_voice(actor: *mut Il2CppObject) -> bool {
+    are_character_voices_muted()
+        && !actor.is_null()
+        && (is_local_player_ptr(actor) || is_protected_avatar_ptr(actor))
+}
+
 #[allow(clippy::too_many_arguments)]
 unsafe extern "C-unwind" fn detour_gm_subtitle(
     this: *mut Il2CppObject,
@@ -180,6 +205,9 @@ unsafe extern "C-unwind" fn detour_gm_subtitle(
     duration: *mut f32,
     method: *const MethodInfo,
 ) -> *mut Il2CppObject {
+    if should_mute_actor_voice(actor) {
+        return core::ptr::null_mut();
+    }
     let orig_addr = ORIG_GM_SUBTITLE.load(Ordering::Acquire);
     let ret = if orig_addr != 0 {
         let orig: FnGameManagerSubtitle = core::mem::transmute(orig_addr);
@@ -260,6 +288,9 @@ unsafe extern "C-unwind" fn detour_char_play_damage_comment(
     can_interrupt_conversation: u8,
     method: *const MethodInfo,
 ) {
+    if should_mute_actor_voice(this) {
+        return;
+    }
     let orig_addr = ORIG_CHAR_PLAY_DAMAGE_COMMENT.load(Ordering::Acquire);
     if orig_addr != 0 {
         let orig: FnCharPlayDamageComment = core::mem::transmute(orig_addr);
@@ -431,7 +462,23 @@ unsafe extern "C-unwind" fn detour_char_stop_body_expression(
     }
 }
 
-pub(crate) fn reaction_hook_targets() -> [GameplayHookTarget; 5] {
+unsafe extern "C-unwind" fn detour_char_exec_breathing(
+    this: *mut Il2CppObject,
+    type_str: *mut RawIl2CppString,
+    direction_str: *mut RawIl2CppString,
+    method: *const MethodInfo,
+) {
+    if should_mute_actor_voice(this) {
+        return;
+    }
+    let orig_addr = ORIG_CHAR_EXEC_BREATHING.load(Ordering::Acquire);
+    if orig_addr != 0 {
+        let orig: FnCharExecBreathing = core::mem::transmute(orig_addr);
+        orig(this, type_str, direction_str, method);
+    }
+}
+
+pub(crate) fn reaction_hook_targets() -> [GameplayHookTarget; 6] {
     [
         (
             "Proto.GameManager::Subtitle",
@@ -462,6 +509,12 @@ pub(crate) fn reaction_hook_targets() -> [GameplayHookTarget; 5] {
             rvas::proto::character::STOP_BODY_EXPRESSION_A3,
             detour_char_stop_body_expression as *const () as *mut c_void,
             &ORIG_CHAR_STOP_BODY_EXPRESSION,
+        ),
+        (
+            "Proto.Character::ExecBreathing",
+            RVA_CHAR_EXEC_BREATHING,
+            detour_char_exec_breathing as *const () as *mut c_void,
+            &ORIG_CHAR_EXEC_BREATHING,
         ),
     ]
 }
