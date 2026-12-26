@@ -269,7 +269,11 @@ fn handle_command(
         }
         DiscoveryCommand::CheckHealth => match client.get_health() {
             Ok((h, http_ms)) => {
-                let udp_addr = resolve_host_port(&h.relay_udp_host, h.relay_udp_port).ok();
+                let effective_host = crate::discovery::resolve_effective_relay_udp_host(
+                    client.base_url(),
+                    &h.relay_udp_host,
+                );
+                let udp_addr = resolve_host_port(&effective_host, h.relay_udp_port).ok();
                 if udp_addr.is_some() {
                     *cached_relay_udp = udp_addr;
                 }
@@ -279,7 +283,7 @@ fn handle_command(
                 let _ = ev_tx.send(DiscoveryEvent::HealthChecked {
                     ok: h.status.eq_ignore_ascii_case("ok"),
                     ping_ms,
-                    relay_udp_host: h.relay_udp_host,
+                    relay_udp_host: effective_host,
                     relay_udp_port: h.relay_udp_port,
                     rooms_count: h.rooms_count,
                     error: None,
@@ -300,7 +304,11 @@ fn handle_command(
             visible_stamp.store(unix_now_ms(), Ordering::Release);
         }
         DiscoveryCommand::CreateRoom(req) => match client.create_room(&req) {
-            Ok(resp) => {
+            Ok(mut resp) => {
+                resp.relay_udp_host = crate::discovery::resolve_effective_relay_udp_host(
+                    client.base_url(),
+                    &resp.relay_udp_host,
+                );
                 if let Ok(addr) = resp.resolve_relay_addr() {
                     *cached_relay_udp = Some(addr);
                 }
@@ -314,7 +322,11 @@ fn handle_command(
             }
         },
         DiscoveryCommand::JoinRoom { room_id, req } => match client.join_room(room_id, &req) {
-            Ok(resp) => {
+            Ok(mut resp) => {
+                resp.relay_udp_host = crate::discovery::resolve_effective_relay_udp_host(
+                    client.base_url(),
+                    &resp.relay_udp_host,
+                );
                 if let Ok(addr) = resp.resolve_relay_addr() {
                     *cached_relay_udp = Some(addr);
                 }
@@ -373,16 +385,24 @@ fn poll_rooms_and_ping(
     ev_tx: &Sender<DiscoveryEvent>,
 ) {
     match client.list_rooms() {
-        Ok((list, http_ms)) => {
+        Ok((mut list, http_ms)) => {
+            for room in &mut list.rooms {
+                room.relay_udp_host = crate::discovery::resolve_effective_relay_udp_host(
+                    client.base_url(),
+                    &room.relay_udp_host,
+                );
+            }
             if let Some(first) = list.rooms.first() {
                 if let Ok(addr) = first.resolve_relay_addr() {
                     *cached_relay_udp = Some(addr);
                 }
             } else if cached_relay_udp.is_none() {
                 if let Ok((health, _)) = client.get_health() {
-                    if let Ok(addr) =
-                        resolve_host_port(&health.relay_udp_host, health.relay_udp_port)
-                    {
+                    if let Ok(addr) = crate::discovery::resolve_host_port_for_discovery(
+                        client.base_url(),
+                        &health.relay_udp_host,
+                        health.relay_udp_port,
+                    ) {
                         *cached_relay_udp = Some(addr);
                     }
                 }

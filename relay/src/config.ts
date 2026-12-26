@@ -16,6 +16,8 @@ export interface RelayConfig {
   udpPortRangeMax: number;
   /** Public UDP host/IP advertised in HTTP responses (default: "127.0.0.1"). */
   publicUdpHost: string;
+  /** Whether `publicUdpHost` was explicitly configured (disables HTTP `Host` header inference). */
+  publicUdpHostExplicit: boolean;
   /** Server version string reported in `/v1/health`. */
   serverVersion: string;
   /** Minimum supported FotS multiplayer protocol version. */
@@ -68,6 +70,13 @@ export function loadConfig(overrides: Partial<RelayConfig> = {}): RelayConfig {
   const parsedUdp =
     explicitUdp !== undefined && explicitUdp.trim() !== "" ? Number(explicitUdp) : undefined;
 
+  const envPublicHost = (
+    process.env.RELAY_PUBLIC_HOST ||
+    process.env.FOTS_PUBLIC_UDP_HOST ||
+    ""
+  ).trim();
+  const overridePublicHost = overrides.publicUdpHost?.trim();
+
   const base: RelayConfig = {
     httpHost: process.env.FOTS_HTTP_HOST || "0.0.0.0",
     httpPort: parseIntEnv("FOTS_HTTP_PORT", 7780),
@@ -78,8 +87,9 @@ export function loadConfig(overrides: Partial<RelayConfig> = {}): RelayConfig {
         : undefined,
     udpPortRangeMin: rangeMin,
     udpPortRangeMax: rangeMax,
-    publicUdpHost:
-      process.env.RELAY_PUBLIC_HOST || process.env.FOTS_PUBLIC_UDP_HOST || "127.0.0.1",
+    publicUdpHost: overridePublicHost || envPublicHost || "127.0.0.1",
+    publicUdpHostExplicit:
+      overrides.publicUdpHostExplicit ?? Boolean(overridePublicHost || envPublicHost),
     serverVersion: "0.1.0",
     minProtocolVersion: parseIntEnv("FOTS_MIN_PROTOCOL_VERSION", 1),
     maxProtocolVersion: parseIntEnv("FOTS_MAX_PROTOCOL_VERSION", 99),

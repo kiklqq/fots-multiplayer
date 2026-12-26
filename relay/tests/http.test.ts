@@ -240,4 +240,71 @@ describe("fots-relay HTTP/JSON Discovery Control Plane", () => {
       limitedRelay.stop();
     }
   });
+
+  test("Infers advertised relay_udp_host from HTTP Host header when RELAY_PUBLIC_HOST is unset", async () => {
+    const autoHostRelay = new FotsRelayServer({
+      httpHost: "127.0.0.1",
+      httpPort: 0,
+      udpHost: "127.0.0.1",
+      publicUdpHostExplicit: false,
+      sweeperIntervalMs: 60_000,
+      disableRateLimit: true,
+    });
+    const { httpUrl } = await autoHostRelay.start();
+    try {
+      const healthRes = await fetch(`${httpUrl}/v1/health`, {
+        headers: { Host: "144.31.7.86:7780" },
+      });
+      expect(healthRes.status).toBe(200);
+      const health = (await healthRes.json()) as HealthResponse;
+      expect(health.relay_udp_host).toBe("144.31.7.86");
+
+      const createRes = await fetch(`${httpUrl}/v1/rooms`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Host: "144.31.7.86:7780",
+        },
+        body: JSON.stringify({
+          name: "VPS Auto-Host Room",
+          max_players: 4,
+          protocol_version: 6,
+          host: { name: "Cass", preset: "Sandy", player_uid: "uid-cass-auto-1" },
+        }),
+      });
+      expect(createRes.status).toBe(201);
+      const created = (await createRes.json()) as RoomSessionCredentials;
+      expect(created.relay_udp_host).toBe("144.31.7.86");
+
+      const listRes = await fetch(`${httpUrl}/v1/rooms`, {
+        headers: { Host: "144.31.7.86:7780" },
+      });
+      const list = (await listRes.json()) as RoomListResponse;
+      expect(list.rooms[0]!.relay_udp_host).toBe("144.31.7.86");
+
+      const joinRes = await fetch(`${httpUrl}/v1/rooms/${created.room_id}/join`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Host: "144.31.7.86:7780",
+        },
+        body: JSON.stringify({
+          protocol_version: 6,
+          peer: { name: "Guest", preset: "Virginia", player_uid: "uid-guest-auto-2" },
+        }),
+      });
+      expect(joinRes.status).toBe(200);
+      const joined = (await joinRes.json()) as RoomSessionCredentials;
+      expect(joined.relay_udp_host).toBe("144.31.7.86");
+
+      // Explicit publicUdpHost override on the default `relay` fixture must ignore Host header
+      const explicitRes = await fetch(`${baseUrl}/v1/health`, {
+        headers: { Host: "144.31.7.86:7780" },
+      });
+      const explicitHealth = (await explicitRes.json()) as HealthResponse;
+      expect(explicitHealth.relay_udp_host).toBe("127.0.0.1");
+    } finally {
+      autoHostRelay.stop();
+    }
+  });
 });

@@ -11,13 +11,14 @@ use crate::avatar::clone::{
 use crate::avatar::clone_traits::reset_cloned_model_traits_to_rested;
 use crate::avatar::expressions::{RemoteExpressionPlayer, RVA_ANIMATOR_SET_LAYER_WEIGHT};
 use crate::avatar::head_look::{
-    deactivate_clone_head_look, drive_clone_head_look, RemoteHeadLookState,
+    deactivate_clone_head_look, drive_clone_head_look, ensure_clone_animator_normal_update_mode,
+    set_clone_animator_normal_update_mode, RemoteHeadLookState,
 };
 use crate::avatar::puppet::{
     call_puppet_master_teleport, deactivate_unsafe_puppet_master_go,
     is_puppet_master_live_and_safe, puppet_master_mode_for_control_mode,
     read_character_puppet_master, read_character_ragdoll, set_clone_capsule_enabled,
-    OFFSET_PUPPET_MASTER_MODE,
+    OFFSET_PUPPET_MASTER_FIX_TARGET_TRANSFORMS, OFFSET_PUPPET_MASTER_MODE,
 };
 use crate::avatar::ragdoll_pose::{step_remote_ragdoll_pose, RemoteRagdollPoseState};
 use crate::avatar::reactions::{play_remote_vocal_on_clone, PendingVocalQueue};
@@ -295,6 +296,7 @@ pub(crate) unsafe fn assert_clone_animated_base_layers(
         return;
     }
     let _ = Behaviour::set_enabled(animator, true);
+    set_clone_animator_normal_update_mode(animator, local_anim);
     let mut base_idx: i32 = read_field(clone_char, OFFSET_CHARACTER_BASE_ANIMATOR_LAYER_INDEX);
     if base_idx >= 0 {
         let mut one: f32 = 1.0;
@@ -856,6 +858,7 @@ pub(crate) unsafe fn drive_dummy_pose(
             offsets::proto::ragdoll_controller::instance::PUPPET_MASTER,
         );
         if is_puppet_master_live_and_safe(pm, local_pm, local_tf) {
+            write_value_field::<u8>(pm, OFFSET_PUPPET_MASTER_FIX_TARGET_TRANSFORMS, 0);
             write_value_field::<i32>(pm, OFFSET_PUPPET_MASTER_MODE, pm_mode);
             if mode_changed {
                 // Keep PuppetMaster disabled while 17-bone ragdoll playback owns the skeleton so
@@ -1029,8 +1032,11 @@ pub(crate) unsafe fn drive_dummy_pose(
         if pose.control_mode == 0 {
             if mode_changed {
                 assert_clone_animated_base_layers(clone_char, local_anim);
-            } else if !is_behaviour_enabled_pose(animator) {
-                let _ = Behaviour::set_enabled(animator, true);
+            } else {
+                if !is_behaviour_enabled_pose(animator) {
+                    let _ = Behaviour::set_enabled(animator, true);
+                }
+                let _ = ensure_clone_animator_normal_update_mode(animator, local_anim);
             }
             let _ = ensure_cloned_speed_multipliers(clone_char, false);
         }

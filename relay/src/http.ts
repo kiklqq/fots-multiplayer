@@ -74,6 +74,47 @@ function parseBoolParam(val: string | null): boolean {
   return val === "1" || val === "true";
 }
 
+function isLoopbackOrUnspecifiedHost(host: string): boolean {
+  const clean = host.trim().replace(/^\[|\]$/g, "").toLowerCase();
+  if (!clean || clean === "localhost" || clean === "0.0.0.0" || clean === "::1" || clean === "::") {
+    return true;
+  }
+  return /^127(?:\.\d{1,3}){3}$/.test(clean);
+}
+
+/**
+ * Extract the bare host from an HTTP `Host` / `X-Forwarded-Host` header (stripping `:port`) and
+ * infer the advertised UDP host when `RELAY_PUBLIC_HOST` was not explicitly configured (`#378`).
+ */
+export function inferAdvertisedUdpHost(
+  config: Pick<RelayConfig, "publicUdpHost" | "publicUdpHostExplicit">,
+  hostHeader: string | null,
+  fallbackHost: string,
+): string {
+  if (config.publicUdpHostExplicit) {
+    return fallbackHost;
+  }
+  const raw = (hostHeader ?? "").split(",")[0]?.trim() ?? "";
+  if (!raw || /[\s/@\\]/.test(raw)) {
+    return fallbackHost;
+  }
+  let host = raw;
+  if (raw.startsWith("[")) {
+    const closeIdx = raw.indexOf("]");
+    if (closeIdx <= 1) return fallbackHost;
+    host = raw.slice(1, closeIdx);
+  } else {
+    const colonIdx = raw.lastIndexOf(":");
+    if (colonIdx > 0 && raw.indexOf(":") === colonIdx && /^\d+$/.test(raw.slice(colonIdx + 1))) {
+      host = raw.slice(0, colonIdx);
+    }
+  }
+  if (!host || isLoopbackOrUnspecifiedHost(host)) {
+    return fallbackHost;
+  }
+  return host;
+}
+
 export class HttpDiscoveryServer {
   private server: ReturnType<typeof Bun.serve> | null = null;
   private readonly limiter = new IpRateLimiter();
@@ -142,6 +183,12 @@ export class HttpDiscoveryServer {
     const url = new URL(req.url);
     const path = url.pathname.replace(/\/+$/, "") || "/";
     const ip = this.clientIp(req, srv);
+    const requestHostHeader = req.headers.get("x-forwarded-host") ?? req.headers.get("host");
+    const advertisedHost = inferAdvertisedUdpHost(
+      this.config,
+      requestHostHeader,
+      this.store.getAdvertisedUdpEndpoint().host,
+    );
 
     try {
       // GET /v1/health
@@ -157,7 +204,7 @@ export class HttpDiscoveryServer {
           server_version: this.config.serverVersion,
           min_protocol_version: this.config.minProtocolVersion,
           max_protocol_version: this.config.maxProtocolVersion,
-          relay_udp_host: udp.host,
+          relay_udp_host: advertisedHost,
           relay_udp_port: udp.port,
           uptime_s: Math.floor((Date.now() - this.startedAt) / 1000),
           rooms_count: roomsCount,
@@ -192,7 +239,9 @@ export class HttpDiscoveryServer {
         const hideLocked = parseBoolParam(url.searchParams.get("hide_locked"));
 
         const body: RoomListResponse = {
-          rooms: this.store.listRooms({ protocol, query, hideFull, hideLocked }),
+          rooms: this.store
+            .listRooms({ protocol, query, hideFull, hideLocked })
+            .map((room) => ({ ...room, relay_udp_host: advertisedHost })),
           server_time_ms: Date.now(),
         };
         return jsonResponse(body, 200);
@@ -205,7 +254,7 @@ export class HttpDiscoveryServer {
 
         const body = await parseJsonBody<CreateRoomRequest>(req);
         const creds = this.store.createRoom(body);
-        return jsonResponse(creds, 201);
+        return jsonResponse({ ...creds, relay_udp_host: advertisedHost }, 201);
       }
 
       // POST /v1/rooms/:roomId/(join|heartbeat|host-ready|leave)
@@ -219,7 +268,7 @@ export class HttpDiscoveryServer {
           if (limited) return limited;
           const body = await parseJsonBody<JoinRoomRequest>(req);
           const creds = this.store.joinRoom(roomIdOrCode, body);
-          return jsonResponse(creds, 200);
+          return jsonResponse({ ...creds, relay_udp_host: advertisedHost }, 200);
         }
 
         if (action === "heartbeat") {

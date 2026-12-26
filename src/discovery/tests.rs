@@ -277,3 +277,52 @@ fn discovery_http_client_and_visibility_gated_worker_end_to_end() {
     let _ = http_thread.join();
     let _ = udp_thread.join();
 }
+
+#[test]
+fn resolve_effective_relay_udp_addr_substitutes_discovery_host_when_loopback() {
+    // VPS without RELAY_PUBLIC_HOST returns 127.0.0.1 / localhost / 0.0.0.0 / ::1 -> substitute
+    assert_eq!(
+        resolve_effective_relay_udp_addr("http://144.31.7.86:7780/", "127.0.0.1:53916"),
+        "144.31.7.86:53916"
+    );
+    assert_eq!(
+        resolve_effective_relay_udp_addr("http://144.31.7.86:7780", "localhost:53916"),
+        "144.31.7.86:53916"
+    );
+    assert_eq!(
+        resolve_effective_relay_udp_addr("https://relay.fots.example/api/", "0.0.0.0:41234"),
+        "relay.fots.example:41234"
+    );
+    assert_eq!(
+        resolve_effective_relay_udp_addr("http://144.31.7.86:7780", "[::1]:53916"),
+        "144.31.7.86:53916"
+    );
+
+    // Explicit non-loopback reported UDP host must ALWAYS be preserved (e.g. split HTTP/UDP hosts)
+    assert_eq!(
+        resolve_effective_relay_udp_addr("http://144.31.7.86:7780/", "203.0.113.9:53916"),
+        "203.0.113.9:53916"
+    );
+
+    // Local development (both discovery URL and reported UDP are loopback) keeps loopback
+    assert_eq!(
+        resolve_effective_relay_udp_addr("http://127.0.0.1:7780/", "127.0.0.1:53916"),
+        "127.0.0.1:53916"
+    );
+
+    // Response helper uses discovery_url fallback cleanly
+    let join_resp = JoinRoomResp {
+        room_id: 1,
+        peer_id: 2,
+        host_peer_id: 1,
+        host_epoch: 1,
+        relay_token: "0123456789abcdef0123456789abcdef".to_string(),
+        players: Vec::new(),
+        relay_udp_host: "127.0.0.1".to_string(),
+        relay_udp_port: 53916,
+    };
+    let resolved = join_resp
+        .resolve_relay_addr_for("http://144.31.7.86:7780/")
+        .expect("fallback IPv4 resolution");
+    assert_eq!(resolved.to_string(), "144.31.7.86:53916");
+}

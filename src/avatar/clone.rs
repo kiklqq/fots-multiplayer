@@ -22,7 +22,10 @@ use crate::avatar::clone_guards::{
 };
 use crate::avatar::clone_traits::strip_cloned_non_hair_items;
 use crate::avatar::hair::{is_hair_or_face_attachment_name, suppress_hidden_item_operables};
-use crate::avatar::head_look::configure_cloned_head_look;
+use crate::avatar::head_look::{
+    configure_cloned_head_look, disable_competing_clone_ik_and_posture,
+    set_clone_animator_normal_update_mode,
+};
 use crate::avatar::peer_actions::inject_custom_peer_operations;
 use crate::avatar::pose::{assert_clone_animated_base_layers, CLICKABLE_CHEST_Y_STANDING};
 use crate::avatar::puppet::{
@@ -628,6 +631,7 @@ pub unsafe fn verify_and_activate_clone_clickables(
 /// Must be called on the Unity main thread with live `local_char` and cloned `clone_char`.
 pub(crate) unsafe fn configure_cloned_dummy(
     local_char: *mut Il2CppObject,
+    clone_root_go: *mut Il2CppObject,
     clone_char: *mut Il2CppObject,
     initial_pos: NetVec3,
     initial_rot: NetQuat,
@@ -774,6 +778,7 @@ pub(crate) unsafe fn configure_cloned_dummy(
     let (clickables_active, clickables_valid) =
         verify_and_activate_clone_clickables(clone_char, local_char);
     configure_cloned_head_look(local_char, clone_char);
+    disable_competing_clone_ik_and_posture(local_char, clone_root_go, clone_char);
 
     // Reset & freeze all 14 `CharacterModel` traits (stamina=1.0, pleasure/orgasm/wetness/oil/
     // sweat=0.0, frozen=1), disable `allowChangingSkinMaterials` (protects shared template physic
@@ -887,6 +892,9 @@ pub(crate) unsafe fn configure_cloned_dummy(
         let mut rm: u8 = 0;
         let _ =
             METHOD_ANIMATOR_SET_APPLY_ROOT_MOTION.invoke_instance(anim, &mut il2cpp_args![&mut rm]);
+        // Switch clone `Animator` from `AnimatePhysics (1)` to `Normal (0)` (`#376`) so Unity
+        // evaluates bones cleanly every render frame right before `LateUpdate` (0 flicker!).
+        set_clone_animator_normal_update_mode(anim, local_anim);
     }
 
     if let Some(tf) = Component::transform(clone_char) {

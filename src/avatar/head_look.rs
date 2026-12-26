@@ -14,19 +14,21 @@
 
 use crate::avatar::pose::rotate_vec_by_quat;
 use crate::avatar::ragdoll_pose::{
-    BONE_HEAD, BONE_NECK, OFFSET_CHARACTER_LOOK_AT_IK, RVA_ANIMATOR_GET_BONE_TRANSFORM,
+    BONE_HEAD, BONE_NECK, OFFSET_CHARACTER_AIM_IK_PRIMARY, OFFSET_CHARACTER_AIM_IK_SECONDARY,
+    OFFSET_CHARACTER_FULL_BODY_BIPED_IK, OFFSET_CHARACTER_GROUNDER, OFFSET_CHARACTER_LOOK_AT_IK,
+    RVA_ANIMATOR_GET_BONE_TRANSFORM,
 };
 use crate::protocol::{NetQuat, NetVec3};
 use crate::suppress::{SuppressCategory, SuppressGuard};
 use fots_modloader_il2cpp::{Il2CppObject, Vector3};
 use fots_modloader_sdk::generated::{offsets, types, TypeMeta};
 use fots_modloader_sdk::il2cpp::{
-    read_field, unbox_value, write_ref_field, write_value_field, CachedRvaMethod,
+    read_field, unbox_value, write_ref_field, write_value_field, CachedRvaMethod, Il2CppArray,
 };
 use fots_modloader_sdk::unity::{
-    is_unity_object_alive, read_local_character, Behaviour, Transform,
+    is_unity_object_alive, read_local_character, Behaviour, Component, GameObject, Transform,
 };
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::{OnceLock, RwLock};
 
 /// Verified `Proto.Character` head/eye look field offsets (`dump.cs` TypeDefIndex 2057).
@@ -89,6 +91,24 @@ pub const EYE_HEIGHT_STANDING_M: f32 = 1.55;
 pub const EYE_HEIGHT_CROUCHING_M: f32 = 1.12;
 pub const EYE_HEIGHT_PRONE_M: f32 = 0.50;
 
+/// Verified non-ICF RVAs for `UnityEngine.Animator` update mode (`#376`, `Normal = 0`,
+/// `AnimatePhysics = 1`) — switching remote clones to `Normal (0)` eliminates 50 Hz
+/// `AnimatePhysics` vs 60–144 FPS `LateUpdate` bone-accumulation flicker.
+pub const RVA_ANIMATOR_GET_UPDATE_MODE: usize = 0x2ADAB30;
+pub const RVA_ANIMATOR_SET_UPDATE_MODE: usize = 0x2ADAF40;
+pub const ANIMATOR_UPDATE_MODE_NORMAL: i32 = 0;
+
+/// Verified `Proto.Character.IKComponents` (`IK[]`) and `Proto.PostureCorrecter.active` (`bool`)
+/// offsets (`#376`), plus `RootMotion.FinalIK.IKExecutionOrder` metadata.
+pub const OFFSET_CHARACTER_IK_COMPONENTS: usize = 0x9A8;
+pub const OFFSET_POSTURE_CORRECTER_ACTIVE: usize = 0x20;
+pub const TYPE_IK_EXECUTION_ORDER: TypeMeta = TypeMeta {
+    assembly: "Assembly-CSharp.dll",
+    namespace: "RootMotion.FinalIK",
+    name: "IKExecutionOrder",
+    typedef_index: 7711,
+};
+
 pub const TYPE_EYE_AND_HEAD_ANIMATOR: TypeMeta = TypeMeta {
     assembly: "Assembly-CSharp.dll",
     namespace: "RealisticEyeMovements",
@@ -110,6 +130,59 @@ static METHOD_ANIMATOR_GET_BONE_HEAD_LOOK: CachedRvaMethod = CachedRvaMethod::ne
     RVA_ANIMATOR_GET_BONE_TRANSFORM,
     "UnityEngine.Animator::GetBoneTransform",
 );
+static METHOD_ANIMATOR_GET_UPDATE_MODE: CachedRvaMethod = CachedRvaMethod::new(
+    types::unity_engine::ANIMATOR,
+    b"get_updateMode\0",
+    0,
+    RVA_ANIMATOR_GET_UPDATE_MODE,
+    "UnityEngine.Animator::get_updateMode",
+);
+static METHOD_ANIMATOR_SET_UPDATE_MODE: CachedRvaMethod = CachedRvaMethod::new(
+    types::unity_engine::ANIMATOR,
+    b"set_updateMode\0",
+    1,
+    RVA_ANIMATOR_SET_UPDATE_MODE,
+    "UnityEngine.Animator::set_updateMode",
+);
+
+/// Switch `clone_anim` to `AnimatorUpdateMode::Normal (0)` (`0x2ADAF40`) with strict aliasing
+/// guard against `local_anim` so Unity evaluates the clone's `Animator` cleanly on every render
+/// frame right before `LateUpdate` (`#376`).
+///
+/// # Safety
+/// Unity main thread only.
+pub(crate) unsafe fn set_clone_animator_normal_update_mode(
+    clone_anim: *mut Il2CppObject,
+    local_anim: *mut Il2CppObject,
+) {
+    if !is_unity_object_alive(clone_anim) || (!local_anim.is_null() && clone_anim == local_anim) {
+        return;
+    }
+    let mut mode: i32 = ANIMATOR_UPDATE_MODE_NORMAL;
+    let _ = METHOD_ANIMATOR_SET_UPDATE_MODE.call1(clone_anim, &mut mode);
+}
+
+/// Returns `true` iff `clone_anim` was ALREADY in `AnimatorUpdateMode::Normal (0)` on this frame.
+/// If not, switches it to `Normal (0)` and returns `false` so `apply_clone_head_look_late_update`
+/// skips additive bone multiplication for one frame and can NEVER stack `q_delta` (`#376`).
+pub(crate) unsafe fn ensure_clone_animator_normal_update_mode(
+    clone_anim: *mut Il2CppObject,
+    local_anim: *mut Il2CppObject,
+) -> bool {
+    if !is_unity_object_alive(clone_anim) || (!local_anim.is_null() && clone_anim == local_anim) {
+        return false;
+    }
+    let cur_mode = METHOD_ANIMATOR_GET_UPDATE_MODE
+        .call0(clone_anim)
+        .ok()
+        .and_then(|b| unbox_value::<i32>(b));
+    if cur_mode == Some(ANIMATOR_UPDATE_MODE_NORMAL) {
+        return true;
+    }
+    let mut mode: i32 = ANIMATOR_UPDATE_MODE_NORMAL;
+    let _ = METHOD_ANIMATOR_SET_UPDATE_MODE.call1(clone_anim, &mut mode);
+    false
+}
 
 #[derive(Debug, Clone, Copy, Default)]
 struct LateHeadLookEntry {
@@ -430,6 +503,10 @@ pub(crate) unsafe fn configure_cloned_head_look(
         OFFSET_CHARACTER_LOOK_TARGET_CONTROLLER,
         OFFSET_CHARACTER_EYE_AND_HEAD_ANIMATOR,
         OFFSET_CHARACTER_LOOK_AT_IK,
+        OFFSET_CHARACTER_FULL_BODY_BIPED_IK,
+        OFFSET_CHARACTER_GROUNDER,
+        OFFSET_CHARACTER_AIM_IK_PRIMARY,
+        OFFSET_CHARACTER_AIM_IK_SECONDARY,
     ] {
         let local_comp: *mut Il2CppObject = if is_unity_object_alive(local_char) {
             read_field(local_char, comp_off)
@@ -452,6 +529,88 @@ pub(crate) unsafe fn configure_cloned_head_look(
                 write_value_field::<u8>(clone_comp, OFFSET_EHA_USE_HEAD_JITTER, 0);
             }
             let _ = Behaviour::set_enabled(clone_comp, false);
+        }
+    }
+}
+
+/// Disable ALL remaining competing leg/body IK & posture scripts on `clone_char` / `clone_root_go`
+/// (`IKComponents[] +0x9A8`, `IKExecutionOrder`, and `PostureCorrecter +0x848` with `active = 0`
+/// + `enabled = false` while keeping the component alive so `UpdateAnimator` stays NRE-free, `#376`).
+///
+/// # Safety
+/// Unity main thread only.
+pub(crate) unsafe fn disable_competing_clone_ik_and_posture(
+    local_char: *mut Il2CppObject,
+    clone_root_go: *mut Il2CppObject,
+    clone_char: *mut Il2CppObject,
+) {
+    if !is_unity_object_alive(clone_char) || (!local_char.is_null() && clone_char == local_char) {
+        return;
+    }
+
+    // 1. Disable `PostureCorrecter (+0x848)` without destroying it so `is_unity_object_alive` and
+    //    `UpdateAnimator -> SetReadyToApply(true)` stay NRE-free while `LateUpdate` early-returns.
+    let local_posture: *mut Il2CppObject = if is_unity_object_alive(local_char) {
+        read_field(
+            local_char,
+            offsets::proto::character::instance::POSTURE_CORRECTER,
+        )
+    } else {
+        core::ptr::null_mut()
+    };
+    let clone_posture: *mut Il2CppObject = read_field(
+        clone_char,
+        offsets::proto::character::instance::POSTURE_CORRECTER,
+    );
+    if is_unity_object_alive(clone_posture)
+        && (local_posture.is_null() || clone_posture != local_posture)
+    {
+        write_value_field::<u8>(clone_posture, OFFSET_POSTURE_CORRECTER_ACTIVE, 0);
+        let _ = Behaviour::set_enabled(clone_posture, false);
+    }
+
+    // 2. Disable every `IK` in `clone_char.IKComponents (+0x9A8)` not aliased with `local_char`.
+    let mut local_iks: HashSet<usize> = HashSet::new();
+    if is_unity_object_alive(local_char) {
+        let arr_ptr: *mut Il2CppObject = read_field(local_char, OFFSET_CHARACTER_IK_COMPONENTS);
+        if let Some(arr) = Il2CppArray::<*mut Il2CppObject>::from_raw(arr_ptr) {
+            for &ik in arr.as_slice() {
+                if !ik.is_null() {
+                    local_iks.insert(ik as usize);
+                }
+            }
+        }
+    }
+    let clone_iks_ptr: *mut Il2CppObject = read_field(clone_char, OFFSET_CHARACTER_IK_COMPONENTS);
+    if let Some(arr) = Il2CppArray::<*mut Il2CppObject>::from_raw(clone_iks_ptr) {
+        for &ik in arr.as_slice() {
+            if is_unity_object_alive(ik) && !local_iks.contains(&(ik as usize)) {
+                let _ = Behaviour::set_enabled(ik, false);
+            }
+        }
+    }
+
+    // 3. Disable every `RootMotion.FinalIK.IKExecutionOrder` (`TypeDefIndex: 7711`) under
+    //    `clone_root_go` (skipping any aliased with `local_char`'s hierarchy).
+    if is_unity_object_alive(clone_root_go) {
+        let mut local_orders: HashSet<usize> = HashSet::new();
+        if is_unity_object_alive(local_char) {
+            if let Some(local_go) = Component::game_object(local_char) {
+                for ord in
+                    GameObject::get_components_in_children(local_go, TYPE_IK_EXECUTION_ORDER, true)
+                {
+                    if !ord.is_null() {
+                        local_orders.insert(ord as usize);
+                    }
+                }
+            }
+        }
+        for ord in
+            GameObject::get_components_in_children(clone_root_go, TYPE_IK_EXECUTION_ORDER, true)
+        {
+            if is_unity_object_alive(ord) && !local_orders.contains(&(ord as usize)) {
+                let _ = Behaviour::set_enabled(ord, false);
+            }
         }
     }
 }
@@ -531,6 +690,13 @@ pub unsafe fn apply_clone_head_look_late_update(clone_char: *mut Il2CppObject) {
         core::ptr::null_mut()
     };
     if !local_anim.is_null() && clone_anim == local_anim {
+        return;
+    }
+
+    // Belt-and-suspenders anti-accumulation guard (`#376`): only multiply additive bone deltas
+    // when `clone_anim` was ALREADY in `AnimatorUpdateMode::Normal (0)` on this frame so Unity's
+    // Animator freshly evaluated Neck/Head right before `LateUpdate`.
+    if !ensure_clone_animator_normal_update_mode(clone_anim, local_anim) {
         return;
     }
 
@@ -662,6 +828,16 @@ mod tests {
         assert_eq!(RVA_CHARACTER_SET_SUB, 0x75A690);
         assert_eq!(RVA_ITEM_UPDATE_BODY_OVERRIDE_REFERENCES, 0x7F5590);
         assert_eq!(RVA_ITEM_UPDATE_BODY_OVERRIDE_LAYER_WEIGHT, 0x7F5380);
+        assert_eq!(RVA_ANIMATOR_GET_UPDATE_MODE, 0x2ADAB30);
+        assert_eq!(RVA_ANIMATOR_SET_UPDATE_MODE, 0x2ADAF40);
+        assert_eq!(ANIMATOR_UPDATE_MODE_NORMAL, 0);
+        assert_eq!(OFFSET_CHARACTER_IK_COMPONENTS, 0x9A8);
+        assert_eq!(OFFSET_POSTURE_CORRECTER_ACTIVE, 0x20);
+        assert_eq!(TYPE_IK_EXECUTION_ORDER.typedef_index, 7711);
+        assert_eq!(
+            crate::avatar::puppet::OFFSET_PUPPET_MASTER_FIX_TARGET_TRANSFORMS,
+            0x48
+        );
 
         assert!(is_stray_leash_handle_name(
             "Leash handle [param:leashhandleleft]",

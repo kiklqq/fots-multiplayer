@@ -10,9 +10,10 @@ mod tests;
 
 pub use http::DiscoveryHttpClient;
 pub use types::{
-    resolve_host_port, CreateRoomReq, CreateRoomResp, HealthResponse, HeartbeatReq, HeartbeatResp,
-    HostReadyReq, JoinRoomReq, JoinRoomResp, LeaveRoomReq, PeerIdentity, RoomListResponse,
-    RoomPlayerSummary, RoomStatus, RoomSummary, DEFAULT_DISCOVERY_URL,
+    resolve_effective_relay_udp_addr, resolve_effective_relay_udp_host, resolve_host_port,
+    resolve_host_port_for_discovery, CreateRoomReq, CreateRoomResp, HealthResponse, HeartbeatReq,
+    HeartbeatResp, HostReadyReq, JoinRoomReq, JoinRoomResp, LeaveRoomReq, PeerIdentity,
+    RoomListResponse, RoomPlayerSummary, RoomStatus, RoomSummary, DEFAULT_DISCOVERY_URL,
 };
 pub use worker::{
     clear_browser_visible, is_browser_recently_visible, mark_browser_visible, DiscoveryCommand,

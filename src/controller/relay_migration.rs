@@ -160,7 +160,7 @@ impl MultiplayerController {
             }
             DiscoveryEvent::RoomCreated(resp) => {
                 self.browser_error = None;
-                let relay_addr = match resp.resolve_relay_addr() {
+                let relay_addr = match resp.resolve_relay_addr_for(&self.profile.discovery_url) {
                     Ok(addr) => addr,
                     Err(err) => {
                         self.browser_error = Some(err.clone());
@@ -234,7 +234,7 @@ impl MultiplayerController {
             }
             DiscoveryEvent::RoomJoined(resp) => {
                 self.browser_error = None;
-                let relay_addr = match resp.resolve_relay_addr() {
+                let relay_addr = match resp.resolve_relay_addr_for(&self.profile.discovery_url) {
                     Ok(addr) => addr,
                     Err(err) => {
                         self.browser_error = Some(err.clone());

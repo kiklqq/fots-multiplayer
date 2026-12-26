@@ -53,6 +53,7 @@ static METHOD_COLLIDER_SET_ENABLED: CachedRvaMethod = CachedRvaMethod::new(
 /// Verified `RootMotion.Dynamics.PuppetMaster` instance field offsets (`GameAssembly.dll`).
 pub const OFFSET_PUPPET_MASTER_TARGET_ROOT: usize = 0x20;
 pub const OFFSET_PUPPET_MASTER_MODE: usize = 0x40;
+pub const OFFSET_PUPPET_MASTER_FIX_TARGET_TRANSFORMS: usize = 0x48;
 pub const OFFSET_PUPPET_MASTER_MUSCLES: usize = 0x78;
 pub const OFFSET_PUPPET_MASTER_BEHAVIORS: usize = 0xE0;
 pub const OFFSET_PUPPET_MASTER_INITIATED: usize = 0xE8;
@@ -535,6 +536,7 @@ pub(crate) unsafe fn configure_cloned_puppet_master(
         return (false, false);
     }
 
+    write_value_field::<u8>(clone_pm, OFFSET_PUPPET_MASTER_FIX_TARGET_TRANSFORMS, 0);
     write_value_field::<i32>(clone_pm, OFFSET_PUPPET_MASTER_MODE, pm_mode);
     let _ = Behaviour::set_enabled(clone_pm, true);
     let pm_teleported =
