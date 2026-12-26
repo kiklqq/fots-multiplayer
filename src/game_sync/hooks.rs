@@ -573,11 +573,30 @@ unsafe extern "C-unwind" fn detour_character_refresh_puppet_activity(
     }
 }
 
+/// Returns `true` iff `Time::set_timeScale` should clamp to `1.0` in Multiplayer (`#438` BUG B):
+/// checks BOTH the lock flag AND live `read_world_ready_flags() == Some((true, false))` so a
+/// same-frame `LoadScenesCoro` transition (`loadingScenes == 1`) is NEVER clamped to `1.0`.
+#[inline]
+pub fn should_clamp_mp_time_scale(
+    lock_active: bool,
+    world_ready_flags: Option<(bool, bool)>,
+) -> bool {
+    lock_active && world_ready_flags == Some((true, false))
+}
+
 unsafe extern "C-unwind" fn detour_time_set_time_scale(value: f32, method: *const MethodInfo) {
     let orig_addr = ORIG_TIME_SET_TIME_SCALE.load(Ordering::Acquire);
     if orig_addr != 0 {
         let orig: FnTimeSetTimeScale = core::mem::transmute(orig_addr);
-        orig(clamp_mp_time_scale(value), method);
+        let final_value = if should_clamp_mp_time_scale(
+            is_mp_time_lock_active(),
+            crate::avatar::read_world_ready_flags(),
+        ) {
+            clamp_mp_time_scale(value)
+        } else {
+            value
+        };
+        orig(final_value, method);
     }
 }
 

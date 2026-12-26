@@ -13,8 +13,8 @@ use crate::controller::{
 use crate::discovery::{CreateRoomReq, DiscoveryCommand, JoinRoomReq, PeerIdentity};
 use crate::game_sync::hooks_anim::play_local_carry_putdown_anim;
 use crate::game_sync::{
-    apply_character_appearance, read_local_character, read_local_speech_clarity,
-    teleport_local_player,
+    apply_character_appearance, parse_gravity_preset, read_local_character,
+    read_local_speech_clarity, teleport_local_player, DEFAULT_GRAVITY_CHANGE_SPEED,
 };
 use crate::plugin::log_info_host;
 use crate::profile::{default_profile_path, load_world_peers, save_profile};
@@ -316,6 +316,30 @@ impl MultiplayerController {
                 if trimmed.is_empty() {
                     return;
                 }
+                if let Some(rest) = trimmed
+                    .strip_prefix("/gravity")
+                    .or_else(|| trimmed.strip_prefix("/grav"))
+                    .filter(|r| r.is_empty() || r.starts_with(char::is_whitespace))
+                {
+                    if self.mode != NetMode::Host {
+                        let msg = "Only the Host can change ship gravity.";
+                        self.push_log(LogKind::System, None, msg);
+                        crate::plugin::push_chat_line_to_host(Some("System"), msg);
+                        return;
+                    }
+                    if let Some((label, grav)) = parse_gravity_preset(rest) {
+                        self.apply_and_broadcast_host_gravity(
+                            label,
+                            grav,
+                            DEFAULT_GRAVITY_CHANGE_SPEED,
+                        );
+                    } else {
+                        let msg = "Usage: /gravity off | ship | earth";
+                        self.push_log(LogKind::System, None, msg);
+                        crate::plugin::push_chat_line_to_host(Some("System"), msg);
+                    }
+                    return;
+                }
                 let speech_state = if Il2CppApi::get().is_some() {
                     let vitals = unsafe {
                         read_local_character()
@@ -450,6 +474,13 @@ impl MultiplayerController {
                     }
                     let _ = self.request_local_carry_stop("UI button");
                 }
+            }
+            MpCommand::SetGravity {
+                label,
+                gravity,
+                change_speed,
+            } => {
+                self.apply_and_broadcast_host_gravity(&label, gravity, change_speed);
             }
         }
     }

@@ -618,3 +618,132 @@ fn voice_mute_tracks_mode_and_auto_rp_emits_remote_interactions_only() {
         "Disconnecting back to Offline must restore unmuted character voices"
     );
 }
+
+#[test]
+fn host_gravity_command_sit_sync_late_join_and_melee_hit_route_end_to_end() {
+    let _lock = crate::game_sync::hooks::outbound_sync_test_lock();
+    use crate::game_sync::{GRAVITY_PRESET_EARTH, GRAVITY_PRESET_ZERO};
+    use crate::protocol::{CharacterSitState, PeerActionKind};
+    use crate::transport::GameToNet;
+
+    let mut host = MultiplayerController::new();
+    let mut client = MultiplayerController::new();
+    host.on_scene_loaded(2);
+    host.handle_command(MpCommand::StartHost {
+        port: 0,
+        name: "GravHost".to_string(),
+    });
+    let host_port = host.snapshot().bound_addr.expect("host bound_addr").port();
+    let host_addr = SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), host_port);
+
+    // Host sits on a bed BEFORE Client joins -> late-join SceneReady catchup must replay it!
+    let bed_sit = CharacterSitState {
+        sitting_id: 21,
+        speed: 1.0,
+        mirror: true,
+        variations: [0.2, 0.5, 0.8],
+    };
+    if let Some(rt) = &host.runtime {
+        let _ = rt.send(GameToNet::SendCharacterSitState(Some(bed_sit)));
+    }
+
+    client.handle_command(MpCommand::Connect {
+        addr: host_addr,
+        name: "SitClient".to_string(),
+    });
+    for _ in 0..160 {
+        host.tick(0.016);
+        client.tick(0.016);
+        if client.snapshot().local_peer_id != 0 && host.peers.contains_key(&2) {
+            break;
+        }
+        thread::sleep(Duration::from_millis(10));
+    }
+    assert_eq!(client.snapshot().local_peer_id, 2);
+
+    // Trigger SceneReady so Host sends catchup including latest_sit.
+    client.on_scene_loaded(2);
+    for _ in 0..100 {
+        host.tick(0.016);
+        client.tick(0.016);
+        if client.last_remote_sit.get(&1).copied() == Some(bed_sit) {
+            break;
+        }
+        thread::sleep(Duration::from_millis(10));
+    }
+    assert_eq!(
+        client.last_remote_sit.get(&1).copied(),
+        Some(bed_sit),
+        "late-joining Client must receive Host's active CharacterSitState on SceneReady"
+    );
+    assert_eq!(
+        client.shadow_ledger.latest_sit.get(&1).copied(),
+        Some(bed_sit),
+        "ShadowLedger must mirror remote CharacterSitState for migration"
+    );
+
+    // Host uses /gravity off -> Client receives 0G!
+    host.handle_command(MpCommand::SendChat("/gravity off".to_string()));
+    // Client trying /gravity earth must be rejected locally without overriding Host!
+    client.handle_command(MpCommand::SendChat("/gravity earth".to_string()));
+    for _ in 0..80 {
+        host.tick(0.016);
+        client.tick(0.016);
+        if client
+            .latest_host_gravity
+            .is_some_and(|g| g.gravity == GRAVITY_PRESET_ZERO)
+        {
+            break;
+        }
+        thread::sleep(Duration::from_millis(5));
+    }
+    assert_eq!(
+        client.latest_host_gravity.map(|g| g.gravity),
+        Some(GRAVITY_PRESET_ZERO)
+    );
+
+    // Host uses UI SetGravity(Earth 1G) -> Client receives -9.81!
+    host.handle_command(MpCommand::SetGravity {
+        label: "Earth (1G)".to_string(),
+        gravity: GRAVITY_PRESET_EARTH,
+        change_speed: 2.0,
+    });
+    // Host strikes Client with 1-click Riding Crop -> Client receives MeleeHit!
+    if let Some(rt) = &host.runtime {
+        let _ = rt.send(GameToNet::SendPeerAction {
+            target_peer_id: 2,
+            action: PeerActionKind::MeleeHit,
+        });
+    }
+    for _ in 0..80 {
+        host.tick(0.016);
+        client.tick(0.016);
+        if client
+            .latest_host_gravity
+            .is_some_and(|g| g.gravity == GRAVITY_PRESET_EARTH)
+            && client
+                .snapshot()
+                .recent_log
+                .iter()
+                .any(|e| e.text.contains("GravHost struck you!"))
+        {
+            break;
+        }
+        thread::sleep(Duration::from_millis(5));
+    }
+    assert_eq!(
+        client.latest_host_gravity.map(|g| g.gravity),
+        Some(GRAVITY_PRESET_EARTH)
+    );
+    assert!(
+        client
+            .snapshot()
+            .recent_log
+            .iter()
+            .any(|e| e.text.contains("GravHost struck you!")),
+        "Client must receive MeleeHit reaction log"
+    );
+
+    client.shutdown();
+    host.shutdown();
+}

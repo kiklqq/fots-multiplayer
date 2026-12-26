@@ -3,8 +3,9 @@
 use crate::controller::shadow_ledger::PromotedHostState;
 use crate::ownership::{BarrierState, LoadingBarrier, OwnershipTable};
 use crate::protocol::{
-    decode_packet, encode_packet, Channel, CharacterAppearance, CharacterSplatsData,
-    CharacterVitalsData, NetVec3, Packet, PeerInfo, HOST_PEER_ID, RENET_PROTOCOL_ID,
+    decode_packet, encode_packet, Channel, CharacterAppearance, CharacterSitState,
+    CharacterSplatsData, CharacterVitalsData, NetVec3, Packet, PeerInfo, HOST_PEER_ID,
+    RENET_PROTOCOL_ID,
 };
 use crate::transport::items_ledger::HostEntityLedger;
 use crate::transport::relay_socket::{
@@ -42,6 +43,7 @@ pub(crate) struct HostVitalsState {
     pub(crate) ragdoll_ch0_filter: Ch0SequenceFilter,
     pub(crate) latest_vitals: HashMap<u32, CharacterVitalsData>,
     pub(crate) latest_splats: HashMap<u32, CharacterSplatsData>,
+    pub(crate) latest_sit: HashMap<u32, CharacterSitState>,
     pub(crate) latest_gravity: Option<(NetVec3, NetVec3, f32)>,
     /// Peer IDs that were actively in the session prior to host migration and are eligible for
     /// one-time zero-reload migration resume (`resume_epoch == Some(host_epoch)`, `#408`).
@@ -54,6 +56,7 @@ impl HostVitalsState {
         self.ragdoll_ch0_filter.remove(peer_id);
         self.latest_vitals.remove(&peer_id);
         self.latest_splats.remove(&peer_id);
+        self.latest_sit.remove(&peer_id);
     }
 }
 
@@ -263,6 +266,7 @@ fn run_host_loop(
         carry_table = promoted.carry_table;
         vitals_state.latest_vitals = promoted.latest_vitals;
         vitals_state.latest_splats = promoted.latest_splats;
+        vitals_state.latest_sit = promoted.latest_sit;
         vitals_state.migrated_peer_ids = promoted
             .known_peers
             .keys()

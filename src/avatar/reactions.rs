@@ -447,7 +447,7 @@ pub unsafe fn refresh_clone_audio_muffling(clone_char: *mut Il2CppObject) {
     }
 }
 
-unsafe fn play_clip_on_audio_source(
+pub(crate) unsafe fn play_clip_on_audio_source(
     clone_src: *mut Il2CppObject,
     local_src: *mut Il2CppObject,
     clip: *mut Il2CppObject,

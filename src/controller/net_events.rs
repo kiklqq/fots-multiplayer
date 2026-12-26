@@ -432,6 +432,7 @@ impl MultiplayerController {
                     .discard_peer(peer_id);
                 self.last_remote_vitals.remove(&peer_id);
                 self.last_remote_splats.remove(&peer_id);
+                self.last_remote_sit.remove(&peer_id);
                 let label = self
                     .peers
                     .remove(&peer_id)
@@ -926,6 +927,14 @@ impl MultiplayerController {
                         }
                     }
                     PeerActionKind::CarryStart { .. } | PeerActionKind::CarryStop => {}
+                    PeerActionKind::MeleeHit => {
+                        if Il2CppApi::get().is_some() {
+                            if let Some(lc) = unsafe { read_local_character() } {
+                                unsafe { crate::avatar::apply_local_melee_hit_reaction(lc) };
+                            }
+                        }
+                        self.push_log(LogKind::System, None, format!("{actor_name} struck you!"));
+                    }
                 }
             }
             NetToGame::CarryStateChanged {
@@ -952,6 +961,22 @@ impl MultiplayerController {
                     && !self.prev_loading_scenes
                 {
                     let _ = unsafe { apply_gravity_request(gravity, Some(change_speed)) };
+                }
+            }
+            NetToGame::ApplyCharacterSitState { peer_id, sit } => {
+                self.shadow_ledger.record_sit(peer_id, sit);
+                if peer_id != self.local_peer_id {
+                    match sit {
+                        Some(s) => {
+                            self.last_remote_sit.insert(peer_id, s);
+                        }
+                        None => {
+                            self.last_remote_sit.remove(&peer_id);
+                        }
+                    }
+                    self.scene_bridge
+                        .avatars_mut()
+                        .set_peer_sit_state(peer_id, sit);
                 }
             }
             NetToGame::StatsUpdated(counters) => {

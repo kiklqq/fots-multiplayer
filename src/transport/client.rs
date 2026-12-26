@@ -710,6 +710,9 @@ fn handle_client_packet(
                 change_speed,
             });
         }
+        Packet::CharacterSitSync { peer_id, sit } => {
+            let _ = from_net_tx.send(NetToGame::ApplyCharacterSitState { peer_id, sit });
+        }
         _ => {}
     }
     false

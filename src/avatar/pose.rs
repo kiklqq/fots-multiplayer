@@ -22,6 +22,7 @@ use crate::avatar::puppet::{
 };
 use crate::avatar::ragdoll_pose::{step_remote_ragdoll_pose, RemoteRagdollPoseState};
 use crate::avatar::reactions::{play_remote_vocal_on_clone, PendingVocalQueue};
+use crate::avatar::sit_pose::{drive_clone_sit_pose, RemoteSitPoseState};
 use crate::avatar::vitals::{
     apply_vitals_to_clone_model, tick_remote_vitals_timers, RemoteVitalsState,
 };
@@ -764,6 +765,7 @@ pub(crate) unsafe fn drive_dummy_pose(
     action_anim: &mut RemoteActionAnimPlayer,
     clickable_anchor: &mut ClickableAnchorState,
     head_look: &mut RemoteHeadLookState,
+    sit_pose: &mut RemoteSitPoseState,
     dt_secs: f32,
     force_teleport: bool,
 ) -> (f32, NetVec3) {
@@ -1134,6 +1136,7 @@ pub(crate) unsafe fn drive_dummy_pose(
         }
 
         expr_player.tick_on_character(clone_char, local_anim, dt_secs);
+        drive_clone_sit_pose(animator, pose.control_mode, sit_pose);
 
         // Standing twitch-free direct-bone head look (`#339` / `#345` / `#346`): publish smoothed
         // local `(yaw, pitch)` applied post-Animator in `detour_character_late_update`.
@@ -1151,6 +1154,9 @@ pub(crate) unsafe fn drive_dummy_pose(
             );
         } else {
             deactivate_clone_head_look(clone_char);
+            if sit_pose.sit_layer_active && anim_alive && anim_distinct {
+                drive_clone_sit_pose(animator, pose.control_mode, sit_pose);
+            }
         }
     } else {
         if pose.control_mode == 0 && transition_update_animator_diag(clone_char as usize, 2) {
@@ -1163,6 +1169,9 @@ pub(crate) unsafe fn drive_dummy_pose(
             );
         }
         deactivate_clone_head_look(clone_char);
+        if sit_pose.sit_layer_active && anim_alive && anim_distinct {
+            drive_clone_sit_pose(animator, pose.control_mode, sit_pose);
+        }
     }
 
     action_anim.tick_on_character(clone_char, local_anim, pose.control_mode, dt_secs);

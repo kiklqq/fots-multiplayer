@@ -960,6 +960,7 @@ pub enum AutoRpInteraction<'a> {
     PutDown { target: &'a str },
     AttachTether { target: &'a str },
     DetachTether { target: &'a str },
+    StrikeWithItem { item: &'a str, target: &'a str },
 }
 
 /// Clean a Unity prefab / object name into a readable RP item label (`#415`), stripping `(Clone)` /
@@ -1089,6 +1090,13 @@ pub fn format_auto_rp_action(actor: &str, action: AutoRpInteraction<'_>) -> Stri
         AutoRpInteraction::DetachTether { target } => {
             format!(
                 "* {actor_clean} detaches a tether from {}.",
+                clean_target(target)
+            )
+        }
+        AutoRpInteraction::StrikeWithItem { item, target } => {
+            let item_name = clean_rp_item_display_name(item);
+            format!(
+                "* {actor_clean} strikes {} with {item_name}.",
                 clean_target(target)
             )
         }

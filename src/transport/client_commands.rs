@@ -315,6 +315,17 @@ pub(crate) fn handle_client_command(
                 &mut st.counters,
             );
         }
+        GameToNet::SendCharacterSitState(sit) if st.local_peer_id != 0 => {
+            client_send_pkt(
+                client,
+                Channel::ReliableOrdered,
+                &Packet::CharacterSitSync {
+                    peer_id: st.local_peer_id,
+                    sit,
+                },
+                &mut st.counters,
+            );
+        }
         GameToNet::Shutdown => return true,
         _ => {}
     }

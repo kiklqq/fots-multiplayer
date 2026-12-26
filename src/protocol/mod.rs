@@ -16,11 +16,12 @@ pub use snapshot::{
     SanitizedSnapshot, SnapshotAssembler,
 };
 pub use vitals::{
-    character_status, dequantize_signed_i8, dequantize_unit_u8, pack_smallest_three_quat,
-    quantize_signed_f32, quantize_unit_f32, unpack_smallest_three_quat, AnimEventKind, CarryStyle,
-    CharacterAnimEventData, CharacterExpressionData, CharacterSpeechData, CharacterSplatsData,
-    CharacterVitalsData, CharacterVocalData, CharacterVocalEvent, ExpressionAction, PeerActionKind,
-    PlayerRagdollPoseData, DEFAULT_PEER_PUSH_IMPULSE, RAGDOLL_CHILD_BONE_COUNT,
+    character_attitude, character_status, dequantize_signed_i8, dequantize_unit_u8,
+    pack_smallest_three_quat, quantize_signed_f32, quantize_unit_f32, unpack_smallest_three_quat,
+    AnimEventKind, CarryStyle, CharacterAnimEventData, CharacterExpressionData, CharacterSitState,
+    CharacterSpeechData, CharacterSplatsData, CharacterVitalsData, CharacterVocalData,
+    CharacterVocalEvent, ExpressionAction, PeerActionKind, PlayerRagdollPoseData,
+    DEFAULT_PEER_PUSH_IMPULSE, RAGDOLL_CHILD_BONE_COUNT,
 };
 
 use core::fmt;
@@ -28,7 +29,7 @@ use fots_modloader_il2cpp::{Quaternion, Vector3};
 use serde::{Deserialize, Serialize};
 
 /// Protocol compatibility version exchanged during `Hello`/`Welcome`.
-pub const PROTOCOL_VERSION: u16 = 7;
+pub const PROTOCOL_VERSION: u16 = 8;
 
 /// 64-bit `renet2_netcode` protocol identifier (unique to FotS co-op v1).
 pub const RENET_PROTOCOL_ID: u64 = 0x464F_5453_434F_0001;
@@ -548,6 +549,11 @@ pub enum Packet {
         gravity: NetVec3,
         target_gravity: NetVec3,
         change_speed: f32,
+    },
+    /// Furniture sitting/lying `"Sit"` Animator layer state (`Ch1`, `#428`/`#431`).
+    CharacterSitSync {
+        peer_id: PeerId,
+        sit: Option<CharacterSitState>,
     },
 }
 

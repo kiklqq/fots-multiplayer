@@ -48,6 +48,9 @@ pub const ARGS_RIGIDBODY_GET_ANGULAR_VELOCITY: i32 = 0;
 pub const ARGS_RIGIDBODY_SET_ANGULAR_VELOCITY: i32 = 1;
 pub const ARGS_RIGIDBODY_MOVE_POSITION: i32 = 1;
 pub const ARGS_RIGIDBODY_MOVE_ROTATION: i32 = 1;
+pub const ARGS_RIGIDBODY_SET_COLLISION_DETECTION_MODE: i32 = 1;
+/// `UnityEngine.CollisionDetectionMode.Continuous = 1` (`dump.cs`, `TypeDefIndex: 16817`).
+pub const COLLISION_DETECTION_MODE_CONTINUOUS: i32 = 1;
 pub const ARGS_ITEM_REMOVE_ATTACHMENT_AT: i32 = 1;
 pub const ARGS_ITEM_UPDATE_BODY_OVERRIDE_REFS: i32 = 1;
 pub const ARGS_ITEM_RESET_BODY_OVERRIDE_LAYERS_WEIGHTS: i32 = 1;
@@ -73,6 +76,8 @@ pub const RVA_CHARACTER_SET_CURRENT_RESTRAINT: usize = 0x7589A0;
 pub const RVA_BLEND_SHAPES_REBUILD: usize = 0x717D30;
 /// Verified `Proto.Item::DropAt(Vector3, Quaternion, float)` (`dump.cs` L81960, invoke-only).
 pub const RVA_ITEM_DROP_AT: usize = 0x7E16C0;
+/// Verified `UnityEngine.Rigidbody::set_collisionDetectionMode(CollisionDetectionMode)` (`dump.cs`, invoke-only).
+pub const RVA_RIGIDBODY_SET_COLLISION_DETECTION_MODE: usize = 0x2B9E880;
 
 pub(crate) static METHOD_ITEM_SET_OWNER: CachedMethod = CachedMethod::new(
     types::proto::ITEM,
@@ -236,6 +241,14 @@ pub(crate) static METHOD_RIGIDBODY_MOVE_ROTATION: CachedMethod = CachedMethod::n
     ARGS_RIGIDBODY_MOVE_ROTATION,
     "UnityEngine.Rigidbody::MoveRotation",
 );
+pub(crate) static METHOD_RIGIDBODY_SET_COLLISION_DETECTION_MODE: CachedRvaMethod =
+    CachedRvaMethod::new(
+        types::unity_engine::RIGIDBODY,
+        b"set_collisionDetectionMode\0",
+        ARGS_RIGIDBODY_SET_COLLISION_DETECTION_MODE,
+        RVA_RIGIDBODY_SET_COLLISION_DETECTION_MODE,
+        "UnityEngine.Rigidbody::set_collisionDetectionMode",
+    );
 pub(crate) static METHOD_ITEM_REMOVE_ATTACHMENT_AT: CachedRvaMethod = CachedRvaMethod::new(
     types::proto::ITEM,
     b"RemoveAttachmentAt\0",

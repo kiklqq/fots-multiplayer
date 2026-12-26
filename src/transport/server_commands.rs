@@ -243,6 +243,7 @@ pub(crate) fn handle_host_command(cmd: GameToNet, ctx: &mut HostCommandContext<'
             ctx.ownership.clear();
             ctx.entity_ledger.clear();
             ctx.carry_table.clear();
+            ctx.vitals_state.latest_sit.clear();
             if ctx.peers.is_empty() {
                 ctx.loading_barrier.clear();
             } else {
@@ -643,6 +644,26 @@ pub(crate) fn handle_host_command(cmd: GameToNet, ctx: &mut HostCommandContext<'
                     gravity,
                     target_gravity,
                     change_speed,
+                },
+                ctx.counters,
+            );
+        }
+        GameToNet::SendCharacterSitState(sit) => {
+            match sit {
+                Some(s) => {
+                    ctx.vitals_state.latest_sit.insert(ctx.host_peer_id, s);
+                }
+                None => {
+                    ctx.vitals_state.latest_sit.remove(&ctx.host_peer_id);
+                }
+            }
+            server_broadcast_pkt(
+                ctx.server,
+                None,
+                Channel::ReliableOrdered,
+                &Packet::CharacterSitSync {
+                    peer_id: ctx.host_peer_id,
+                    sit,
                 },
                 ctx.counters,
             );

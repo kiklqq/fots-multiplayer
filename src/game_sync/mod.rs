@@ -17,6 +17,7 @@ pub(crate) mod methods;
 pub(crate) mod methods_items;
 pub(crate) mod peer_ops_state;
 pub mod pending_entities;
+pub(crate) mod sit_melee;
 pub mod starter_clothes;
 #[cfg(test)]
 mod tests;
@@ -32,9 +33,11 @@ pub use doors_elevators::{
 };
 pub use gravity::{
     apply_gravity_request, gravity_changed_significantly, is_additive_deck_stream,
-    is_game_manager_loading_game, read_gravity_state, should_restore_collapsed_gravity,
-    GravityState, GRAVITY_COLLAPSED_ZERO_MAX_LEN, GRAVITY_NONZERO_MIN_LEN, GRAVITY_SYNC_DELTA_EPS,
-    LOAD_SCENE_MODE_ADDITIVE, OFFSET_ACTOR_SCENE_INDEPENDENT, OFFSET_GAME_MANAGER_GRAVITY_MANAGER,
+    is_game_manager_loading_game, next_in_playable_world, parse_gravity_preset, read_gravity_state,
+    should_restore_collapsed_gravity, GravityState, DEFAULT_GRAVITY_CHANGE_SPEED,
+    GRAVITY_COLLAPSED_ZERO_MAX_LEN, GRAVITY_NONZERO_MIN_LEN, GRAVITY_PRESET_EARTH,
+    GRAVITY_PRESET_SHIP, GRAVITY_PRESET_ZERO, GRAVITY_SYNC_DELTA_EPS, LOAD_SCENE_MODE_ADDITIVE,
+    OFFSET_ACTOR_SCENE_INDEPENDENT, OFFSET_GAME_MANAGER_GRAVITY_MANAGER,
     OFFSET_GAME_MANAGER_LOADING_GAME, OFFSET_GAME_MANAGER_LOADING_SCENES,
     OFFSET_GRAVITY_MANAGER_CHANGE_SPEED, OFFSET_GRAVITY_MANAGER_GRAVITY,
     OFFSET_GRAVITY_MANAGER_TARGET_GRAVITY, RVA_GRAVITY_MANAGER_REQUEST_SET_GRAVITY,
@@ -43,8 +46,8 @@ pub use hook_registry::GameplayHooks;
 pub use hooks::{
     clamp_mp_time_scale, door_engage_action_for_movement, drain_local_events,
     filter_mp_fast_forward, is_mp_time_lock_active, is_outbound_sync_enabled,
-    set_mp_time_lock_active, set_outbound_sync_enabled, RVA_DOOR_ENGAGE,
-    RVA_PLAYER_MANAGER_SET_FAST_FORWARD,
+    set_mp_time_lock_active, set_outbound_sync_enabled, should_clamp_mp_time_scale,
+    RVA_DOOR_ENGAGE, RVA_PLAYER_MANAGER_SET_FAST_FORWARD,
 };
 pub use hooks_items::clear_security_throttle_cache;
 pub use hooks_reactions::{
@@ -69,9 +72,9 @@ pub use items::{
     inspect_character_arm_override_state, instantiate_item_by_prefab, normalize_prefab_name,
     prefab_names_match, read_canonical_prefab_name, resolve_live_drop_pose,
     resolve_live_spawn_state, sample_loose_item_physics, should_hide_orphaned_lock_go,
-    ApplyEntityResult, DecodeTargetError, LiveSpawnState, LoosePhysicsSample,
-    OFFSET_ATTACHMENT_FORMS, OFFSET_ITEM_ATTACHMENT, OFFSET_ITEM_LOCK_OBJECTS_WHEN_LOCKED,
-    OFFSET_ITEM_LOCK_OBJECTS_WHEN_UNLOCKED,
+    stabilize_loose_item_rigidbody, ApplyEntityResult, DecodeTargetError, LiveSpawnState,
+    LoosePhysicsSample, LOOSE_ITEM_DROP_DIST_UP, OFFSET_ATTACHMENT_FORMS, OFFSET_ITEM_ATTACHMENT,
+    OFFSET_ITEM_LOCK_OBJECTS_WHEN_LOCKED, OFFSET_ITEM_LOCK_OBJECTS_WHEN_UNLOCKED,
 };
 pub use methods::{
     ARGS_ACTOR_GET_NAME, ARGS_ANIMATOR_SET_APPLY_ROOT_MOTION, ARGS_ANIMATOR_SET_FLOAT_ID,
@@ -98,14 +101,21 @@ pub use methods_items::{
     ARGS_ITEM_SET_OWNER, ARGS_ITEM_SET_QUANTITY, ARGS_OPERABLE_GET_SHORT_NAME,
     ARGS_PERSISTENT_DO_DESTROY, ARGS_PERSISTENT_GET_PREFAB_NAME, ARGS_PERSISTENT_SET_GUID,
     ARGS_RIGIDBODY_GET_ANGULAR_VELOCITY, ARGS_RIGIDBODY_IS_SLEEPING, ARGS_RIGIDBODY_MOVE_POSITION,
-    ARGS_RIGIDBODY_MOVE_ROTATION, ARGS_RIGIDBODY_SET_ANGULAR_VELOCITY, ARGS_RIGIDBODY_SET_VELOCITY,
-    ARGS_RIGIDBODY_SLEEP, ARGS_TETHER_APPLY, ARGS_TETHER_CLEAR, ARGS_TETHER_SET_TETHER_DATA,
-    RVA_ITEM_DROP_AT,
+    ARGS_RIGIDBODY_MOVE_ROTATION, ARGS_RIGIDBODY_SET_ANGULAR_VELOCITY,
+    ARGS_RIGIDBODY_SET_COLLISION_DETECTION_MODE, ARGS_RIGIDBODY_SET_VELOCITY, ARGS_RIGIDBODY_SLEEP,
+    ARGS_TETHER_APPLY, ARGS_TETHER_CLEAR, ARGS_TETHER_SET_TETHER_DATA,
+    COLLISION_DETECTION_MODE_CONTINUOUS, RVA_ITEM_DROP_AT,
+    RVA_RIGIDBODY_SET_COLLISION_DETECTION_MODE,
 };
 pub use pending_entities::{
     PendingEntityAction, PendingEntityQueue, MAX_ACTIONS_PER_ENTITY, MAX_ACTIONS_PER_PEER,
     MAX_PENDING_ENTITIES, PENDING_ENTITY_TTL_SECS, PENDING_PEER_TTL_SECS,
     REQUEST_STATE_COOLDOWN_SECS,
+};
+pub use sit_melee::{
+    can_strike_remote_peer_with_melee, read_held_melee_item_name, sit_state_changed,
+    trigger_held_melee_strike_anim, OFFSET_ITEM_EXTENSION_ADDITIONAL_OPS,
+    OFFSET_ITEM_EXTENSION_ITEM, RVA_ITEM_MELEE_WEAPON_ANIMATE, TYPE_PROTO_ITEM_MELEE_WEAPON,
 };
 pub use starter_clothes::{
     count_visible_worn_items, equip_local_starter_clothes, starter_outfit_for_preset,

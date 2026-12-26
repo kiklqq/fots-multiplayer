@@ -8,7 +8,7 @@ use crate::profile::{
     DEFAULT_ROOM_NAME,
 };
 use crate::protocol::DEFAULT_PORT;
-use crate::ui_state::{LogKind, MpCommand, MpUiSnapshot, NetMode, PeerSnapshot};
+use crate::ui_state::{LogKind, MpCommand, MpUiSnapshot, NetMode};
 use core::ffi::{c_char, c_void};
 use fots_modloader_abi::UiApi;
 use fots_modloader_sdk::safety::guard_ffi;
@@ -191,22 +191,22 @@ fn clean_player_name(raw: &str) -> String {
     }
 }
 
-unsafe fn ui_heading(ui: *mut c_void, api: &UiApi, text: &str) {
+pub(crate) unsafe fn ui_heading(ui: *mut c_void, api: &UiApi, text: &str) {
     let s = to_cstring(text);
     (api.heading)(ui, s.as_ptr());
 }
 
-unsafe fn ui_label(ui: *mut c_void, api: &UiApi, text: &str) {
+pub(crate) unsafe fn ui_label(ui: *mut c_void, api: &UiApi, text: &str) {
     let s = to_cstring(text);
     (api.label)(ui, s.as_ptr());
 }
 
-unsafe fn ui_colored_label(ui: *mut c_void, api: &UiApi, rgb: (u8, u8, u8), text: &str) {
+pub(crate) unsafe fn ui_colored_label(ui: *mut c_void, api: &UiApi, rgb: (u8, u8, u8), text: &str) {
     let s = to_cstring(text);
     (api.colored_label)(ui, rgb.0, rgb.1, rgb.2, s.as_ptr());
 }
 
-unsafe fn ui_button(ui: *mut c_void, api: &UiApi, text: &str) -> bool {
+pub(crate) unsafe fn ui_button(ui: *mut c_void, api: &UiApi, text: &str) -> bool {
     let s = to_cstring(text);
     (api.button)(ui, s.as_ptr()) != 0
 }
@@ -309,27 +309,6 @@ unsafe extern "C" fn draw_connect_row(ui: *mut c_void, api: *const UiApi, user_d
     if ui_button(ui, api, "Disconnect") {
         crate::send_command(MpCommand::Disconnect);
         state.last_error = None;
-    }
-}
-
-unsafe extern "C" fn draw_peer_row(ui: *mut c_void, api: *const UiApi, user_data: *mut c_void) {
-    if ui.is_null() || api.is_null() || user_data.is_null() {
-        return;
-    }
-    let api = &*api;
-    let peer = &*(user_data as *const PeerSnapshot);
-    let avatar_status = match &peer.bound_avatar_name {
-        Some(bound) => format!("Avatar bound: {bound}"),
-        None if peer.proxy_bound => format!("Avatar bound: {}", peer.preset),
-        None => format!("Unbound (preset: {})", peer.preset),
-    };
-    let summary = format!(
-        "#{} {} | {} | {:.0} ms | ({:.1}, {:.1}, {:.1})",
-        peer.peer_id, peer.name, avatar_status, peer.rtt_ms, peer.pos.x, peer.pos.y, peer.pos.z,
-    );
-    ui_label(ui, api, &summary);
-    if ui_button(ui, api, "TP to") {
-        crate::send_command(MpCommand::TeleportToPeer(peer.peer_id));
     }
 }
 
@@ -987,36 +966,6 @@ unsafe fn draw_connect_subtab(
     );
 }
 
-unsafe fn draw_players_subtab(ui: *mut c_void, api: &UiApi, snap: &MpUiSnapshot) {
-    if let Some(carried_name) = &snap.carrying_peer_name {
-        if ui_button(ui, api, &format!("Put Down {carried_name}")) {
-            crate::send_command(MpCommand::PutDownCarriedPeer);
-        }
-        (api.separator)(ui);
-    }
-
-    ui_heading(ui, api, &format!("Connected Peers ({})", snap.peers.len()));
-    if snap.peers.is_empty() {
-        ui_colored_label(ui, api, (160, 165, 175), "No remote peers connected.");
-    } else {
-        for peer in &snap.peers {
-            (api.horizontal_begin)(
-                ui,
-                draw_peer_row,
-                (peer as *const PeerSnapshot) as *mut c_void,
-            );
-        }
-    }
-
-    (api.separator)(ui);
-
-    let mut suppress_ai_u8 = u8::from(snap.suppress_client_ai);
-    let suppress_label = to_cstring("Suppress Client AI (Host-only AI)");
-    if (api.checkbox)(ui, suppress_label.as_ptr(), &mut suppress_ai_u8 as *mut u8) != 0 {
-        crate::send_command(MpCommand::SetSuppressClientAi(suppress_ai_u8 != 0));
-    }
-}
-
 unsafe fn draw_character_subtab(
     ui: *mut c_void,
     api: &UiApi,
@@ -1180,7 +1129,7 @@ pub(crate) unsafe fn draw_multiplayer_tab_inner(
     (api.separator)(ui);
 
     match state.active_subtab {
-        SUBTAB_PLAYERS => draw_players_subtab(ui, api, snap),
+        SUBTAB_PLAYERS => crate::plugin::ui_players::draw_players_subtab(ui, api, snap),
         SUBTAB_CHARACTER => draw_character_subtab(ui, api, snap, state),
         SUBTAB_CHAT => draw_chat_subtab(ui, api, snap, state),
         _ => {

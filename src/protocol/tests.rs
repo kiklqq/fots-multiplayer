@@ -535,6 +535,26 @@ fn postcard_roundtrip_all_packet_variants() {
                 change_speed: 2.5,
             },
         ),
+        (
+            Channel::ReliableOrdered,
+            Packet::CharacterSitSync {
+                peer_id: 2,
+                sit: Some(CharacterSitState {
+                    sitting_id: 14,
+                    speed: 1.0,
+                    mirror: true,
+                    variations: [0.25, 0.5, 0.75],
+                }),
+            },
+        ),
+        (
+            Channel::ReliableOrdered,
+            Packet::PeerAction {
+                actor_peer_id: 1,
+                target_peer_id: 2,
+                action: PeerActionKind::MeleeHit,
+            },
+        ),
     ];
 
     for (idx, (channel, payload)) in packets.into_iter().enumerate() {
@@ -822,7 +842,17 @@ fn sanitize_client_snapshot_neutralizes_and_extracts_host_tethers_only() {
 
 #[test]
 fn character_vitals_quantization_delta_gating_and_status_edge() {
-    assert_eq!(PROTOCOL_VERSION, 7);
+    assert_eq!(PROTOCOL_VERSION, 8);
+    assert_eq!(character_attitude::SUBMISSIVE, 100);
+    assert_eq!(character_attitude::CASUAL, 200);
+    assert_eq!(character_attitude::DOMINANT, 300);
+    let rested = CharacterVitalsData::rested(1);
+    let mut dom = rested;
+    dom.attitude = character_attitude::DOMINANT;
+    assert_eq!(
+        dom.should_transmit(Some(&rested), 0.1, 2, 2.0),
+        (true, true)
+    );
     assert_eq!(character_status::HOPPING, 1 << 9);
     assert_eq!(character_status::SUBMISSIVE, 1 << 10);
     let lower_mask = character_status::CONSCIOUS

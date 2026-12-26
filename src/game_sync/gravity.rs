@@ -35,6 +35,24 @@ pub const OFFSET_GRAVITY_MANAGER_CHANGE_SPEED: usize = 0xC0;
 /// `Character`, `RagdollController`, and `Tether` in one atomic call.
 pub const RVA_GRAVITY_MANAGER_REQUEST_SET_GRAVITY: usize = 0x852290;
 
+/// Verified gravity presets (`#428` §4 / `#431` §1): 0G, Lagune ship thrust (`-5.04`), Earth (`-9.81`).
+pub const GRAVITY_PRESET_ZERO: NetVec3 = NetVec3::new(0.0, 0.0, 0.0);
+pub const GRAVITY_PRESET_SHIP: NetVec3 = NetVec3::new(0.0, -5.04, 0.0);
+pub const GRAVITY_PRESET_EARTH: NetVec3 = NetVec3::new(0.0, -9.81, 0.0);
+pub const DEFAULT_GRAVITY_CHANGE_SPEED: f32 = 2.0;
+
+/// Parse a `/gravity <preset>` chat argument into `(display_label, gravity_vector)` (`#431` §1).
+pub fn parse_gravity_preset(arg: &str) -> Option<(&'static str, NetVec3)> {
+    match arg.trim().to_ascii_lowercase().as_str() {
+        "off" | "0" | "0g" | "zero" | "none" => Some(("0G", GRAVITY_PRESET_ZERO)),
+        "ship" | "normal" | "default" | "lagune" | "0.51g" | "0.5g" => {
+            Some(("Ship (0.51G)", GRAVITY_PRESET_SHIP))
+        }
+        "earth" | "1g" | "full" | "heavy" => Some(("Earth (1G)", GRAVITY_PRESET_EARTH)),
+        _ => None,
+    }
+}
+
 /// `UnityEngine.SceneManagement.LoadSceneMode.Additive = 1`.
 pub const LOAD_SCENE_MODE_ADDITIVE: i32 = 1;
 
@@ -78,6 +96,25 @@ impl GravityState {
             && self.target_gravity.y.is_finite()
             && self.target_gravity.z.is_finite()
             && self.change_speed.is_finite()
+    }
+}
+
+/// Compute the updated `in_playable_world` flag for the current frame (`#438` BUG A / `#439`):
+/// preserves `prev == true` while an in-world additive elevator deck stream sets
+/// `loadingScenes == true` with `loadingGame == false` and a still-alive `localChar`, so
+/// `is_additive_deck_stream` NEVER falsely resets to a full reload mid-elevator!
+#[inline]
+pub fn next_in_playable_world(
+    prev: bool,
+    is_playing: bool,
+    loading_scenes: bool,
+    loading_game: bool,
+    local_char_alive: bool,
+) -> bool {
+    if !loading_scenes || loading_game || !local_char_alive {
+        is_playing && !loading_scenes && local_char_alive
+    } else {
+        prev
     }
 }
 

@@ -98,6 +98,26 @@ pub struct PlayerRagdollPoseData {
     pub bone_rots: [[i16; 3]; RAGDOLL_CHILD_BONE_COUNT],
 }
 
+/// Replicated `Proto.Sittable` posture state driving the remote clone's `"Sit"` Animator layer (`#428`/`#431`).
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct CharacterSitState {
+    /// `Proto.SitTemplate.sittingId` (`+0x20`). Non-zero while actively sitting/lying on furniture.
+    pub sitting_id: i32,
+    /// Effective animation playback speed (`Sittable.Config.speed * Sittable.SpeedFactor`).
+    pub speed: f32,
+    /// `Sittable.Config.mirror` (`+0x58`).
+    pub mirror: bool,
+    /// `Sittable.variations` (`+0x3C0`, `float[]`) fed to `Animator::SetFloat(HashSittingVars[i], ...)`.
+    pub variations: [f32; 3],
+}
+
+/// Verified `Proto.Character.Attitude` enum values (`dump.cs`, `TypeDefIndex: 2015`, `Character.attitude +0x668`).
+pub mod character_attitude {
+    pub const SUBMISSIVE: i16 = 100;
+    pub const CASUAL: i16 = 200;
+    pub const DOMINANT: i16 = 300;
+}
+
 /// Bitflags for discrete character physiological and restraint statuses.
 pub mod character_status {
     pub const CONSCIOUS: u16 = 1 << 0;
@@ -156,6 +176,8 @@ pub struct CharacterVitalsData {
     pub peer_id: PeerId,
     pub seq: u16,
     pub status_flags: u16,
+    /// `Proto.Character.attitude` (`+0x668`): `100 = Submissive`, `200 = Casual`, `300 = Dominant`.
+    pub attitude: i16,
     // All 14 Proto.Trait values quantized [0.0..1.0] -> [0..=255]:
     pub health: u8,
     pub willpower: u8,
@@ -185,6 +207,7 @@ impl CharacterVitalsData {
             peer_id,
             seq: 0,
             status_flags: character_status::RESTED_DEFAULT,
+            attitude: character_attitude::CASUAL,
             health: 255,
             willpower: 255,
             comfort: 255,
@@ -259,7 +282,7 @@ impl CharacterVitalsData {
         let Some(prev) = prev else {
             return (true, true);
         };
-        if self.status_flags != prev.status_flags {
+        if self.status_flags != prev.status_flags || self.attitude != prev.attitude {
             return (true, true);
         }
         if self.max_value_delta(prev) >= delta_threshold {
@@ -416,4 +439,6 @@ pub enum PeerActionKind {
     CarryStart { style: CarryStyle },
     /// Request to put down / release a carried peer (`#297`).
     CarryStop,
+    /// One-click riding crop / melee weapon strike delivered to the target peer (`#428`/`#431`).
+    MeleeHit,
 }

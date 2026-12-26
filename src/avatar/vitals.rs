@@ -11,8 +11,8 @@ use crate::avatar::puppet::{
 };
 use crate::avatar::reactions::play_remote_speech_on_clone;
 use crate::protocol::{
-    character_status, dequantize_signed_i8, dequantize_unit_u8, quantize_signed_f32,
-    quantize_unit_f32, CharacterSpeechData, CharacterVitalsData, PeerId,
+    character_attitude, character_status, dequantize_signed_i8, dequantize_unit_u8,
+    quantize_signed_f32, quantize_unit_f32, CharacterSpeechData, CharacterVitalsData, PeerId,
 };
 use crate::suppress::{SuppressCategory, SuppressGuard};
 use fots_modloader_il2cpp::{Il2CppObject, Il2CppString as RawIl2CppString};
@@ -61,6 +61,9 @@ pub const RVA_CHARACTER_IS_HOPPING: usize = 0x738DE0;
 pub const RVA_CHARACTER_SET_HOP: usize = 0x759590;
 pub const RVA_CHARACTER_IS_SUBMISSIVE: usize = 0x73A540;
 pub const RVA_CHARACTER_SET_SUB: usize = 0x75A690;
+/// Verified `Proto.Character.attitude` (`+0x668`) and non-ICF `SetAttitude(Character.Attitude)` (`#430`).
+pub const OFFSET_CHARACTER_ATTITUDE: usize = 0x668;
+pub const RVA_CHARACTER_SET_ATTITUDE: usize = 0x756FB0;
 pub const RVA_ITEM_UPDATE_BODY_OVERRIDE_REFERENCES: usize = 0x7F5590;
 pub const RVA_ITEM_UPDATE_BODY_OVERRIDE_LAYER_WEIGHT: usize = 0x7F5380;
 pub const RVA_CHARACTER_MODEL_SERIALIZE_SPLATS: usize = 0x77AA10;
@@ -174,6 +177,24 @@ static METHOD_SET_SUB: CachedRvaMethod = CachedRvaMethod::new(
     RVA_CHARACTER_SET_SUB,
     "Proto.Character::SetSub",
 );
+static METHOD_SET_ATTITUDE: CachedRvaMethod = CachedRvaMethod::new(
+    types::proto::CHARACTER,
+    b"SetAttitude\0",
+    1,
+    RVA_CHARACTER_SET_ATTITUDE,
+    "Proto.Character::SetAttitude",
+);
+
+/// Normalize a raw `Proto.Character.Attitude` (`i32`) into one of the 3 verified enum values
+/// (`Submissive = 100`, `Casual = 200`, `Dominant = 300`, `#430`).
+#[inline]
+pub const fn normalize_character_attitude(raw: i32) -> i16 {
+    match raw {
+        100 => character_attitude::SUBMISSIVE,
+        300 => character_attitude::DOMINANT,
+        _ => character_attitude::CASUAL,
+    }
+}
 static METHOD_UPDATE_BODY_OVERRIDE_REFERENCES: CachedRvaMethod = CachedRvaMethod::new(
     types::proto::ITEM,
     b"UpdateBodyOverrideReferences\0",
@@ -548,9 +569,12 @@ pub unsafe fn read_local_character_vitals(
     {
         flags |= character_status::HOPPING;
     }
-    if METHOD_IS_SUBMISSIVE
-        .call0_unbox::<u8>(local_char)
-        .is_ok_and(|v| v != 0)
+    let attitude_raw: i32 = read_field(local_char, OFFSET_CHARACTER_ATTITUDE);
+    let attitude = normalize_character_attitude(attitude_raw);
+    if attitude == character_attitude::SUBMISSIVE
+        || METHOD_IS_SUBMISSIVE
+            .call0_unbox::<u8>(local_char)
+            .is_ok_and(|v| v != 0)
     {
         flags |= character_status::SUBMISSIVE;
     }
@@ -559,6 +583,7 @@ pub unsafe fn read_local_character_vitals(
         peer_id,
         seq,
         status_flags: flags,
+        attitude,
         health: quantize_unit_f32(health),
         willpower: quantize_unit_f32(willpower),
         comfort: quantize_unit_f32(comfort),
@@ -804,17 +829,25 @@ pub(crate) unsafe fn apply_remote_vitals_with_state(
 
     let was_hopping = prev.is_some_and(|p| (p.status_flags & character_status::HOPPING) != 0);
     let now_hopping = (vitals.status_flags & character_status::HOPPING) != 0;
-    let was_sub = prev.is_some_and(|p| (p.status_flags & character_status::SUBMISSIVE) != 0);
-    let now_sub = (vitals.status_flags & character_status::SUBMISSIVE) != 0;
-    if was_hopping != now_hopping || was_sub != now_sub {
+    let prev_att = prev.map_or(character_attitude::CASUAL, |p| {
+        normalize_character_attitude(i32::from(p.attitude))
+    });
+    let now_att = normalize_character_attitude(i32::from(vitals.attitude));
+    let attitude_changed =
+        prev_att != now_att || (prev.is_none() && now_att != character_attitude::CASUAL);
+    if was_hopping != now_hopping || attitude_changed {
         let _guard = SuppressGuard::enter(SuppressCategory::Items);
         if was_hopping != now_hopping {
             let mut val: u8 = u8::from(now_hopping);
             let _ = METHOD_SET_HOP.call1(clone_char, &mut val);
         }
-        if was_sub != now_sub {
-            let mut val: u8 = u8::from(now_sub);
-            let _ = METHOD_SET_SUB.call1(clone_char, &mut val);
+        if attitude_changed {
+            let mut att_i32 = i32::from(now_att);
+            if METHOD_SET_ATTITUDE.call1(clone_char, &mut att_i32).is_err() {
+                write_value_field::<i32>(clone_char, OFFSET_CHARACTER_ATTITUDE, att_i32);
+                let mut sub_val: u8 = u8::from(now_att == character_attitude::SUBMISSIVE);
+                let _ = METHOD_SET_SUB.call1(clone_char, &mut sub_val);
+            }
         }
         refresh_character_body_overrides(clone_char);
     }

@@ -982,3 +982,99 @@ fn door_sync_guard_blocks_ping_pong_echoes_and_skips_redundant_moves() {
         false
     ));
 }
+
+#[test]
+fn wave1_elevator_bugs_gravity_presets_floor_tunnel_and_sit_melee_helpers() {
+    use crate::game_sync::{
+        can_strike_remote_peer_with_melee, is_additive_deck_stream, next_in_playable_world,
+        parse_gravity_preset, should_clamp_mp_time_scale, sit_state_changed,
+        COLLISION_DETECTION_MODE_CONTINUOUS, GRAVITY_PRESET_EARTH, GRAVITY_PRESET_SHIP,
+        GRAVITY_PRESET_ZERO, LOOSE_ITEM_DROP_DIST_UP, OFFSET_ITEM_EXTENSION_ADDITIONAL_OPS,
+        OFFSET_ITEM_EXTENSION_ITEM, RVA_ITEM_MELEE_WEAPON_ANIMATE,
+        RVA_RIGIDBODY_SET_COLLISION_DETECTION_MODE,
+    };
+    use crate::protocol::CharacterSitState;
+
+    // #438 BUG A: loadingScenes == true mid-elevator MUST preserve in_playable_world == true so
+    // is_additive_deck_stream evaluates true on elevator enter/exit, while loadingGame == true
+    // or dead localChar drops in_playable_world to false!
+    let prev_in_world = true;
+    let during_elevator = next_in_playable_world(prev_in_world, true, true, false, true);
+    assert!(
+        during_elevator,
+        "in-world additive elevator load must preserve in_playable_world"
+    );
+    assert!(is_additive_deck_stream(
+        1,
+        during_elevator,
+        false,
+        false,
+        0x1000,
+        0x1000
+    ));
+    assert!(!next_in_playable_world(true, true, true, true, true));
+    assert!(!next_in_playable_world(true, true, true, false, false));
+    assert!(!next_in_playable_world(true, false, false, false, false));
+    assert!(next_in_playable_world(false, true, false, false, true));
+
+    // #438 BUG B: Time::set_timeScale clamp MUST yield immediately when loadingScenes == true
+    // even if MP_TIME_LOCK_ACTIVE is still true on the same frame!
+    assert!(should_clamp_mp_time_scale(true, Some((true, false))));
+    assert!(!should_clamp_mp_time_scale(true, Some((true, true))));
+    assert!(!should_clamp_mp_time_scale(true, Some((false, false))));
+    assert!(!should_clamp_mp_time_scale(false, Some((true, false))));
+    assert!(!should_clamp_mp_time_scale(true, None));
+
+    // #431 §1: Gravity presets
+    assert_eq!(
+        parse_gravity_preset("off"),
+        Some(("0G", GRAVITY_PRESET_ZERO))
+    );
+    assert_eq!(
+        parse_gravity_preset("0G"),
+        Some(("0G", GRAVITY_PRESET_ZERO))
+    );
+    assert_eq!(
+        parse_gravity_preset("ship"),
+        Some(("Ship (0.51G)", GRAVITY_PRESET_SHIP))
+    );
+    assert_eq!(
+        parse_gravity_preset("earth"),
+        Some(("Earth (1G)", GRAVITY_PRESET_EARTH))
+    );
+    assert_eq!(parse_gravity_preset("mars"), None);
+
+    // #431 §2: Floor-tunneling constants
+    assert!((LOOSE_ITEM_DROP_DIST_UP - 0.15).abs() < 1e-6);
+    assert_eq!(COLLISION_DETECTION_MODE_CONTINUOUS, 1);
+    assert_eq!(RVA_RIGIDBODY_SET_COLLISION_DETECTION_MODE, 0x2B9E880);
+
+    // #431 §3 & §4: Sit state change detection & 1-click crop eligibility + verified offsets
+    let s1 = CharacterSitState {
+        sitting_id: 12,
+        speed: 1.0,
+        mirror: false,
+        variations: [0.0, 0.5, 1.0],
+    };
+    let s1_jitter = CharacterSitState {
+        speed: 1.002,
+        variations: [0.001, 0.5, 1.0],
+        ..s1
+    };
+    let s2 = CharacterSitState {
+        variations: [0.0, 0.75, 1.0],
+        ..s1
+    };
+    assert!(!sit_state_changed(None, None));
+    assert!(sit_state_changed(None, Some(s1)));
+    assert!(sit_state_changed(Some(s1), None));
+    assert!(!sit_state_changed(Some(s1), Some(s1_jitter)));
+    assert!(sit_state_changed(Some(s1), Some(s2)));
+
+    assert!(can_strike_remote_peer_with_melee(0, true));
+    assert!(!can_strike_remote_peer_with_melee(0, false));
+    assert!(!can_strike_remote_peer_with_melee(1, true));
+    assert_eq!(OFFSET_ITEM_EXTENSION_ITEM, 0x30);
+    assert_eq!(OFFSET_ITEM_EXTENSION_ADDITIONAL_OPS, 0x38);
+    assert_eq!(RVA_ITEM_MELEE_WEAPON_ANIMATE, 0x817790);
+}

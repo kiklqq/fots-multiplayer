@@ -36,11 +36,11 @@ use crate::controller::shadow_ledger::PromotedHostState;
 use crate::profile::{generate_player_uid, DEFAULT_PRESET};
 use crate::protocol::{
     seq_more_recent, CarryStyle, Channel, CharacterAnimEventData, CharacterAppearance,
-    CharacterExpressionData, CharacterSpeechData, CharacterSplatsData, CharacterVitalsData,
-    CharacterVocalData, DoorAction, ElevatorAction, ItemLockSyncData, ItemOwnerSyncData,
-    ItemQuantitySyncData, ItemSecuritySyncData, LooseItemTransformData, NetQuat, NetVec3,
-    OwnershipKind, Packet, PeerActionKind, PeerInfo, PersistentGuid, PlayerRagdollPoseData,
-    SpawnEntityData, TetherSyncData, RENET_PROTOCOL_ID,
+    CharacterExpressionData, CharacterSitState, CharacterSpeechData, CharacterSplatsData,
+    CharacterVitalsData, CharacterVocalData, DoorAction, ElevatorAction, ItemLockSyncData,
+    ItemOwnerSyncData, ItemQuantitySyncData, ItemSecuritySyncData, LooseItemTransformData, NetQuat,
+    NetVec3, OwnershipKind, Packet, PeerActionKind, PeerInfo, PersistentGuid,
+    PlayerRagdollPoseData, SpawnEntityData, TetherSyncData, RENET_PROTOCOL_ID,
 };
 use crate::ui_state::{NetMode, PacketCounters};
 pub(crate) use client::client_send_pkt;
@@ -432,6 +432,8 @@ pub enum GameToNet {
         target_gravity: NetVec3,
         change_speed: f32,
     },
+    /// Furniture sitting/lying `"Sit"` Animator layer state (`Ch1`, `#428`/`#431`).
+    SendCharacterSitState(Option<CharacterSitState>),
     Shutdown,
 }
 
@@ -600,6 +602,10 @@ pub enum NetToGame {
         gravity: NetVec3,
         target_gravity: NetVec3,
         change_speed: f32,
+    },
+    ApplyCharacterSitState {
+        peer_id: u32,
+        sit: Option<CharacterSitState>,
     },
     StatsUpdated(PacketCounters),
     Error(String),

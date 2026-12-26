@@ -2,19 +2,21 @@
 
 use crate::avatar::{
     apply_character_preset_and_appearance, compute_right_offset_spawn,
-    enumerate_available_character_names, peer_id_for_avatar_ptr, read_local_character_splats,
-    read_local_character_vitals, read_world_ready_flags, remove_local_carrier_attachment,
-    resolve_character_carry_anchor, set_remote_carrier_attachment, sync_character_voice_audio_mute,
-    tick_local_carried_physics, tick_pending_peer_push,
+    enumerate_available_character_names, find_held_melee_weapon, peer_id_for_avatar_ptr,
+    read_local_character_sit_state, read_local_character_splats, read_local_character_vitals,
+    read_world_ready_flags, remove_local_carrier_attachment, resolve_character_carry_anchor,
+    set_remote_carrier_attachment, sync_character_voice_audio_mute, tick_local_carried_physics,
+    tick_pending_peer_push,
 };
 use crate::chat_rp::AutoRpInteraction;
 use crate::controller::MultiplayerController;
 use crate::game_sync::{
     apply_gravity_request, drain_local_events, equip_local_starter_clothes, go_to_main_menu,
     gravity_changed_significantly, is_game_manager_loading_game, is_local_character_teleporting,
-    load_client_game_from_disk, read_gravity_state, read_local_character, read_local_player_pose,
+    load_client_game_from_disk, next_in_playable_world, read_gravity_state,
+    read_held_melee_item_name, read_local_character, read_local_player_pose,
     save_host_session_to_disk, set_mp_time_lock_active, set_outbound_sync_enabled, set_time_scale,
-    should_restore_collapsed_gravity, LocalGameEvent,
+    should_restore_collapsed_gravity, sit_state_changed, LocalGameEvent,
 };
 use crate::profile::default_host_sync_sav_path;
 use crate::protocol::{
@@ -40,6 +42,9 @@ const VITALS_DELTA_THRESHOLD: u8 = 2;
 
 /// Target local skin splats polling rate (1 Hz = 1.0 s interval).
 const SPLATS_POLL_INTERVAL_SECS: f32 = 1.0;
+
+/// Target local furniture `Sittable` posture polling rate (10 Hz = 0.1 s interval, `#431` §3).
+const SIT_POLL_INTERVAL_SECS: f32 = 0.10;
 
 /// Host periodic `Proto.GravityManager` polling interval (2 Hz = 0.5 s, `#400`/`#401`).
 const GRAVITY_POLL_INTERVAL_SECS: f32 = 0.5;
@@ -148,7 +153,13 @@ impl MultiplayerController {
                     self.last_local_char_ptr = lc as usize;
                 }
             }
-            self.in_playable_world = world_playing_ready && local_char_alive;
+            self.in_playable_world = next_in_playable_world(
+                self.in_playable_world,
+                is_playing,
+                loading_scenes,
+                loading_game,
+                local_char_alive,
+            );
             if self.mode != NetMode::Offline
                 && self.in_playable_world
                 && !self.is_client_awaiting_snapshot()
@@ -316,6 +327,20 @@ impl MultiplayerController {
                                     action,
                                 });
                             }
+                            let held_weapon_label = if matches!(action, PeerActionKind::MeleeHit) {
+                                if il2cpp_ready {
+                                    unsafe {
+                                        read_local_character()
+                                            .and_then(|lc| find_held_melee_weapon(lc))
+                                            .map(|w| read_held_melee_item_name(w))
+                                            .unwrap_or_else(|| "riding crop".to_string())
+                                    }
+                                } else {
+                                    "riding crop".to_string()
+                                }
+                            } else {
+                                String::new()
+                            };
                             let (verb, rp_action) = match action {
                                 PeerActionKind::Push { .. } => (
                                     "Pushed",
@@ -348,6 +373,13 @@ impl MultiplayerController {
                                 PeerActionKind::CarryStop => (
                                     "Putting down",
                                     AutoRpInteraction::PutDown {
+                                        target: &target_name,
+                                    },
+                                ),
+                                PeerActionKind::MeleeHit => (
+                                    "Struck",
+                                    AutoRpInteraction::StrikeWithItem {
+                                        item: &held_weapon_label,
                                         target: &target_name,
                                     },
                                 ),
@@ -470,6 +502,21 @@ impl MultiplayerController {
                     }
                 }
             }
+
+            self.sit_poll_accum_secs += clamped_dt;
+            if self.sit_poll_accum_secs >= SIT_POLL_INTERVAL_SECS {
+                self.sit_poll_accum_secs = 0.0;
+                if let Some(local_char) = unsafe { read_local_character() } {
+                    let cur_sit = unsafe { read_local_character_sit_state(local_char) };
+                    if sit_state_changed(self.last_sent_sit, cur_sit) {
+                        self.last_sent_sit = cur_sit;
+                        self.shadow_ledger.record_sit(self.local_peer_id, cur_sit);
+                        if let Some(rt) = &self.runtime {
+                            let _ = rt.send(GameToNet::SendCharacterSitState(cur_sit));
+                        }
+                    }
+                }
+            }
         }
 
         // 6c. Host 2 Hz GravityManager poll (ONLY when loadingScenes == 0 so transient 0G
@@ -580,6 +627,11 @@ impl MultiplayerController {
                             .avatars_mut()
                             .apply_peer_splats(peer_id, &splats)
                     };
+                }
+                if let Some(sit) = self.last_remote_sit.get(&peer_id).copied() {
+                    self.scene_bridge
+                        .avatars_mut()
+                        .set_peer_sit_state(peer_id, Some(sit));
                 }
                 if let Some((_, carry_style)) = self.carry_table.carrying(peer_id) {
                     if let (Some(lc), Some(clone_ptr)) = (

@@ -199,6 +199,20 @@ pub(crate) fn handle_host_packet(
                         );
                     }
                 }
+                for (&sit_pid, &sit) in &vitals_state.latest_sit {
+                    if sit_pid != assigned_peer_id {
+                        server_send_pkt(
+                            server,
+                            client_id,
+                            Channel::ReliableOrdered,
+                            &Packet::CharacterSitSync {
+                                peer_id: sit_pid,
+                                sit: Some(sit),
+                            },
+                            counters,
+                        );
+                    }
+                }
             }
 
             let _ = from_net_tx.send(NetToGame::PeerJoined(info.clone()));
@@ -509,6 +523,20 @@ pub(crate) fn handle_host_packet(
                     );
                 }
             }
+            for (&other_pid, &sit) in &vitals_state.latest_sit {
+                if other_pid != peer_id {
+                    server_send_pkt(
+                        server,
+                        client_id,
+                        Channel::ReliableOrdered,
+                        &Packet::CharacterSitSync {
+                            peer_id: other_pid,
+                            sit: Some(sit),
+                        },
+                        counters,
+                    );
+                }
+            }
         }
         Packet::OneShotEffect { kind, pos, param } => {
             let _ = from_net_tx.send(NetToGame::OneShotEffectReceived {
@@ -631,10 +659,9 @@ pub(crate) fn handle_host_packet(
                 counters.dropped_stale_ch0 = counters.dropped_stale_ch0.saturating_add(1);
                 return;
             }
-            let status_changed = vitals_state
-                .latest_vitals
-                .get(&peer_id)
-                .is_none_or(|prev| prev.status_flags != data.status_flags);
+            let status_changed = vitals_state.latest_vitals.get(&peer_id).is_none_or(|prev| {
+                prev.status_flags != data.status_flags || prev.attitude != data.attitude
+            });
             vitals_state.latest_vitals.insert(peer_id, data);
             let _ = from_net_tx.send(NetToGame::ApplyCharacterVitals(data));
             let ch = if status_changed {
@@ -801,6 +828,24 @@ pub(crate) fn handle_host_packet(
                     }
                 }
             }
+        }
+        Packet::CharacterSitSync { sit, .. } => {
+            match sit {
+                Some(s) => {
+                    vitals_state.latest_sit.insert(peer_id, s);
+                }
+                None => {
+                    vitals_state.latest_sit.remove(&peer_id);
+                }
+            }
+            let _ = from_net_tx.send(NetToGame::ApplyCharacterSitState { peer_id, sit });
+            server_broadcast_pkt(
+                server,
+                Some(client_id),
+                Channel::ReliableOrdered,
+                &Packet::CharacterSitSync { peer_id, sit },
+                counters,
+            );
         }
         _ => {}
     }

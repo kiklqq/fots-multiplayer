@@ -66,6 +66,12 @@ pub enum MpCommand {
     SetSuppressClientAi(bool),
     /// Put down the remote peer currently carried by the local player (`#297`).
     PutDownCarriedPeer,
+    /// Host-authoritative gravity preset request (`#428` §4 / `#431` §1).
+    SetGravity {
+        label: String,
+        gravity: NetVec3,
+        change_speed: f32,
+    },
 }
 
 /// Categorization for recent chat and replication log entries.

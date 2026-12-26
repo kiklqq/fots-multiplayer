@@ -9,6 +9,7 @@
 #[cfg(test)]
 mod tests;
 pub(crate) mod ui;
+pub(crate) mod ui_players;
 
 use crate::ui_state::MpCommand;
 use core::ffi::{c_char, c_void};

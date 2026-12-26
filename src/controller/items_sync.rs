@@ -10,7 +10,8 @@ use crate::controller::{
 use crate::game_sync::{
     encode_target_ref, lookup_actor_by_guid, normalize_prefab_name, read_canonical_prefab_name,
     read_local_character, resolve_live_drop_pose, resolve_live_spawn_state,
-    sample_loose_item_physics, ApplyEntityResult, LocalGameEvent, PendingEntityAction,
+    sample_loose_item_physics, stabilize_loose_item_rigidbody, ApplyEntityResult, LocalGameEvent,
+    PendingEntityAction,
 };
 use crate::plugin::log_info_host;
 use crate::protocol::{
@@ -155,6 +156,14 @@ impl MultiplayerController {
                         {
                             drop_pos = Some(live_pos);
                             drop_rot = Some(live_rot);
+                        }
+                        let drop_obj = if active_obj_ptr != 0 {
+                            Some(active_obj_ptr as *mut fots_modloader_il2cpp::Il2CppObject)
+                        } else {
+                            unsafe { lookup_actor_by_guid(active_guid) }
+                        };
+                        if let Some(obj) = drop_obj {
+                            let _ = unsafe { stabilize_loose_item_rigidbody(obj) };
                         }
                     }
                     self.track_loose_item(active_guid);

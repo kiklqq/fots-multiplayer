@@ -16,6 +16,7 @@ pub mod carry_math;
 pub mod clone;
 pub mod clone_guards;
 pub mod clone_traits;
+pub mod crop_hit;
 pub mod equip_submenu;
 pub mod expressions;
 pub mod hair;
@@ -26,6 +27,7 @@ pub mod pose;
 pub mod puppet;
 pub mod ragdoll_pose;
 pub mod reactions;
+pub mod sit_pose;
 pub mod skin;
 #[cfg(test)]
 mod tests;
@@ -81,6 +83,12 @@ pub use clone::{
     RVA_CHARACTER_RECALCULATE_CACHED_SPEED_MULTIPLIERS, RVA_CHARACTER_SET_DEFAULT_AOC,
     RVA_GAME_OBJECT_GET_COMPONENTS_INTERNAL, RVA_TRANSFORM_SET_PARENT, TYPE_GROVE_BRAIN,
     TYPE_GUID_COMPONENT, TYPE_MAGICA_MESH_CLOTH, TYPE_REFERENCE_CHARACTER,
+};
+pub use crop_hit::{
+    apply_local_melee_hit_reaction, compute_post_melee_hit_comfort, find_held_melee_weapon,
+    trigger_local_melee_weapon_animate, LABEL_MP_STRIKE_CROP, MP_CMD_STRIKE_CROP,
+    OFFSET_REPOSITORY_SPANK_SOUND, PRIORITY_MP_STRIKE_CROP, RVA_ITEM_MELEE_WEAPON_ANIMATE,
+    TYPE_ITEM_MELEE_WEAPON,
 };
 pub use equip_submenu::{
     filter_and_dedup_wear_options, format_equip_submenu_root_label,
@@ -211,12 +219,20 @@ pub use reactions::{
     RVA_REPOSITORY_GET_VOICE_PITCH, RVA_UI_MANAGER_DISPLAY_SUBTITLE,
     RVA_UTIL_GET_DETECTABLE_SOUND_MATCHING,
 };
+pub use sit_pose::{
+    compute_sit_layer_step, read_local_character_sit_state, RemoteSitPoseState, SitLayerStep,
+    OFFSET_SITTABLE_CONFIG_MIRROR, OFFSET_SITTABLE_CONFIG_SPEED, OFFSET_SITTABLE_CONFIG_TEMPLATE,
+    OFFSET_SITTABLE_SPEED_FACTOR, OFFSET_SITTABLE_VARIATIONS, OFFSET_SIT_TEMPLATE_SITTING_ID,
+    RVA_ANIMATOR_SET_BOOL_ID, RVA_ANIMATOR_SET_TRIGGER_ID, RVA_SITTABLE_GET_CURRENT_CONFIG,
+    RVA_SITTABLE_GET_CURRENT_TEMPLATE, TYPE_PROTO_SITTABLE,
+};
 pub use skin::{
     is_cloned_template_name, is_compatible_template_sex, pad_skin_materials_len, strip_clone_suffix,
 };
 pub use vitals::{
     apply_remote_splats, apply_remote_vitals_to_clone, apply_vitals_to_clone_model,
-    read_local_character_splats, read_local_character_vitals, RemoteVitalsState, StatusBubbleKind,
+    normalize_character_attitude, read_local_character_splats, read_local_character_vitals,
+    RemoteVitalsState, StatusBubbleKind, OFFSET_CHARACTER_ATTITUDE,
     OFFSET_CHARACTER_MODEL_AFTERGLOW, OFFSET_CHARACTER_MODEL_BALANCE,
     OFFSET_CHARACTER_MODEL_COMFORT, OFFSET_CHARACTER_MODEL_CONTENTMENT,
     OFFSET_CHARACTER_MODEL_DESIRE, OFFSET_CHARACTER_MODEL_EXCITATION, OFFSET_CHARACTER_MODEL_FOCUS,
@@ -229,8 +245,9 @@ pub use vitals::{
     RVA_CHARACTER_IS_CONSCIOUS, RVA_CHARACTER_IS_GAGGED, RVA_CHARACTER_IS_HOPPING,
     RVA_CHARACTER_IS_IN_PAIN, RVA_CHARACTER_IS_SUBMISSIVE, RVA_CHARACTER_MODEL_DESERIALIZE_SPLATS,
     RVA_CHARACTER_MODEL_REMOVE_ALL_SPLATS, RVA_CHARACTER_MODEL_SERIALIZE_SPLATS,
-    RVA_CHARACTER_SET_EYE_AND_HEAD_ANIMATOR_WEIGHT, RVA_CHARACTER_SET_HOP, RVA_CHARACTER_SET_SUB,
-    RVA_CHARACTER_UPDATE_NIPPLES, RVA_CHARACTER_UPDATE_SKIN_SHINE, RVA_CHARACTER_UPDATE_SPLATS,
+    RVA_CHARACTER_SET_ATTITUDE, RVA_CHARACTER_SET_EYE_AND_HEAD_ANIMATOR_WEIGHT,
+    RVA_CHARACTER_SET_HOP, RVA_CHARACTER_SET_SUB, RVA_CHARACTER_UPDATE_NIPPLES,
+    RVA_CHARACTER_UPDATE_SKIN_SHINE, RVA_CHARACTER_UPDATE_SPLATS,
     RVA_ITEM_UPDATE_BODY_OVERRIDE_LAYER_WEIGHT, RVA_ITEM_UPDATE_BODY_OVERRIDE_REFERENCES,
     RVA_RAGDOLL_SET_UPRIGHT, RVA_RAGDOLL_UPDATE_MUSCLE_VALUES, STATUS_BUBBLE_COOLDOWN_SECS,
     STATUS_BUBBLE_DURATION_SECS, STATUS_EXHAUSTED_ENTER, STATUS_EXHAUSTED_REARM,
@@ -250,8 +267,9 @@ use crate::interpolation::InterpolatedPose;
 use crate::plugin::log_info_host;
 use crate::profile::{is_compatible_human_preset_name, merge_available_presets};
 use crate::protocol::{
-    CharacterAnimEventData, CharacterAppearance, CharacterSpeechData, CharacterVitalsData,
-    CharacterVocalEvent, ExpressionAction, NetQuat, NetVec3, PlayerRagdollPoseData,
+    CharacterAnimEventData, CharacterAppearance, CharacterSitState, CharacterSpeechData,
+    CharacterVitalsData, CharacterVocalEvent, ExpressionAction, NetQuat, NetVec3,
+    PlayerRagdollPoseData,
 };
 use fots_modloader_il2cpp::{Il2CppApi, Il2CppObject, Il2CppString as RawIl2CppString};
 use fots_modloader_sdk::generated::offsets;
@@ -540,6 +558,7 @@ struct RemotePeerRuntimeState {
     action_anim: RemoteActionAnimPlayer,
     clickable_anchor: ClickableAnchorState,
     head_look: RemoteHeadLookState,
+    sit_pose: RemoteSitPoseState,
 }
 
 /// Registry mapping connected remote `peer_id` -> independent cloned dummy [`RemoteAvatarSlot`].
@@ -982,6 +1001,12 @@ impl RemoteAvatarRegistry {
             .is_some_and(|rt| rt.action_anim.received_count > 0)
     }
 
+    /// Store or clear the replicated bed/chair `"Sit"` Animator layer state for `peer_id` (`#430`).
+    #[inline]
+    pub fn set_peer_sit_state(&mut self, peer_id: u32, sit: Option<CharacterSitState>) {
+        self.runtime.entry(peer_id).or_default().sit_pose.target = sit;
+    }
+
     /// Override `peer_id`'s ragdoll `Hips` world anchor with a live carrier handle position
     /// (`Some(anchor)`) to eliminate RTT lag while carried, or `None` to restore normal smoothing.
     #[inline]
@@ -1040,6 +1065,7 @@ impl RemoteAvatarRegistry {
             &mut rt.action_anim,
             &mut rt.clickable_anchor,
             &mut rt.head_look,
+            &mut rt.sit_pose,
             dt_secs,
             force_teleport,
         );

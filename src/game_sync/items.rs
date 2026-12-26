@@ -18,18 +18,19 @@ use crate::game_sync::items_prefab::{find_item_template_by_prefab, read_item_pre
 use crate::game_sync::methods::{CachedMethod, METHOD_GAME_OBJECT_GET_COMPONENT};
 use crate::game_sync::methods_items::{
     build_managed_string_array, game_object_scene_handle, lookup_actor_by_guid,
-    stamp_canonical_guid, METHOD_BLEND_SHAPES_REBUILD, METHOD_CHARACTER_REFRESH_POSTURES,
-    METHOD_CHARACTER_SET_CURRENT_RESTRAINT, METHOD_GAME_MANAGER_INSTANTIATE_ITEM,
-    METHOD_GAME_MANAGER_INSTANTIATE_ITEM_GO, METHOD_GAME_MANAGER_INSTANTIATE_PERSISTENT,
-    METHOD_ITEM_COPY, METHOD_ITEM_DROP_AT, METHOD_ITEM_IS_CHARACTER, METHOD_ITEM_LOCK_LOCK,
-    METHOD_ITEM_RECALCULATE_IK_TARGETS, METHOD_ITEM_RECALCULATE_PHYSIC_CONSTRAINTS,
-    METHOD_ITEM_REMOVE_ATTACHMENT_AT, METHOD_ITEM_RESET_BODY_OVERRIDE_LAYERS_WEIGHTS,
-    METHOD_ITEM_RESET_PHYSIC_CONSTRAINTS, METHOD_ITEM_RESTRAINT_SET_SECURITY,
-    METHOD_ITEM_SET_OWNER, METHOD_ITEM_SET_QUANTITY, METHOD_ITEM_UPDATE_BODY_OVERRIDE_LAYER_WEIGHT,
-    METHOD_ITEM_UPDATE_BODY_OVERRIDE_REFS, METHOD_PERSISTENT_DO_DESTROY,
-    METHOD_RIGIDBODY_GET_ANGULAR_VELOCITY, METHOD_RIGIDBODY_IS_SLEEPING,
-    METHOD_RIGIDBODY_MOVE_POSITION, METHOD_RIGIDBODY_MOVE_ROTATION,
-    METHOD_RIGIDBODY_SET_ANGULAR_VELOCITY, METHOD_RIGIDBODY_SET_VELOCITY, METHOD_RIGIDBODY_SLEEP,
+    stamp_canonical_guid, COLLISION_DETECTION_MODE_CONTINUOUS, METHOD_BLEND_SHAPES_REBUILD,
+    METHOD_CHARACTER_REFRESH_POSTURES, METHOD_CHARACTER_SET_CURRENT_RESTRAINT,
+    METHOD_GAME_MANAGER_INSTANTIATE_ITEM, METHOD_GAME_MANAGER_INSTANTIATE_ITEM_GO,
+    METHOD_GAME_MANAGER_INSTANTIATE_PERSISTENT, METHOD_ITEM_COPY, METHOD_ITEM_DROP_AT,
+    METHOD_ITEM_IS_CHARACTER, METHOD_ITEM_LOCK_LOCK, METHOD_ITEM_RECALCULATE_IK_TARGETS,
+    METHOD_ITEM_RECALCULATE_PHYSIC_CONSTRAINTS, METHOD_ITEM_REMOVE_ATTACHMENT_AT,
+    METHOD_ITEM_RESET_BODY_OVERRIDE_LAYERS_WEIGHTS, METHOD_ITEM_RESET_PHYSIC_CONSTRAINTS,
+    METHOD_ITEM_RESTRAINT_SET_SECURITY, METHOD_ITEM_SET_OWNER, METHOD_ITEM_SET_QUANTITY,
+    METHOD_ITEM_UPDATE_BODY_OVERRIDE_LAYER_WEIGHT, METHOD_ITEM_UPDATE_BODY_OVERRIDE_REFS,
+    METHOD_PERSISTENT_DO_DESTROY, METHOD_RIGIDBODY_GET_ANGULAR_VELOCITY,
+    METHOD_RIGIDBODY_IS_SLEEPING, METHOD_RIGIDBODY_MOVE_POSITION, METHOD_RIGIDBODY_MOVE_ROTATION,
+    METHOD_RIGIDBODY_SET_ANGULAR_VELOCITY, METHOD_RIGIDBODY_SET_COLLISION_DETECTION_MODE,
+    METHOD_RIGIDBODY_SET_VELOCITY, METHOD_RIGIDBODY_SLEEP,
 };
 use crate::game_sync::{RawGuid, SceneSyncBridge};
 use crate::plugin::log_warn_host;
@@ -676,7 +677,11 @@ pub unsafe fn decode_target_ref(
     }
 }
 
-unsafe fn find_item_component(
+/// Default upward clearance (meters) passed to `Item::DropAt` so thin collars/small items
+/// never spawn intersecting ship deck colliders (`#428` §3b / `#431` §2).
+pub const LOOSE_ITEM_DROP_DIST_UP: f32 = 0.15;
+
+pub(crate) unsafe fn find_item_component(
     item: *mut Il2CppObject,
     meta: fots_modloader_sdk::generated::TypeMeta,
 ) -> Option<*mut Il2CppObject> {
@@ -687,6 +692,38 @@ unsafe fn find_item_component(
         .invoke_instance(go, &mut params)
         .ok()?;
     is_unity_object_alive(comp).then_some(comp)
+}
+
+/// Set `CollisionDetectionMode.Continuous (1)` and zero linear/angular velocity on a dropped or
+/// freshly spawned loose item's `Rigidbody` so thin collars never tunnel through ship decks (`#431` §2).
+///
+/// # Safety
+/// Must be called on the Unity main thread with a live `Proto.Item` / `Proto.Persistent`.
+pub unsafe fn stabilize_loose_item_rigidbody(item: *mut Il2CppObject) -> bool {
+    if !is_unity_object_alive(item) {
+        return false;
+    }
+    let mut rb: *mut Il2CppObject = read_field(item, offsets::proto::persistent::instance::RB);
+    if !is_unity_object_alive(rb) {
+        rb = find_item_component(item, types::unity_engine::RIGIDBODY)
+            .unwrap_or(core::ptr::null_mut());
+    }
+    if !is_unity_object_alive(rb) {
+        return false;
+    }
+    let mut mode = COLLISION_DETECTION_MODE_CONTINUOUS;
+    let mut mode_args: [*mut c_void; 1] = [(&mut mode as *mut i32).cast::<c_void>()];
+    let _ = METHOD_RIGIDBODY_SET_COLLISION_DETECTION_MODE.invoke_instance(rb, &mut mode_args);
+    let mut zero = Vector3 {
+        x: 0.0,
+        y: 0.0,
+        z: 0.0,
+    };
+    let mut v_args: [*mut c_void; 1] = [(&mut zero as *mut Vector3).cast::<c_void>()];
+    let _ = METHOD_RIGIDBODY_SET_VELOCITY.invoke_instance(rb, &mut v_args);
+    let mut w_args: [*mut c_void; 1] = [(&mut zero as *mut Vector3).cast::<c_void>()];
+    let _ = METHOD_RIGIDBODY_SET_ANGULAR_VELOCITY.invoke_instance(rb, &mut w_args);
+    true
 }
 
 unsafe fn read_rigidbody_is_sleeping(rb: *mut Il2CppObject) -> bool {
@@ -833,6 +870,7 @@ impl SceneSyncBridge {
                 let mut q_params: [*mut c_void; 1] = [(&mut qty as *mut i32).cast::<c_void>()];
                 let _ = METHOD_ITEM_SET_QUANTITY.invoke_instance(obj, &mut q_params);
             }
+            let _ = stabilize_loose_item_rigidbody(obj);
         }
         true
     }
@@ -944,7 +982,7 @@ impl SceneSyncBridge {
                     .unwrap_or(NetQuat::IDENTITY)
                     .normalized()
                     .into();
-                let mut dist_up: f32 = 0.0;
+                let mut dist_up: f32 = LOOSE_ITEM_DROP_DIST_UP;
                 let mut drop_params: [*mut c_void; 3] = [
                     (&mut pos_v as *mut Vector3).cast::<c_void>(),
                     (&mut rot_q as *mut Quaternion).cast::<c_void>(),
@@ -966,6 +1004,7 @@ impl SceneSyncBridge {
                     }
                 }
             }
+            let _ = stabilize_loose_item_rigidbody(active_item);
         }
         ApplyEntityResult::Applied
     }

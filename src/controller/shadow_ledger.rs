@@ -10,8 +10,8 @@
 
 use crate::ownership::{OwnershipEntry, OwnershipTable};
 use crate::protocol::{
-    CarryStyle, CharacterAppearance, CharacterSplatsData, CharacterVitalsData, DoorAction,
-    ElevatorAction, ItemLockSyncData, ItemOwnerSyncData, ItemQuantitySyncData,
+    CarryStyle, CharacterAppearance, CharacterSitState, CharacterSplatsData, CharacterVitalsData,
+    DoorAction, ElevatorAction, ItemLockSyncData, ItemOwnerSyncData, ItemQuantitySyncData,
     ItemSecuritySyncData, LooseItemTransformData, NetVec3, OwnershipKind, Packet, PeerInfo,
     PersistentGuid, SpawnEntityData, TetherSyncData, STATE_HEAL_PEER_ID,
 };
@@ -44,6 +44,7 @@ pub struct PromotedHostState {
     pub carry_table: CarryTable,
     pub latest_vitals: HashMap<u32, CharacterVitalsData>,
     pub latest_splats: HashMap<u32, CharacterSplatsData>,
+    pub latest_sit: HashMap<u32, CharacterSitState>,
     pub known_peers: HashMap<u32, PeerInfo>,
     pub next_peer_id: u32,
     pub scene_handle: i32,
@@ -60,6 +61,7 @@ pub struct ShadowLedger {
     pub carry_table: CarryTable,
     pub latest_vitals: HashMap<u32, CharacterVitalsData>,
     pub latest_splats: HashMap<u32, CharacterSplatsData>,
+    pub latest_sit: HashMap<u32, CharacterSitState>,
     pub doors: HashMap<PersistentGuid, DoorLedgerRecord>,
     pub elevators: HashMap<PersistentGuid, ElevatorLedgerRecord>,
     pub peers: HashMap<u32, PeerInfo>,
@@ -82,6 +84,7 @@ impl ShadowLedger {
         self.carry_table.clear();
         self.latest_vitals.clear();
         self.latest_splats.clear();
+        self.latest_sit.clear();
         self.doors.clear();
         self.elevators.clear();
         self.peers.clear();
@@ -115,6 +118,7 @@ impl ShadowLedger {
         self.peer_positions.remove(&peer_id);
         self.latest_vitals.remove(&peer_id);
         self.latest_splats.remove(&peer_id);
+        self.latest_sit.remove(&peer_id);
         let _ = self.carry_table.remove_peer(peer_id);
         let _ = self.ownership.release_all_for_peer(peer_id);
     }
@@ -245,6 +249,17 @@ impl ShadowLedger {
         self.latest_splats.insert(data.peer_id, data);
     }
 
+    pub fn record_sit(&mut self, peer_id: u32, sit: Option<CharacterSitState>) {
+        match sit {
+            Some(s) => {
+                self.latest_sit.insert(peer_id, s);
+            }
+            None => {
+                self.latest_sit.remove(&peer_id);
+            }
+        }
+    }
+
     pub fn record_carry_state(
         &mut self,
         carrier_peer_id: u32,
@@ -270,6 +285,7 @@ impl ShadowLedger {
         self.peers.remove(&new_host_peer_id);
         self.latest_vitals.remove(&departed_host_peer_id);
         self.latest_splats.remove(&departed_host_peer_id);
+        self.latest_sit.remove(&departed_host_peer_id);
         self.bump_next_peer_id(departed_host_peer_id);
         self.bump_next_peer_id(new_host_peer_id);
 
@@ -278,6 +294,7 @@ impl ShadowLedger {
         let mut carry_table = std::mem::take(&mut self.carry_table);
         let latest_vitals = std::mem::take(&mut self.latest_vitals);
         let latest_splats = std::mem::take(&mut self.latest_splats);
+        let latest_sit = std::mem::take(&mut self.latest_sit);
         let known_peers = std::mem::take(&mut self.peers);
 
         let mut reconcile_packets = Vec::new();
@@ -329,6 +346,7 @@ impl ShadowLedger {
             carry_table,
             latest_vitals,
             latest_splats,
+            latest_sit,
             known_peers,
             next_peer_id: self.next_peer_id.max(new_host_peer_id.saturating_add(1)),
             scene_handle: self.scene_handle,

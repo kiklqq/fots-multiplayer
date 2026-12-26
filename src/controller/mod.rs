@@ -23,10 +23,10 @@ use crate::chat_rp::{format_auto_rp_action, AutoRpInteraction};
 use crate::discovery::{DiscoveryWorker, RoomSummary};
 use crate::game_sync::hooks_anim::{clear_all_peer_bound_arms, set_local_carry_hook_state};
 use crate::game_sync::{
-    clear_security_throttle_cache, clear_vocal_cooldown_cache, drain_local_events,
-    is_additive_deck_stream, is_game_manager_loading_game, read_local_character,
-    set_mp_time_lock_active, set_outbound_sync_enabled, DoorSyncGuard, GameplayHooks, GravityState,
-    SceneSyncBridge,
+    apply_gravity_request, clear_security_throttle_cache, clear_vocal_cooldown_cache,
+    drain_local_events, is_additive_deck_stream, is_game_manager_loading_game,
+    read_local_character, set_mp_time_lock_active, set_outbound_sync_enabled, DoorSyncGuard,
+    GameplayHooks, GravityState, SceneSyncBridge,
 };
 use crate::interpolation::InterpolationBuffer;
 use crate::ownership::OwnershipTable;
@@ -36,8 +36,8 @@ use crate::profile::{
     merge_available_presets, save_world_peers, PlayerProfile, WorldPeersSave,
 };
 use crate::protocol::{
-    CarryStyle, CharacterAppearance, CharacterVitalsData, HostTetherSnapshot, HostWornItemSnapshot,
-    NetQuat, NetVec3, PeerActionKind, PeerInfo, PersistentGuid, HOST_PEER_ID,
+    CarryStyle, CharacterAppearance, CharacterSitState, CharacterVitalsData, HostTetherSnapshot,
+    HostWornItemSnapshot, NetQuat, NetVec3, PeerActionKind, PeerInfo, PersistentGuid, HOST_PEER_ID,
 };
 use crate::transport::{CarryTable, GameToNet, LooseItemSequenceFilter, NetRuntime};
 use crate::ui_state::{LogEntry, LogKind, MpUiSnapshot, NetMode, PacketCounters, PeerSnapshot};
@@ -124,8 +124,11 @@ pub struct MultiplayerController {
     pub(crate) last_sent_vitals: Option<CharacterVitalsData>,
     pub(crate) splats_accum_secs: f32,
     pub(crate) last_sent_splats: Option<String>,
+    pub(crate) sit_poll_accum_secs: f32,
+    pub(crate) last_sent_sit: Option<CharacterSitState>,
     pub(crate) last_remote_vitals: HashMap<u32, CharacterVitalsData>,
     pub(crate) last_remote_splats: HashMap<u32, String>,
+    pub(crate) last_remote_sit: HashMap<u32, CharacterSitState>,
     pub(crate) autotest_expr_received: bool,
     pub(crate) autotest_speech_received: bool,
     pub(crate) autotest_ragdoll_pose_received: bool,
@@ -228,8 +231,11 @@ impl MultiplayerController {
             last_sent_vitals: None,
             splats_accum_secs: 0.0,
             last_sent_splats: None,
+            sit_poll_accum_secs: 0.0,
+            last_sent_sit: None,
             last_remote_vitals: HashMap::new(),
             last_remote_splats: HashMap::new(),
+            last_remote_sit: HashMap::new(),
             autotest_expr_received: false,
             autotest_speech_received: false,
             autotest_ragdoll_pose_received: false,
@@ -385,6 +391,52 @@ impl MultiplayerController {
         } else {
             self.push_log(LogKind::Chat, None, formatted);
         }
+    }
+
+    /// Host-authoritative gravity preset application + immediate `Ch1` `GravitySync` broadcast (`#431` §1).
+    pub(crate) fn apply_and_broadcast_host_gravity(
+        &mut self,
+        label: &str,
+        gravity: NetVec3,
+        change_speed: f32,
+    ) -> bool {
+        if self.mode != NetMode::Host {
+            self.push_log(
+                LogKind::System,
+                None,
+                "Only the Host can change ship gravity.",
+            );
+            return false;
+        }
+        if !self.in_playable_world {
+            self.push_log(
+                LogKind::System,
+                None,
+                "Enter the playable world before changing ship gravity.",
+            );
+            return false;
+        }
+        if Il2CppApi::get().is_some() {
+            let _ = unsafe { apply_gravity_request(gravity, Some(change_speed)) };
+        }
+        let state = GravityState {
+            gravity,
+            target_gravity: gravity,
+            change_speed,
+        };
+        self.last_broadcast_gravity = Some(state);
+        self.latest_host_gravity = Some(state);
+        if let Some(rt) = &self.runtime {
+            let _ = rt.send(GameToNet::BroadcastGravity {
+                gravity,
+                target_gravity: gravity,
+                change_speed,
+            });
+        }
+        let msg = format!("Gravity set to {label} ({:.2} m/s²)", gravity.y);
+        self.push_log(LogKind::System, None, msg.clone());
+        crate::plugin::push_chat_line_to_host(Some("System"), &msg);
+        true
     }
 
     pub(crate) fn sync_local_nickname_override(&mut self, il2cpp_ready: bool) {
@@ -618,8 +670,11 @@ impl MultiplayerController {
         self.last_sent_vitals = None;
         self.splats_accum_secs = 0.0;
         self.last_sent_splats = None;
+        self.sit_poll_accum_secs = 0.0;
+        self.last_sent_sit = None;
         self.last_remote_vitals.clear();
         self.last_remote_splats.clear();
+        self.last_remote_sit.clear();
         self.autotest_expr_received = false;
         self.autotest_speech_received = false;
         self.autotest_ragdoll_pose_received = false;
@@ -735,6 +790,8 @@ impl MultiplayerController {
         }
         self.prev_local_pos = None;
         self.local_voice_muted_char_ptr = 0;
+        self.sit_poll_accum_secs = 0.0;
+        self.last_sent_sit = None;
         self.presets_enumerated_in_world = false;
         self.local_preset_applied_in_world = false;
         if self.awaiting_snapshot_load_finish {

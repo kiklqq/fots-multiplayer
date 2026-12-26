@@ -518,6 +518,13 @@ fn auto_rp_peer_interactions_clean_item_names_and_format_emote_lines() {
             AutoRpInteraction::DetachTether { target: "Kate" },
             "* Alice detaches a tether from Kate.",
         ),
+        (
+            AutoRpInteraction::StrikeWithItem {
+                item: "crop_natalie(Clone)",
+                target: "Kate",
+            },
+            "* Alice strikes Kate with crop natalie.",
+        ),
     ];
     for (action, expected) in cases {
         let line = format_auto_rp_action("Alice", action);

@@ -12,7 +12,8 @@
 //! - `Proto.OnAnimStateExit_EnableCollisions::OnStateExit` (`0x90B0F0`)
 
 use crate::avatar::{
-    is_protected_avatar_animator_ptr, is_protected_avatar_ptr, is_unity_object_alive,
+    find_held_melee_weapon, is_protected_avatar_animator_ptr, is_protected_avatar_ptr,
+    is_unity_object_alive, MP_CMD_STRIKE_CROP,
 };
 use crate::game_sync::hooks::{is_outbound_sync_enabled, push_local_event, GameplayHookTarget};
 pub use crate::game_sync::peer_ops_state::{
@@ -57,47 +58,32 @@ static RAGDOLL_SAMPLE_EPOCH: OnceLock<Instant> = OnceLock::new();
 static LAST_RAGDOLL_SAMPLE_MS: AtomicU64 = AtomicU64::new(0);
 static NEXT_RAGDOLL_POSE_SEQ: AtomicU16 = AtomicU16::new(1);
 
-/// `UnityEngine.AnimationClip` metadata for `get_length()` (`0x2ACEE70`).
 const TYPE_UNITY_ANIMATION_CLIP: TypeMeta = TypeMeta {
     assembly: "UnityEngine.AnimationModule.dll",
     namespace: "UnityEngine",
     name: "AnimationClip",
     typedef_index: 0,
 };
-
-/// `UnityEngine.MonoBehaviour` metadata for `StartCoroutine(IEnumerator)` (`0x2B239F0`, invoke-only).
 const TYPE_UNITY_MONO_BEHAVIOUR: TypeMeta = TypeMeta {
     assembly: "UnityEngine.CoreModule.dll",
     namespace: "UnityEngine",
     name: "MonoBehaviour",
     typedef_index: 0,
 };
-
-/// Verified non-ICF RVA for `UnityEngine.AnimationClip::get_length()`.
 pub const RVA_ANIMATION_CLIP_GET_LENGTH: usize = 0x2ACEE70;
-/// Verified RVA for `UnityEngine.MonoBehaviour::StartCoroutine(IEnumerator)` (`#280`, invoke-only).
 pub const RVA_MONO_START_COROUTINE: usize = 0x2B239F0;
-/// Verified non-ICF RVA for `Proto.ActionManager::CarryPutdown() -> bool` (`#298`).
-/// Intercepts the vanilla Put Down keybind when the local peer is carrying a remote peer.
 pub const RVA_ACTION_MANAGER_CARRY_PUTDOWN: MethodRva = MethodRva {
     rva: 0x8293E0,
     arity: 1,
     icf_shared: false,
 };
-
-/// Verified non-ICF RVA for `Proto.Character::CalculateListOfOperations(Operable, bool, List<OperationTemplate>)` (`#386`/`#388`).
-/// Populates `mp_equip_held`'s native `OperationTemplate.children` submenu right before `orig`.
 pub const RVA_CHAR_CALCULATE_LIST_OF_OPERATIONS: MethodRva = MethodRva {
     rva: 0x724D40,
     arity: 4,
     icf_shared: false,
 };
-
-/// `Proto.Character.AnimatorLayerSuffix::FullBody = 0` (`#280`/`#298`).
 pub const ANIM_LAYER_SUFFIX_FULL_BODY: i32 = 0;
-/// `Proto.Character.AnimatorLayerSuffix::UpperBody = 20` (`#280`).
 pub const ANIM_LAYER_SUFFIX_UPPER_BODY: i32 = 20;
-/// Vanilla `OperationUpperBody` / `OperationFullBody` animation state names (`#271`/`#280`/`#298`).
 pub const PEER_ACTION_ANIM_PUSH: &str = "OpenDoor";
 pub const PEER_ACTION_ANIM_HELP_UP: &str = "Pickup";
 pub const PEER_ACTION_ANIM_EQUIP: &str = "Equip";
@@ -105,8 +91,6 @@ pub const PEER_ACTION_ANIM_PICKUP_SHOULDER: &str = "PickupShoulder";
 pub const PEER_ACTION_ANIM_PICKUP_FRONT: &str = "PickupDouble";
 pub const PEER_ACTION_ANIM_PUTDOWN_SHOULDER: &str = "PutdownShoulder";
 pub const PEER_ACTION_ANIM_PUTDOWN_FRONT: &str = "PutdownDouble";
-
-/// Verified offsets & non-ICF RVAs for `mp_equip_held` ("Put on") & `mp_open_inv` ("Open") (`#283`/`#284`).
 pub const OFFSET_CHARACTER_OP_LEFT_HAND: usize = 0xA60;
 pub const OFFSET_CHARACTER_OP_RIGHT_HAND: usize = 0xA68;
 pub const OFFSET_ITEM_ATTACHMENT_TEMPLATES: usize = 0x3F8;
@@ -268,7 +252,7 @@ pub fn encode_oneshot_layer_prefix(prefix: &str) -> u8 {
 /// Play a vanilla `"Operation"` animation on `local_char` (`ANIM_LAYER_SUFFIX_UPPER_BODY = 20`
 /// or `ANIM_LAYER_SUFFIX_FULL_BODY = 0`) via `PlayAnimationCoro` + `StartCoroutine`. Because
 /// `PlayAnimationCoro` is hooked, it plays locally AND replicates to remote peers (`#271`/`#297`).
-unsafe fn play_local_operation_anim(
+pub(crate) unsafe fn play_local_operation_anim(
     local_char: *mut Il2CppObject,
     layer_suffix: i32,
     state_name: &str,
@@ -826,6 +810,7 @@ fn is_mp_peer_wheel_cmd(cmd: &str) -> bool {
             | MP_CMD_CARRY_SHOULDER
             | MP_CMD_CARRY_FRONT
             | MP_CMD_CARRY_PUTDOWN
+            | MP_CMD_STRIKE_CROP
     )
 }
 
@@ -925,6 +910,10 @@ unsafe extern "C-unwind" fn detour_char_can_execute_operation(
                     target_busy,
                 ),
                 MP_CMD_CARRY_PUTDOWN => target_peer_id != 0 && local_carrying == target_peer_id,
+                MP_CMD_STRIKE_CROP => crate::game_sync::can_strike_remote_peer_with_melee(
+                    local_mode,
+                    find_held_melee_weapon(local_char).is_some(),
+                ),
                 _ => false,
             };
             return if allowed {
@@ -1050,6 +1039,13 @@ unsafe extern "C-unwind" fn detour_char_execute_operation(
                         let style = local_carrying_style().unwrap_or(CarryStyle::Shoulder);
                         play_local_carry_putdown_anim(local_char, style);
                         PeerActionKind::CarryStop
+                    }
+                    MP_CMD_STRIKE_CROP => {
+                        let Some(held) = find_held_melee_weapon(local_char) else {
+                            return OPERATION_STATE_FAILURE;
+                        };
+                        let _ = crate::game_sync::trigger_held_melee_strike_anim(local_char, held);
+                        PeerActionKind::MeleeHit
                     }
                     _ => return OPERATION_STATE_FAILURE,
                 };
