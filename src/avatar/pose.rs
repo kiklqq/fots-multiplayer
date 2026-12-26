@@ -24,7 +24,8 @@ use crate::avatar::ragdoll_pose::{step_remote_ragdoll_pose, RemoteRagdollPoseSta
 use crate::avatar::reactions::{play_remote_vocal_on_clone, PendingVocalQueue};
 use crate::avatar::sit_pose::{drive_clone_sit_pose, RemoteSitPoseState};
 use crate::avatar::vitals::{
-    apply_vitals_to_clone_model, tick_remote_vitals_timers, RemoteVitalsState,
+    apply_vitals_to_clone_model, clone_has_active_arms_override, tick_remote_vitals_timers,
+    RemoteVitalsState,
 };
 use crate::game_sync::{
     METHOD_ANIMATOR_SET_FLOAT_ID, METHOD_CHARACTER_SET_ACTIVE, METHOD_CHARACTER_TELEPORT,
@@ -1110,9 +1111,7 @@ pub(crate) unsafe fn drive_dummy_pose(
                 .invoke_instance(animator, &mut il2cpp_args![&mut hash_vy, &mut vy]);
         }
 
-        // Standing Shift limb control (`#172` / `#192` / `#199`) + active Carry pose preservation
-        // (`#342` / `#345`): never clobber `OverrideArms` back to `0.0` when `clone_char` has an
-        // active `"CarryingShoulder"` / `"CarryingDouble"` attachment!
+        // Standing Shift limb control + active Carry/attitude/restraint Arms preservation (`#464`).
         let mut arms_weight = if smoothed.timed_out || !pose.override_arms_weight.is_finite() {
             0.0f32
         } else {
@@ -1128,11 +1127,16 @@ pub(crate) unsafe fn drive_dummy_pose(
                 u8::from(arms_weight > 0.5),
             );
         }
-        let mut arms_layer = cached_override_arms_layer_index(clone_char, animator);
-        if arms_layer >= 0 {
-            let mut weight = arms_weight;
-            let _ =
-                METHOD_ANIMATOR_SET_LAYER_WEIGHT_POSE.call2(animator, &mut arms_layer, &mut weight);
+        if arms_weight > 0.01 || !clone_has_active_arms_override(clone_char) {
+            let mut arms_layer = cached_override_arms_layer_index(clone_char, animator);
+            if arms_layer >= 0 {
+                let mut weight = arms_weight;
+                let _ = METHOD_ANIMATOR_SET_LAYER_WEIGHT_POSE.call2(
+                    animator,
+                    &mut arms_layer,
+                    &mut weight,
+                );
+            }
         }
 
         expr_player.tick_on_character(clone_char, local_anim, dt_secs);

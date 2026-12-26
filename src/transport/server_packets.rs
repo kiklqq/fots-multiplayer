@@ -226,6 +226,16 @@ pub(crate) fn handle_host_packet(
                         counters,
                     );
                 }
+                if !vitals_state.leash_table.is_empty() {
+                    let leash_pkt = vitals_state.leash_table.state_packet();
+                    server_send_pkt(
+                        server,
+                        client_id,
+                        Channel::ReliableOrdered,
+                        &leash_pkt,
+                        counters,
+                    );
+                }
             }
 
             let _ = from_net_tx.send(NetToGame::PeerJoined(info.clone()));
@@ -563,6 +573,16 @@ pub(crate) fn handle_host_packet(
                     counters,
                 );
             }
+            if !vitals_state.leash_table.is_empty() {
+                let leash_pkt = vitals_state.leash_table.state_packet();
+                server_send_pkt(
+                    server,
+                    client_id,
+                    Channel::ReliableOrdered,
+                    &leash_pkt,
+                    counters,
+                );
+            }
         }
         Packet::OneShotEffect { kind, pos, param } => {
             let _ = from_net_tx.send(NetToGame::OneShotEffectReceived {
@@ -595,6 +615,19 @@ pub(crate) fn handle_host_packet(
                 peers.remove(&removed_pid);
                 ch0_filter.remove(removed_pid);
                 vitals_state.remove_peer(removed_pid);
+                if vitals_state.leash_table.remove_peer(removed_pid) {
+                    let leash_pkt = vitals_state.leash_table.state_packet();
+                    server_broadcast_pkt(
+                        server,
+                        None,
+                        Channel::ReliableOrdered,
+                        &leash_pkt,
+                        counters,
+                    );
+                    let _ = from_net_tx.send(NetToGame::LeashStateChanged {
+                        leashes: vitals_state.leash_table.snapshot(),
+                    });
+                }
                 for carry_pkt in carry_table.remove_peer(removed_pid) {
                     if let Packet::CarryState {
                         carrier_peer_id,
@@ -831,6 +864,79 @@ pub(crate) fn handle_host_packet(
                                 style,
                             });
                         }
+                    }
+                }
+                PeerActionKind::LeashStart { max_length_m } => {
+                    let target_exists =
+                        target_peer_id == host_peer_id || peers.contains_key(&target_peer_id);
+                    if target_exists
+                        && vitals_state.leash_table.start_leash(
+                            actor_peer_id,
+                            target_peer_id,
+                            max_length_m,
+                        )
+                    {
+                        let leash_pkt = vitals_state.leash_table.state_packet();
+                        server_broadcast_pkt(
+                            server,
+                            None,
+                            Channel::ReliableOrdered,
+                            &leash_pkt,
+                            counters,
+                        );
+                        let _ = from_net_tx.send(NetToGame::LeashStateChanged {
+                            leashes: vitals_state.leash_table.snapshot(),
+                        });
+                    }
+                }
+                PeerActionKind::LeashStop => {
+                    if vitals_state.leash_table.stop_leash(target_peer_id) {
+                        let leash_pkt = vitals_state.leash_table.state_packet();
+                        server_broadcast_pkt(
+                            server,
+                            None,
+                            Channel::ReliableOrdered,
+                            &leash_pkt,
+                            counters,
+                        );
+                        let _ = from_net_tx.send(NetToGame::LeashStateChanged {
+                            leashes: vitals_state.leash_table.snapshot(),
+                        });
+                    }
+                }
+                PeerActionKind::LeashTieAt { pos } => {
+                    let target_exists =
+                        target_peer_id == host_peer_id || peers.contains_key(&target_peer_id);
+                    if target_exists && vitals_state.leash_table.tie_at(target_peer_id, pos) {
+                        let leash_pkt = vitals_state.leash_table.state_packet();
+                        server_broadcast_pkt(
+                            server,
+                            None,
+                            Channel::ReliableOrdered,
+                            &leash_pkt,
+                            counters,
+                        );
+                        let _ = from_net_tx.send(NetToGame::LeashStateChanged {
+                            leashes: vitals_state.leash_table.snapshot(),
+                        });
+                    }
+                }
+                PeerActionKind::LeashSetLength { max_length_m } => {
+                    if vitals_state
+                        .leash_table
+                        .set_length(target_peer_id, max_length_m)
+                    {
+                        let leash_pkt = vitals_state.leash_table.state_packet();
+                        server_broadcast_pkt(
+                            server,
+                            None,
+                            Channel::ReliableOrdered,
+                            &leash_pkt,
+                            counters,
+                        );
+                        let _ = from_net_tx.send(NetToGame::LeashStateChanged {
+                            leashes: vitals_state.leash_table.snapshot(),
+                        });
                     }
                 }
                 other => {

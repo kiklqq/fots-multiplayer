@@ -426,6 +426,7 @@ impl MultiplayerController {
                 }
                 self.cleanup_carry_for_departed_peer(peer_id);
                 set_peer_bound_arms(peer_id, false);
+                crate::game_sync::peer_ops_state::set_peer_has_collar(peer_id, false);
                 self.scene_bridge.unbind_remote_proxy(peer_id);
                 self.scene_bridge
                     .pending_entities_mut()
@@ -788,6 +789,10 @@ impl MultiplayerController {
                         data.peer_id,
                         (data.status_flags & character_status::BOUND_ARMS) != 0,
                     );
+                    crate::game_sync::peer_ops_state::set_peer_has_collar(
+                        data.peer_id,
+                        (data.status_flags & character_status::HAS_COLLAR) != 0,
+                    );
                     if Il2CppApi::get().is_some() {
                         let _ = unsafe {
                             self.scene_bridge
@@ -941,6 +946,37 @@ impl MultiplayerController {
                         }
                         self.push_log(LogKind::System, None, format!("{actor_name} struck you!"));
                     }
+                    PeerActionKind::LeashYank => {
+                        if Il2CppApi::get().is_some() {
+                            if let Some(lc) = unsafe { read_local_character() } {
+                                let anchor_pos = self
+                                    .leash_table
+                                    .get(self.local_peer_id)
+                                    .and_then(|e| unsafe {
+                                        crate::avatar::resolve_leash_anchor_world_pos(
+                                            e.anchor,
+                                            self.local_peer_id,
+                                            lc,
+                                            self.scene_bridge.avatars(),
+                                        )
+                                    })
+                                    .or_else(|| self.peers.get(&actor_peer_id).map(|p| p.last_pos));
+                                if let Some(pos) = anchor_pos {
+                                    let _ =
+                                        unsafe { crate::avatar::trigger_local_leash_yank(lc, pos) };
+                                }
+                            }
+                        }
+                        self.push_log(
+                            LogKind::System,
+                            None,
+                            format!("{actor_name} yanked your leash!"),
+                        );
+                    }
+                    PeerActionKind::LeashStart { .. }
+                    | PeerActionKind::LeashStop
+                    | PeerActionKind::LeashTieAt { .. }
+                    | PeerActionKind::LeashSetLength { .. } => {}
                 }
             }
             NetToGame::CarryStateChanged {
@@ -1002,6 +1038,9 @@ impl MultiplayerController {
             }
             NetToGame::TimedLockStatusUpdated { locks } => {
                 self.visible_timed_locks = locks;
+            }
+            NetToGame::LeashStateChanged { leashes } => {
+                self.apply_authoritative_leashes(leashes);
             }
             NetToGame::StatsUpdated(counters) => {
                 self.counters = counters;

@@ -2,6 +2,7 @@
 
 mod commands;
 mod items_sync;
+pub(crate) mod leash_table;
 mod net_events;
 mod relay_migration;
 pub mod shadow_ledger;
@@ -12,6 +13,7 @@ mod tests_carry;
 mod tick;
 pub(crate) mod timed_locks;
 
+use self::leash_table::LeashTable;
 use self::relay_migration::{ActiveRelaySession, PendingHostMigration};
 use self::shadow_ledger::ShadowLedger;
 use self::timed_locks::TimedLockTable;
@@ -39,8 +41,7 @@ use crate::profile::{
 };
 use crate::protocol::{
     CarryStyle, CharacterAppearance, CharacterSitState, CharacterVitalsData, HostTetherSnapshot,
-    HostWornItemSnapshot, NetQuat, NetVec3, PeerActionKind, PeerInfo, PersistentGuid,
-    TimedLockInfo, HOST_PEER_ID,
+    HostWornItemSnapshot, NetQuat, NetVec3, PeerInfo, PersistentGuid, TimedLockInfo, HOST_PEER_ID,
 };
 use crate::transport::{CarryTable, GameToNet, LooseItemSequenceFilter, NetRuntime};
 use crate::ui_state::{LogEntry, LogKind, MpUiSnapshot, NetMode, PacketCounters, PeerSnapshot};
@@ -205,6 +206,7 @@ pub struct MultiplayerController {
     pub(crate) ownership: OwnershipTable,
     pub(crate) carry_table: CarryTable,
     pub(crate) carry_auto_drop_sent_for: Option<u32>,
+    pub(crate) leash_table: LeashTable,
     pub(crate) holding_remote_controller: bool,
     pub(crate) paired_remote_peer_id: Option<u32>,
     pub(crate) timed_locks: TimedLockTable,
@@ -312,6 +314,7 @@ impl MultiplayerController {
             ownership: OwnershipTable::new(),
             carry_table: CarryTable::new(),
             carry_auto_drop_sent_for: None,
+            leash_table: LeashTable::new(),
             holding_remote_controller: false,
             paired_remote_peer_id: None,
             timed_locks: TimedLockTable::new(),
@@ -627,6 +630,10 @@ impl MultiplayerController {
         self.ownership.clear();
         self.door_sync_guard.clear();
         self.clear_all_carry_state(false);
+        self.leash_table.clear();
+        if Il2CppApi::get().is_some() {
+            unsafe { crate::avatar::clear_all_visual_leashes() };
+        }
         clear_all_peer_bound_arms();
         crate::avatar::clear_local_injector_effects();
         self.holding_remote_controller = false;
@@ -645,11 +652,6 @@ impl MultiplayerController {
         self.last_sent_splats = None;
         self.sit_poll_accum_secs = 0.0;
         self.last_sent_sit = None;
-        crate::avatar::clear_local_injector_effects();
-        self.holding_remote_controller = false;
-        self.timed_locks.clear();
-        self.timed_lock_broadcast_accum_secs = 0.0;
-        self.visible_timed_locks.clear();
         self.last_remote_vitals.clear();
         self.last_remote_splats.clear();
         self.last_remote_sit.clear();
@@ -770,6 +772,10 @@ impl MultiplayerController {
         self.local_voice_muted_char_ptr = 0;
         self.sit_poll_accum_secs = 0.0;
         self.last_sent_sit = None;
+        self.leash_table.clear();
+        if il2cpp_ready {
+            unsafe { crate::avatar::clear_all_visual_leashes() };
+        }
         crate::avatar::clear_local_injector_effects();
         self.holding_remote_controller = false;
         self.timed_locks.clear();
@@ -952,31 +958,6 @@ impl MultiplayerController {
         }
     }
 
-    /// Request the Host to stop carrying whoever the local player is currently carrying (`#297`).
-    pub(crate) fn request_local_carry_stop(&mut self, reason: &str) -> bool {
-        let Some((carried_peer_id, _style)) = self.carry_table.carrying(self.local_peer_id) else {
-            return false;
-        };
-        let target_name = self.peer_display_name(carried_peer_id);
-        if let Some(rt) = &self.runtime {
-            let _ = rt.send(GameToNet::SendPeerAction {
-                target_peer_id: carried_peer_id,
-                action: PeerActionKind::CarryStop,
-            });
-            self.push_log(
-                LogKind::System,
-                None,
-                format!("Putting down {target_name} ({reason})"),
-            );
-        } else {
-            self.apply_carry_state_change(self.local_peer_id, carried_peer_id, None);
-        }
-        self.emit_auto_rp_interaction(AutoRpInteraction::PutDown {
-            target: &target_name,
-        });
-        true
-    }
-
     /// Apply an authoritative `CarryState` transition (from Host or offline test/fallback)
     /// updating `carry_table`, `shadow_ledger`, hook state, and carrier/carried visuals & physics.
     pub(crate) fn apply_carry_state_change(
@@ -1119,6 +1100,7 @@ impl MultiplayerController {
         } else {
             self.visible_timed_locks.clone()
         };
+        let active_leashes = self.leash_table.snapshot();
         let peers = self
             .peers
             .iter()
@@ -1175,6 +1157,7 @@ impl MultiplayerController {
             paired_remote_peer_name,
             locked_peer_items,
             active_timed_locks,
+            active_leashes,
             peers,
             recent_log: self.log.iter().cloned().collect(),
             counters: self.counters,

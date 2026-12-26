@@ -7,6 +7,7 @@ use crate::game_sync::hooks::{
 use crate::game_sync::hooks_anim::action_anim_hook_targets;
 use crate::game_sync::hooks_items::phase2_hook_targets;
 use crate::game_sync::hooks_reactions::reaction_hook_targets;
+use crate::game_sync::sit_melee::world_leash_hook_targets;
 use crate::plugin::log_info_host;
 use core::ffi::c_void;
 use fots_modloader_abi::HookApi;
@@ -15,11 +16,12 @@ use fots_modloader_sdk::hooks::HookGuard;
 use std::sync::atomic::Ordering;
 
 pub(crate) fn all_gameplay_hook_targets() -> Vec<GameplayHookTarget> {
-    let mut all = Vec::with_capacity(51);
+    let mut all = Vec::with_capacity(53);
     all.extend_from_slice(&gameplay_hook_targets());
     all.extend_from_slice(&phase2_hook_targets());
     all.extend_from_slice(&reaction_hook_targets());
     all.extend_from_slice(&action_anim_hook_targets());
+    all.extend_from_slice(&world_leash_hook_targets());
     all
 }
 

@@ -6,7 +6,10 @@ use crate::game_sync::{
 };
 use crate::plugin::to_cstring;
 use crate::plugin::ui::{ui_button, ui_colored_label, ui_heading, ui_label};
-use crate::protocol::{DeviceControlKind, ShockCommand, TimedLockInfo, VibeCommand};
+use crate::protocol::{
+    DeviceControlKind, LeashAnchor, LeashEntry, NetVec3, PeerActionKind, ShockCommand,
+    TimedLockInfo, VibeCommand,
+};
 use crate::ui_state::{LockedPeerItemSnapshot, MpCommand, MpUiSnapshot, NetMode, PeerSnapshot};
 use core::ffi::c_void;
 use fots_modloader_abi::UiApi;
@@ -232,6 +235,70 @@ unsafe extern "C" fn draw_arm_timed_lock_row(
     }
 }
 
+struct LeashRowCtx<'a> {
+    entry: &'a LeashEntry,
+    wearer_name: String,
+    anchor_desc: String,
+    local_peer_id: u32,
+}
+
+unsafe extern "C" fn draw_leash_row(ui: *mut c_void, api: *const UiApi, user_data: *mut c_void) {
+    if ui.is_null() || api.is_null() || user_data.is_null() {
+        return;
+    }
+    let api = &*api;
+    let ctx = &*(user_data as *const LeashRowCtx<'_>);
+    let target = ctx.entry.leashed_peer_id;
+    let is_holder = ctx.entry.anchor == LeashAnchor::Peer(ctx.local_peer_id);
+    let is_tied = matches!(ctx.entry.anchor, LeashAnchor::WorldPoint(_));
+    let is_wearer = target == ctx.local_peer_id;
+    ui_colored_label(
+        ui,
+        api,
+        (215, 195, 245),
+        &format!(
+            "{} ({}, {:.1}m)",
+            ctx.wearer_name, ctx.anchor_desc, ctx.entry.max_length_m
+        ),
+    );
+    if is_holder && ui_button(ui, api, "Tie Here") {
+        crate::send_command(MpCommand::LeashAction {
+            target_peer_id: target,
+            action: PeerActionKind::LeashTieAt { pos: NetVec3::ZERO },
+        });
+    }
+    if is_tied && !is_wearer && ui_button(ui, api, "Take Leash") {
+        crate::send_command(MpCommand::LeashAction {
+            target_peer_id: target,
+            action: PeerActionKind::LeashStart {
+                max_length_m: ctx.entry.max_length_m,
+            },
+        });
+    }
+    if is_holder || (is_tied && !is_wearer) {
+        for (lbl, len) in [("0.8m", 0.8f32), ("2.0m", 2.0), ("3.5m", 3.5)] {
+            if ui_button(ui, api, lbl) {
+                crate::send_command(MpCommand::LeashAction {
+                    target_peer_id: target,
+                    action: PeerActionKind::LeashSetLength { max_length_m: len },
+                });
+            }
+        }
+    }
+    if is_holder && ui_button(ui, api, "Yank") {
+        crate::send_command(MpCommand::LeashAction {
+            target_peer_id: target,
+            action: PeerActionKind::LeashYank,
+        });
+    }
+    if (is_holder || (is_tied && !is_wearer)) && ui_button(ui, api, "Unleash") {
+        crate::send_command(MpCommand::LeashAction {
+            target_peer_id: target,
+            action: PeerActionKind::LeashStop,
+        });
+    }
+}
+
 pub(crate) unsafe fn draw_players_subtab(ui: *mut c_void, api: &UiApi, snap: &MpUiSnapshot) {
     if let Some(carried_name) = &snap.carrying_peer_name {
         if ui_button(ui, api, &format!("Put Down {carried_name}")) {
@@ -317,6 +384,39 @@ pub(crate) unsafe fn draw_players_subtab(ui: *mut c_void, api: &UiApi, snap: &Mp
                     (item as *const LockedPeerItemSnapshot) as *mut c_void,
                 );
             }
+        }
+        (api.separator)(ui);
+    }
+
+    if snap.mode != NetMode::Offline && !snap.active_leashes.is_empty() {
+        ui_heading(ui, api, "Co-Op Leashes");
+        let name_of = |pid: u32| -> String {
+            if pid == snap.local_peer_id {
+                snap.local_name.clone()
+            } else {
+                snap.peers
+                    .iter()
+                    .find(|p| p.peer_id == pid)
+                    .map(|p| p.name.clone())
+                    .unwrap_or_else(|| format!("Peer #{pid}"))
+            }
+        };
+        for entry in &snap.active_leashes {
+            let anchor_desc = match entry.anchor {
+                LeashAnchor::Peer(holder) => format!("held by {}", name_of(holder)),
+                LeashAnchor::WorldPoint(_) => "tied to fixture".to_string(),
+            };
+            let ctx = LeashRowCtx {
+                entry,
+                wearer_name: name_of(entry.leashed_peer_id),
+                anchor_desc,
+                local_peer_id: snap.local_peer_id,
+            };
+            (api.horizontal_begin)(
+                ui,
+                draw_leash_row,
+                (&ctx as *const LeashRowCtx<'_>) as *mut c_void,
+            );
         }
         (api.separator)(ui);
     }

@@ -339,6 +339,7 @@ impl MultiplayerController {
             | LocalGameEvent::PeerInventoryOpened { .. }
             | LocalGameEvent::RemotePaired { .. }
             | LocalGameEvent::InjectPeer { .. }
+            | LocalGameEvent::TieHeldLeashAt { .. }
             | LocalGameEvent::CarryPutdownRequested => None,
         };
 

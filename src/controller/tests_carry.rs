@@ -945,3 +945,130 @@ fn wave2_remote_vibe_shock_injector_and_timed_lock_hidden_expiry_end_to_end() {
     client.shutdown();
     host.shutdown();
 }
+
+#[test]
+fn wave3_coop_leash_start_tie_length_yank_unleash_and_disconnect_end_to_end() {
+    let _lock = crate::game_sync::hooks::outbound_sync_test_lock();
+    use crate::protocol::{LeashAnchor, NetVec3, PeerActionKind};
+    use crate::ui_state::LogKind;
+
+    let mut host = MultiplayerController::new();
+    let mut client = MultiplayerController::new();
+    host.on_scene_loaded(2);
+    host.handle_command(MpCommand::StartHost {
+        port: 0,
+        name: "Alice".to_string(),
+    });
+    let host_port = host.snapshot().bound_addr.expect("host bound_addr").port();
+    let host_addr = SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), host_port);
+    client.handle_command(MpCommand::Connect {
+        addr: host_addr,
+        name: "Bob".to_string(),
+    });
+    for _ in 0..160 {
+        host.tick(0.016);
+        client.tick(0.016);
+        if client.snapshot().local_peer_id != 0 && host.peers.contains_key(&2) {
+            break;
+        }
+        thread::sleep(Duration::from_millis(10));
+    }
+    assert_eq!(client.snapshot().local_peer_id, 2);
+
+    // 1. Host clips a 2.0m leash onto Bob (#2).
+    host.handle_command(MpCommand::LeashAction {
+        target_peer_id: 2,
+        action: PeerActionKind::LeashStart { max_length_m: 2.0 },
+    });
+    for _ in 0..60 {
+        host.tick(0.016);
+        client.tick(0.016);
+        if client.snapshot().active_leashes.len() == 1 {
+            break;
+        }
+        thread::sleep(Duration::from_millis(5));
+    }
+    let leash = client.snapshot().active_leashes[0];
+    assert_eq!(leash.leashed_peer_id, 2);
+    assert_eq!(leash.anchor, LeashAnchor::Peer(1));
+    assert!((leash.max_length_m - 2.0).abs() < 1e-4);
+
+    // 2. Host adjusts length to 0.8m, yanks leash, then ties to a wall fixture.
+    host.handle_command(MpCommand::LeashAction {
+        target_peer_id: 2,
+        action: PeerActionKind::LeashSetLength { max_length_m: 0.8 },
+    });
+    host.handle_command(MpCommand::LeashAction {
+        target_peer_id: 2,
+        action: PeerActionKind::LeashYank,
+    });
+    let wall = NetVec3::new(3.0, 1.2, -4.0);
+    host.handle_command(MpCommand::LeashAction {
+        target_peer_id: 2,
+        action: PeerActionKind::LeashTieAt { pos: wall },
+    });
+    for _ in 0..80 {
+        host.tick(0.016);
+        client.tick(0.016);
+        if client
+            .snapshot()
+            .active_leashes
+            .first()
+            .is_some_and(|e| e.anchor == LeashAnchor::WorldPoint(wall))
+            && client
+                .snapshot()
+                .recent_log
+                .iter()
+                .any(|e| e.text.contains("Alice yanked your leash!"))
+        {
+            break;
+        }
+        thread::sleep(Duration::from_millis(5));
+    }
+    let tied = client.snapshot().active_leashes[0];
+    assert_eq!(tied.anchor, LeashAnchor::WorldPoint(wall));
+    assert!((tied.max_length_m - 0.8).abs() < 1e-4);
+    assert!(
+        client.snapshot().recent_log.iter().any(
+            |e| e.kind == LogKind::Chat && e.text == "* Alice clips a leash onto Bob's collar."
+        ),
+        "expected LeashClip auto-/me"
+    );
+    assert!(
+        client
+            .snapshot()
+            .recent_log
+            .iter()
+            .any(|e| e.kind == LogKind::Chat && e.text == "* Alice sharply yanks Bob's leash!"),
+        "expected LeashYank auto-/me"
+    );
+    assert!(
+        client
+            .snapshot()
+            .recent_log
+            .iter()
+            .any(|e| e.kind == LogKind::Chat
+                && e.text == "* Alice ties Bob's leash to a nearby fixture."),
+        "expected LeashTie auto-/me"
+    );
+
+    // 3. Unleash clears active_leashes on both Host and Client.
+    host.handle_command(MpCommand::LeashAction {
+        target_peer_id: 2,
+        action: PeerActionKind::LeashStop,
+    });
+    for _ in 0..60 {
+        host.tick(0.016);
+        client.tick(0.016);
+        if client.snapshot().active_leashes.is_empty() && host.snapshot().active_leashes.is_empty()
+        {
+            break;
+        }
+        thread::sleep(Duration::from_millis(5));
+    }
+    assert!(client.snapshot().active_leashes.is_empty());
+    assert!(host.snapshot().active_leashes.is_empty());
+
+    client.shutdown();
+    host.shutdown();
+}

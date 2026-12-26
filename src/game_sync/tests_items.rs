@@ -99,8 +99,12 @@ fn phase2_rvas_and_offsets_are_non_icf_and_verified() {
     assert_eq!(p2.len(), 13);
     assert!(p2.iter().all(|(_, rva, _, _)| !rva.icf_shared));
     let all = all_gameplay_hook_targets();
-    assert_eq!(all.len(), 51);
+    assert_eq!(all.len(), 53);
     assert!(all.iter().all(|(_, rva, _, _)| !rva.icf_shared));
+    assert_eq!(crate::game_sync::RVA_OPERABLE_CAN_EXECUTE.rva, 0x878EF0);
+    assert!(!crate::game_sync::RVA_OPERABLE_CAN_EXECUTE.icf_shared);
+    assert_eq!(crate::game_sync::RVA_OPERATION_EXECUTE.rva, 0x886830);
+    assert!(!crate::game_sync::RVA_OPERATION_EXECUTE.icf_shared);
     assert_eq!(RVA_DOOR_ENGAGE.rva, 0x7BCC20);
     assert_eq!(RVA_DOOR_ENGAGE.arity, 3);
     assert!(!RVA_DOOR_ENGAGE.icf_shared);
@@ -1077,4 +1081,36 @@ fn wave1_elevator_bugs_gravity_presets_floor_tunnel_and_sit_melee_helpers() {
     assert_eq!(OFFSET_ITEM_EXTENSION_ITEM, 0x30);
     assert_eq!(OFFSET_ITEM_EXTENSION_ADDITIONAL_OPS, 0x38);
     assert_eq!(RVA_ITEM_MELEE_WEAPON_ANIMATE, 0x817790);
+
+    // #455/#459: Wave 3 Co-Op Leash ActionWheel predicates & world tie clamp
+    use crate::game_sync::peer_ops_state::{
+        can_leash_remote_peer, can_take_leash_on_clone, can_tie_leash_on_clone,
+        can_unleash_remote_peer, can_yank_remote_peer, clamp_world_tie_pos,
+    };
+    use crate::protocol::{LeashAnchor, LeashEntry};
+    let held_by_me = Some(LeashEntry {
+        leashed_peer_id: 2,
+        anchor: LeashAnchor::Peer(1),
+        max_length_m: 2.0,
+    });
+    let tied_world = Some(LeashEntry {
+        leashed_peer_id: 2,
+        anchor: LeashAnchor::WorldPoint(NetVec3::new(1.0, 1.0, 1.0)),
+        max_length_m: 2.0,
+    });
+    assert!(can_leash_remote_peer(0, 1, 2, true, None));
+    assert!(!can_leash_remote_peer(0, 1, 2, false, None));
+    assert!(!can_leash_remote_peer(0, 1, 2, true, held_by_me));
+    assert!(can_leash_remote_peer(0, 1, 2, true, tied_world));
+    assert!(can_unleash_remote_peer(1, held_by_me));
+    assert!(can_unleash_remote_peer(1, tied_world));
+    assert!(!can_unleash_remote_peer(1, None));
+    assert!(can_yank_remote_peer(0, 1, held_by_me));
+    assert!(!can_yank_remote_peer(0, 1, tied_world));
+    assert!(can_tie_leash_on_clone(0, 1, held_by_me));
+    assert!(!can_tie_leash_on_clone(0, 1, tied_world));
+    assert!(can_take_leash_on_clone(0, 1, tied_world));
+    assert!(!can_take_leash_on_clone(0, 1, held_by_me));
+    let clamped = clamp_world_tie_pos(NetVec3::ZERO, NetVec3::new(10.0, 0.0, 0.0), 3.0);
+    assert!((clamped.x - 3.0).abs() < 1e-4);
 }

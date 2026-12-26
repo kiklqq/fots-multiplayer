@@ -38,7 +38,7 @@ use crate::protocol::{
     seq_more_recent, CarryStyle, Channel, CharacterAnimEventData, CharacterAppearance,
     CharacterExpressionData, CharacterSitState, CharacterSpeechData, CharacterSplatsData,
     CharacterVitalsData, CharacterVocalData, DeviceControlKind, DoorAction, ElevatorAction,
-    ItemLockSyncData, ItemOwnerSyncData, ItemQuantitySyncData, ItemSecuritySyncData,
+    ItemLockSyncData, ItemOwnerSyncData, ItemQuantitySyncData, ItemSecuritySyncData, LeashEntry,
     LooseItemTransformData, NetQuat, NetVec3, OwnershipKind, Packet, PeerActionKind, PeerInfo,
     PersistentGuid, PlayerRagdollPoseData, SpawnEntityData, TetherSyncData, TimedLockInfo,
     RENET_PROTOCOL_ID,
@@ -624,6 +624,9 @@ pub enum NetToGame {
     },
     TimedLockStatusUpdated {
         locks: Vec<TimedLockInfo>,
+    },
+    LeashStateChanged {
+        leashes: Vec<LeashEntry>,
     },
     StatsUpdated(PacketCounters),
     Error(String),

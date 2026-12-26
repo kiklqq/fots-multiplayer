@@ -115,7 +115,9 @@ pub use pending_entities::{
 pub use sit_melee::{
     can_strike_remote_peer_with_melee, read_held_melee_item_name, sit_state_changed,
     trigger_held_melee_strike_anim, OFFSET_ITEM_EXTENSION_ADDITIONAL_OPS,
-    OFFSET_ITEM_EXTENSION_ITEM, RVA_ITEM_MELEE_WEAPON_ANIMATE, TYPE_PROTO_ITEM_MELEE_WEAPON,
+    OFFSET_ITEM_EXTENSION_ITEM, OFFSET_OPERATION_OPERABLE, OFFSET_OPERATION_STATE,
+    RVA_ITEM_MELEE_WEAPON_ANIMATE, RVA_OPERABLE_CAN_EXECUTE, RVA_OPERATION_EXECUTE,
+    TYPE_PROTO_ITEM_MELEE_WEAPON,
 };
 pub use starter_clothes::{
     count_visible_worn_items, equip_local_starter_clothes, starter_outfit_for_preset,
@@ -312,6 +314,10 @@ pub enum LocalGameEvent {
     InjectPeer {
         target_char_ptr: usize,
         mode: InjectorMode,
+    },
+    TieHeldLeashAt {
+        target_peer_id: u32,
+        pos: NetVec3,
     },
     CarryPutdownRequested,
 }

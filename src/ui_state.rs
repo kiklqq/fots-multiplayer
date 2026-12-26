@@ -2,7 +2,8 @@
 
 use crate::discovery::RoomSummary;
 use crate::protocol::{
-    CharacterAppearance, DeviceControlKind, NetVec3, OwnershipKind, PersistentGuid, TimedLockInfo,
+    CharacterAppearance, DeviceControlKind, LeashEntry, NetVec3, OwnershipKind, PeerActionKind,
+    PersistentGuid, TimedLockInfo,
 };
 use std::net::SocketAddr;
 
@@ -80,6 +81,11 @@ pub enum MpCommand {
     SendDeviceControl {
         target_peer_id: u32,
         command: DeviceControlKind,
+    },
+    /// Issue a Co-Op Leash action from the F9 Players UI (`Tie Here`, `Take`, length, `Yank`, `Unleash`, `#455`).
+    LeashAction {
+        target_peer_id: u32,
+        action: PeerActionKind,
     },
 }
 
@@ -196,6 +202,8 @@ pub struct MpUiSnapshot {
     pub locked_peer_items: Vec<LockedPeerItemSnapshot>,
     /// Active Host-authoritative timed locks (masked for hidden locks targeting local peer, `#448`).
     pub active_timed_locks: Vec<TimedLockInfo>,
+    /// Active Host-authoritative co-op leashes (`#455`).
+    pub active_leashes: Vec<LeashEntry>,
     pub peers: Vec<PeerSnapshot>,
     pub recent_log: Vec<LogEntry>,
     pub counters: PacketCounters,

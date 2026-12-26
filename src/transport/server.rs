@@ -1,5 +1,6 @@
 //! Authoritative Listen-Server (`renet2`) event loop.
 
+use crate::controller::leash_table::LeashTable;
 use crate::controller::shadow_ledger::PromotedHostState;
 use crate::ownership::{BarrierState, LoadingBarrier, OwnershipTable};
 use crate::protocol::{
@@ -46,6 +47,7 @@ pub(crate) struct HostVitalsState {
     pub(crate) latest_sit: HashMap<u32, CharacterSitState>,
     pub(crate) latest_gravity: Option<(NetVec3, NetVec3, f32)>,
     pub(crate) latest_timed_locks: Vec<TimedLockInfo>,
+    pub(crate) leash_table: LeashTable,
     /// Peer IDs that were actively in the session prior to host migration and are eligible for
     /// one-time zero-reload migration resume (`resume_epoch == Some(host_epoch)`, `#408`).
     pub(crate) migrated_peer_ids: HashSet<u32>,
@@ -268,6 +270,7 @@ fn run_host_loop(
         vitals_state.latest_vitals = promoted.latest_vitals;
         vitals_state.latest_splats = promoted.latest_splats;
         vitals_state.latest_sit = promoted.latest_sit;
+        vitals_state.leash_table = promoted.leash_table;
         vitals_state.migrated_peer_ids = promoted
             .known_peers
             .keys()
@@ -339,6 +342,19 @@ fn run_host_loop(
                         peers.remove(&peer_id);
                         ch0_filter.remove(peer_id);
                         vitals_state.remove_peer(peer_id);
+                        if vitals_state.leash_table.remove_peer(peer_id) {
+                            let leash_pkt = vitals_state.leash_table.state_packet();
+                            server_broadcast_pkt(
+                                &mut server,
+                                None,
+                                Channel::ReliableOrdered,
+                                &leash_pkt,
+                                &mut counters,
+                            );
+                            let _ = from_net_tx.send(NetToGame::LeashStateChanged {
+                                leashes: vitals_state.leash_table.snapshot(),
+                            });
+                        }
                         for carry_pkt in carry_table.remove_peer(peer_id) {
                             if let Packet::CarryState {
                                 carrier_peer_id,

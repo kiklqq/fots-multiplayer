@@ -20,9 +20,9 @@ pub use vitals::{
     pack_smallest_three_quat, quantize_signed_f32, quantize_unit_f32, unpack_smallest_three_quat,
     AnimEventKind, CarryStyle, CharacterAnimEventData, CharacterExpressionData, CharacterSitState,
     CharacterSpeechData, CharacterSplatsData, CharacterVitalsData, CharacterVocalData,
-    CharacterVocalEvent, DeviceControlKind, ExpressionAction, InjectorMode, PeerActionKind,
-    PlayerRagdollPoseData, ShockCommand, TimedLockInfo, VibeCommand, DEFAULT_PEER_PUSH_IMPULSE,
-    RAGDOLL_CHILD_BONE_COUNT,
+    CharacterVocalEvent, DeviceControlKind, ExpressionAction, InjectorMode, LeashAnchor,
+    LeashEntry, PeerActionKind, PlayerRagdollPoseData, ShockCommand, TimedLockInfo, VibeCommand,
+    DEFAULT_PEER_PUSH_IMPULSE, RAGDOLL_CHILD_BONE_COUNT,
 };
 
 use core::fmt;
@@ -30,7 +30,7 @@ use fots_modloader_il2cpp::{Quaternion, Vector3};
 use serde::{Deserialize, Serialize};
 
 /// Protocol compatibility version exchanged during `Hello`/`Welcome`.
-pub const PROTOCOL_VERSION: u16 = 9;
+pub const PROTOCOL_VERSION: u16 = 10;
 
 /// 64-bit `renet2_netcode` protocol identifier (unique to FotS co-op v1).
 pub const RENET_PROTOCOL_ID: u64 = 0x464F_5453_434F_0001;
@@ -564,6 +564,8 @@ pub enum Packet {
     },
     /// Host-authoritative active timed locks snapshot (`Ch1`, `#448`).
     TimedLockStatus { locks: Vec<TimedLockInfo> },
+    /// Host-authoritative active co-op leashes snapshot (`Ch1`, `#454`/`#455`).
+    LeashState { leashes: Vec<LeashEntry> },
 }
 
 /// Optional explicit envelope struct retained for diagnostics/testing compatibility.

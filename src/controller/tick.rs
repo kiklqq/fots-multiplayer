@@ -327,6 +327,17 @@ impl MultiplayerController {
                         if let Some(target_peer_id) = peer_id_for_avatar_ptr(
                             target_char_ptr as *mut fots_modloader_il2cpp::Il2CppObject,
                         ) {
+                            if matches!(
+                                action,
+                                PeerActionKind::LeashStart { .. }
+                                    | PeerActionKind::LeashStop
+                                    | PeerActionKind::LeashTieAt { .. }
+                                    | PeerActionKind::LeashSetLength { .. }
+                                    | PeerActionKind::LeashYank
+                            ) {
+                                self.send_local_leash_action(target_peer_id, action);
+                                continue;
+                            }
                             let target_name = self.peer_display_name(target_peer_id);
                             if let Some(rt) = &self.runtime {
                                 let _ = rt.send(GameToNet::SendPeerAction {
@@ -390,6 +401,11 @@ impl MultiplayerController {
                                         target: &target_name,
                                     },
                                 ),
+                                PeerActionKind::LeashStart { .. }
+                                | PeerActionKind::LeashStop
+                                | PeerActionKind::LeashTieAt { .. }
+                                | PeerActionKind::LeashSetLength { .. }
+                                | PeerActionKind::LeashYank => unreachable!(),
                             };
                             self.emit_auto_rp_interaction(rp_action);
                             self.push_log(
@@ -432,6 +448,15 @@ impl MultiplayerController {
                                 crate::protocol::DeviceControlKind::Inject(mode),
                             );
                         }
+                    }
+                    LocalGameEvent::TieHeldLeashAt {
+                        target_peer_id,
+                        pos,
+                    } => {
+                        self.send_local_leash_action(
+                            target_peer_id,
+                            PeerActionKind::LeashTieAt { pos },
+                        );
                     }
                     LocalGameEvent::CarryPutdownRequested => {
                         let _ = self.request_local_carry_stop("putdown keybind");
@@ -717,6 +742,7 @@ impl MultiplayerController {
             }
 
             if let Some(local_char) = unsafe { read_local_character() } {
+                self.tick_co_op_leashes(local_char, clamped_dt);
                 if let Some((carried_peer_id, _style)) =
                     self.carry_table.carrying(self.local_peer_id)
                 {

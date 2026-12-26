@@ -131,6 +131,7 @@ pub mod character_status {
     pub const UPRIGHT: u16 = 1 << 8;
     pub const HOPPING: u16 = 1 << 9;
     pub const SUBMISSIVE: u16 = 1 << 10;
+    pub const HAS_COLLAR: u16 = 1 << 11;
 
     /// Default healthy, conscious, upright, unrestrained status mask.
     pub const RESTED_DEFAULT: u16 = CONSCIOUS | ALIVE | UPRIGHT;
@@ -441,6 +442,33 @@ pub enum PeerActionKind {
     CarryStop,
     /// One-click riding crop / melee weapon strike delivered to the target peer (`#428`/`#431`).
     MeleeHit,
+    /// Clip a leash onto the target peer's worn collar (or take over an existing leash, `#455`).
+    LeashStart { max_length_m: f32 },
+    /// Unclip the active leash from the target peer's collar (`#455`).
+    LeashStop,
+    /// Tie the target peer's active leash to a fixed world anchor position (`#455`).
+    LeashTieAt { pos: NetVec3 },
+    /// Adjust the active leash length (`0.8..=5.0` m) for the target peer (`#455`).
+    LeashSetLength { max_length_m: f32 },
+    /// Sharply yank the target peer's leash (`#455`).
+    LeashYank,
+}
+
+/// Anchor endpoint holding one end of an active co-op leash (`#454`/`#455`).
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub enum LeashAnchor {
+    /// Held in another connected peer's hand.
+    Peer(PeerId),
+    /// Tied to a fixed world-space fixture/wall/post coordinate.
+    WorldPoint(NetVec3),
+}
+
+/// Authoritative active co-op leash record (`Ch1`, `#454`/`#455`).
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct LeashEntry {
+    pub leashed_peer_id: PeerId,
+    pub anchor: LeashAnchor,
+    pub max_length_m: f32,
 }
 
 /// Remote control command for a worn `Proto.ItemEgg` vibrator (`#447`/`#448`).

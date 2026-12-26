@@ -21,6 +21,12 @@ use crate::avatar::devices::{
 use crate::avatar::equip_submenu::init_equip_submenu_pool;
 pub use crate::avatar::equip_submenu::MP_CMD_EQUIP_HELD_OPT;
 use crate::avatar::hair::clone_unity_object;
+use crate::avatar::leash::{
+    LABEL_MP_LEASH, LABEL_MP_TAKE_LEASH, LABEL_MP_TIE_LEASH_HERE, LABEL_MP_UNLEASH,
+    LABEL_MP_YANK_LEASH, MP_CMD_LEASH, MP_CMD_TAKE_LEASH, MP_CMD_TIE_LEASH_HERE, MP_CMD_UNLEASH,
+    MP_CMD_YANK_LEASH, PRIORITY_MP_LEASH, PRIORITY_MP_TAKE_LEASH, PRIORITY_MP_TIE_LEASH_HERE,
+    PRIORITY_MP_UNLEASH, PRIORITY_MP_YANK_LEASH,
+};
 use crate::avatar::puppet::{
     read_character_puppet_master, read_character_ragdoll, OFFSET_PUPPET_MASTER_MODE,
     PUPPET_MASTER_MODE_ACTIVE,
@@ -434,12 +440,13 @@ pub(crate) unsafe fn configure_cloned_operation_template(
     Ok(())
 }
 
-const CUSTOM_PEER_OP_SPECS: [(&str, &str, i32); 12] = [
+const CUSTOM_PEER_OP_SPECS: [(&str, &str, i32); 17] = [
     (
         LABEL_MP_EQUIP_HELD,
         CMD_MP_EQUIP_HELD,
         PRIORITY_MP_EQUIP_HELD,
     ),
+    (LABEL_MP_UNLEASH, MP_CMD_UNLEASH, PRIORITY_MP_UNLEASH),
     (
         LABEL_MP_STRIKE_CROP,
         MP_CMD_STRIKE_CROP,
@@ -470,6 +477,22 @@ const CUSTOM_PEER_OP_SPECS: [(&str, &str, i32); 12] = [
         CMD_MP_CARRY_PUTDOWN,
         PRIORITY_MP_CARRY_PUTDOWN,
     ),
+    (
+        LABEL_MP_TAKE_LEASH,
+        MP_CMD_TAKE_LEASH,
+        PRIORITY_MP_TAKE_LEASH,
+    ),
+    (
+        LABEL_MP_TIE_LEASH_HERE,
+        MP_CMD_TIE_LEASH_HERE,
+        PRIORITY_MP_TIE_LEASH_HERE,
+    ),
+    (LABEL_MP_LEASH, MP_CMD_LEASH, PRIORITY_MP_LEASH),
+    (
+        LABEL_MP_YANK_LEASH,
+        MP_CMD_YANK_LEASH,
+        PRIORITY_MP_YANK_LEASH,
+    ),
     (LABEL_MP_HELP_UP, CMD_MP_HELP_UP, PRIORITY_MP_HELP_UP),
     (LABEL_MP_OPEN_INV, CMD_MP_OPEN_INV, PRIORITY_MP_OPEN_INV),
     (
@@ -485,15 +508,20 @@ const CUSTOM_PEER_OP_SPECS: [(&str, &str, i32); 12] = [
     (LABEL_MP_PUSH, CMD_MP_PUSH, PRIORITY_MP_PUSH),
 ];
 
-const CUSTOM_PEER_CACHED_COMMANDS: [&str; 13] = [
+const CUSTOM_PEER_CACHED_COMMANDS: [&str; 18] = [
     CMD_MP_EQUIP_HELD,
     MP_CMD_EQUIP_HELD_OPT,
+    MP_CMD_UNLEASH,
     MP_CMD_STRIKE_CROP,
     MP_CMD_PAIR_REMOTE,
     MP_CMD_INJECT_SEDATIVE,
     MP_CMD_INJECT_STIMULANT,
     MP_CMD_INJECT_APHRODISIAC,
     CMD_MP_CARRY_PUTDOWN,
+    MP_CMD_TAKE_LEASH,
+    MP_CMD_TIE_LEASH_HERE,
+    MP_CMD_LEASH,
+    MP_CMD_YANK_LEASH,
     CMD_MP_HELP_UP,
     CMD_MP_OPEN_INV,
     CMD_MP_CARRY_SHOULDER,

@@ -8,12 +8,13 @@
 //! When elected as the new Host, [`ShadowLedger::promote_to_host`] cleans up the departed Host's
 //! leases/hand-held items/tethers and yields ready-to-run Host state + a `Ch1` reconcile burst.
 
+use crate::controller::leash_table::LeashTable;
 use crate::ownership::{OwnershipEntry, OwnershipTable};
 use crate::protocol::{
     CarryStyle, CharacterAppearance, CharacterSitState, CharacterSplatsData, CharacterVitalsData,
     DoorAction, ElevatorAction, ItemLockSyncData, ItemOwnerSyncData, ItemQuantitySyncData,
-    ItemSecuritySyncData, LooseItemTransformData, NetVec3, OwnershipKind, Packet, PeerInfo,
-    PersistentGuid, SpawnEntityData, TetherSyncData, STATE_HEAL_PEER_ID,
+    ItemSecuritySyncData, LeashEntry, LooseItemTransformData, NetVec3, OwnershipKind, Packet,
+    PeerInfo, PersistentGuid, SpawnEntityData, TetherSyncData, STATE_HEAL_PEER_ID,
 };
 use crate::transport::items_ledger::HostEntityLedger;
 use crate::transport::CarryTable;
@@ -42,6 +43,7 @@ pub struct PromotedHostState {
     pub entity_ledger: HostEntityLedger,
     pub ownership: OwnershipTable,
     pub carry_table: CarryTable,
+    pub leash_table: LeashTable,
     pub latest_vitals: HashMap<u32, CharacterVitalsData>,
     pub latest_splats: HashMap<u32, CharacterSplatsData>,
     pub latest_sit: HashMap<u32, CharacterSitState>,
@@ -59,6 +61,7 @@ pub struct ShadowLedger {
     pub entity_ledger: HostEntityLedger,
     pub ownership: OwnershipTable,
     pub carry_table: CarryTable,
+    pub leash_table: LeashTable,
     pub latest_vitals: HashMap<u32, CharacterVitalsData>,
     pub latest_splats: HashMap<u32, CharacterSplatsData>,
     pub latest_sit: HashMap<u32, CharacterSitState>,
@@ -82,6 +85,7 @@ impl ShadowLedger {
         self.entity_ledger.clear();
         self.ownership.clear();
         self.carry_table.clear();
+        self.leash_table.clear();
         self.latest_vitals.clear();
         self.latest_splats.clear();
         self.latest_sit.clear();
@@ -120,6 +124,7 @@ impl ShadowLedger {
         self.latest_splats.remove(&peer_id);
         self.latest_sit.remove(&peer_id);
         let _ = self.carry_table.remove_peer(peer_id);
+        let _ = self.leash_table.remove_peer(peer_id);
         let _ = self.ownership.release_all_for_peer(peer_id);
     }
 
@@ -270,6 +275,10 @@ impl ShadowLedger {
             .apply_authoritative(carrier_peer_id, carried_peer_id, style);
     }
 
+    pub fn record_leashes(&mut self, leashes: &[LeashEntry]) {
+        self.leash_table.apply_authoritative(leashes);
+    }
+
     /// Promote this Client's mirrored state into live authoritative Host state upon winning
     /// Host Migration election, cleaning up `departed_host_peer_id` without losing key items.
     pub fn promote_to_host(
@@ -292,6 +301,7 @@ impl ShadowLedger {
         let mut entity_ledger = std::mem::take(&mut self.entity_ledger);
         let mut ownership = std::mem::take(&mut self.ownership);
         let mut carry_table = std::mem::take(&mut self.carry_table);
+        let mut leash_table = std::mem::take(&mut self.leash_table);
         let latest_vitals = std::mem::take(&mut self.latest_vitals);
         let latest_splats = std::mem::take(&mut self.latest_splats);
         let latest_sit = std::mem::take(&mut self.latest_sit);
@@ -304,6 +314,7 @@ impl ShadowLedger {
                 reason: "previous host disconnected".to_string(),
             });
             reconcile_packets.extend(carry_table.remove_peer(departed_host_peer_id));
+            let _ = leash_table.remove_peer(departed_host_peer_id);
             reconcile_packets.extend(entity_ledger.cleanup_departed_peer(
                 departed_host_peer_id,
                 departed_pos,
@@ -311,6 +322,7 @@ impl ShadowLedger {
             ));
         }
         reconcile_packets.extend(carry_table.catchup_packets());
+        reconcile_packets.push(leash_table.state_packet());
 
         // Replay tracked doors & elevators so mid-transit cabins / lock toggles reconcile cleanly.
         let mut door_guids: Vec<PersistentGuid> = self.doors.keys().copied().collect();
@@ -344,6 +356,7 @@ impl ShadowLedger {
             entity_ledger,
             ownership,
             carry_table,
+            leash_table,
             latest_vitals,
             latest_splats,
             latest_sit,

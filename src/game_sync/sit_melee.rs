@@ -2,22 +2,33 @@
 //! (`Proto.ItemMeleeWeapon`) strike execution (`#428` / `#431`).
 
 use crate::avatar::{
-    find_held_bio_injector, find_held_remote_controller, is_unity_object_alive,
-    MP_CMD_INJECT_APHRODISIAC, MP_CMD_INJECT_SEDATIVE, MP_CMD_INJECT_STIMULANT, MP_CMD_PAIR_REMOTE,
+    find_held_bio_injector, find_held_remote_controller, is_protected_avatar_ptr,
+    is_unity_object_alive, peer_id_for_avatar_ptr, MP_CMD_INJECT_APHRODISIAC,
+    MP_CMD_INJECT_SEDATIVE, MP_CMD_INJECT_STIMULANT, MP_CMD_LEASH, MP_CMD_PAIR_REMOTE,
+    MP_CMD_TAKE_LEASH, MP_CMD_TIE_LEASH_HERE, MP_CMD_UNLEASH, MP_CMD_YANK_LEASH,
 };
-use crate::game_sync::hooks::push_local_event;
+use crate::controller::leash_table::DEFAULT_LEASH_LENGTH_M;
+use crate::game_sync::hooks::{is_outbound_sync_enabled, push_local_event, GameplayHookTarget};
 use crate::game_sync::hooks_anim::{
-    play_local_operation_anim, ANIM_LAYER_SUFFIX_UPPER_BODY, OFFSET_OP_TMPL_PARAM,
-    PEER_ACTION_ANIM_HELP_UP, PEER_ACTION_ANIM_PUSH,
+    play_local_operation_anim, read_operation_command, ANIM_LAYER_SUFFIX_UPPER_BODY,
+    OFFSET_OP_TMPL_PARAM, PEER_ACTION_ANIM_HELP_UP, PEER_ACTION_ANIM_PUSH,
 };
 use crate::game_sync::items::{find_item_component, read_canonical_prefab_name};
-use crate::game_sync::LocalGameEvent;
-use crate::protocol::{CharacterSitState, InjectorMode};
+use crate::game_sync::peer_ops_state::{
+    can_leash_remote_peer, can_take_leash_on_clone, can_tie_leash_on_clone,
+    can_unleash_remote_peer, can_yank_remote_peer, clamp_world_tie_pos, hook_leash_for_peer,
+    hook_local_peer_id, is_peer_wearing_collar, local_held_leash_target_peer,
+};
+use crate::game_sync::{
+    get_component_transform, get_transform_position, read_local_character, LocalGameEvent,
+};
+use crate::protocol::{CharacterSitState, InjectorMode, NetVec3, PeerActionKind};
 use core::ffi::c_void;
-use fots_modloader_il2cpp::{Il2CppObject, Il2CppString as RawIl2CppString};
-use fots_modloader_sdk::generated::TypeMeta;
+use fots_modloader_il2cpp::{Il2CppObject, Il2CppString as RawIl2CppString, MethodInfo};
+use fots_modloader_sdk::generated::{offsets, MethodRva, TypeMeta};
 use fots_modloader_sdk::il2cpp::invoke::CachedRvaMethod;
-use fots_modloader_sdk::il2cpp::{read_field, Il2CppList, Il2CppString};
+use fots_modloader_sdk::il2cpp::{read_field, write_value_field, Il2CppList, Il2CppString};
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 /// `Proto.ItemMeleeWeapon` (`dump.cs`, `TypeDefIndex: 2276`).
 pub const TYPE_PROTO_ITEM_MELEE_WEAPON: TypeMeta = TypeMeta {
@@ -33,6 +44,37 @@ pub const OFFSET_ITEM_EXTENSION_ADDITIONAL_OPS: usize = 0x38;
 
 /// Verified non-ICF RVA for `Proto.ItemMeleeWeapon::Animate(string)` (`dump.cs`, `#428`).
 pub const RVA_ITEM_MELEE_WEAPON_ANIMATE: usize = 0x817790;
+/// Verified non-ICF RVA for `Proto.Operable::CanExecute(Operation, out string)` (`dump.cs`, `#459`).
+pub const RVA_OPERABLE_CAN_EXECUTE: MethodRva = MethodRva {
+    rva: 0x878EF0,
+    arity: 3,
+    icf_shared: false,
+};
+/// Verified non-ICF RVA for `Proto.Operation::Execute()` (`dump.cs`, `#459`).
+pub const RVA_OPERATION_EXECUTE: MethodRva = MethodRva {
+    rva: 0x886830,
+    arity: 1,
+    icf_shared: false,
+};
+/// Verified `Proto.Operation` field offsets (`dump.cs`, `TypeDefIndex: 2444`).
+pub const OFFSET_OPERATION_OPERABLE: usize = 0x20;
+pub const OFFSET_OPERATION_STATE: usize = 0x4C;
+const UTIL_TER_FALSE: i32 = -1;
+const UTIL_TER_TRUE: i32 = 1;
+const OPERATION_STATE_SUCCESS: i32 = 2;
+const OPERATION_STATE_FAILURE: i32 = 3;
+const MAX_WORLD_TIE_DISTANCE_M: f32 = 3.0;
+
+static ORIG_OPERABLE_CAN_EXECUTE: AtomicUsize = AtomicUsize::new(0);
+static ORIG_OPERATION_EXECUTE: AtomicUsize = AtomicUsize::new(0);
+
+type FnOperableCanExecute = unsafe extern "C-unwind" fn(
+    *mut Il2CppObject,
+    *mut Il2CppObject,
+    *mut *mut RawIl2CppString,
+    *const MethodInfo,
+) -> i32;
+type FnOperationExecute = unsafe extern "C-unwind" fn(*mut Il2CppObject, *const MethodInfo) -> i32;
 
 static METHOD_ITEM_MELEE_WEAPON_ANIMATE: CachedRvaMethod = CachedRvaMethod::new(
     TYPE_PROTO_ITEM_MELEE_WEAPON,
@@ -48,7 +90,7 @@ pub fn can_strike_remote_peer_with_melee(local_mode: i32, has_held_melee: bool) 
     local_mode == 0 && has_held_melee
 }
 
-/// Returns `true` if `cmd` is one of the Wave 2 Remote / Bio-Injector peer wheel verbs (`#448`).
+/// Returns `true` if `cmd` is a Wave 2 Remote / Bio-Injector or Wave 3 Co-Op Leash peer wheel verb.
 #[inline]
 pub fn is_wave2_peer_wheel_cmd(cmd: &str) -> bool {
     matches!(
@@ -57,31 +99,47 @@ pub fn is_wave2_peer_wheel_cmd(cmd: &str) -> bool {
             | MP_CMD_INJECT_SEDATIVE
             | MP_CMD_INJECT_STIMULANT
             | MP_CMD_INJECT_APHRODISIAC
+            | MP_CMD_LEASH
+            | MP_CMD_UNLEASH
+            | MP_CMD_YANK_LEASH
+            | MP_CMD_TIE_LEASH_HERE
+            | MP_CMD_TAKE_LEASH
     )
 }
 
-/// Evaluate `CanExecuteOperation` eligibility for Wave 2 Remote / Bio-Injector peer wheel verbs.
+/// Evaluate `CanExecuteOperation` eligibility for Wave 2 Remote / Bio-Injector and Wave 3 Leash peer verbs.
 ///
 /// # Safety
-/// Must be called on the Unity main thread with a valid `local_char`.
+/// Must be called on the Unity main thread with valid `local_char` and `target_char`.
 pub unsafe fn can_execute_wave2_peer_op(
     cmd: &str,
     local_mode: i32,
     local_char: *mut Il2CppObject,
+    target_peer_id: u32,
 ) -> bool {
-    if local_mode != 0 {
-        return false;
-    }
+    let local_pid = hook_local_peer_id();
+    let existing_leash = hook_leash_for_peer(target_peer_id);
     match cmd {
-        MP_CMD_PAIR_REMOTE => find_held_remote_controller(local_char).is_some(),
+        MP_CMD_PAIR_REMOTE => local_mode == 0 && find_held_remote_controller(local_char).is_some(),
         MP_CMD_INJECT_SEDATIVE | MP_CMD_INJECT_STIMULANT | MP_CMD_INJECT_APHRODISIAC => {
-            find_held_bio_injector(local_char).is_some()
+            local_mode == 0 && find_held_bio_injector(local_char).is_some()
         }
+        MP_CMD_LEASH => can_leash_remote_peer(
+            local_mode,
+            local_pid,
+            target_peer_id,
+            is_peer_wearing_collar(target_peer_id),
+            existing_leash,
+        ),
+        MP_CMD_UNLEASH => can_unleash_remote_peer(local_pid, existing_leash),
+        MP_CMD_YANK_LEASH => can_yank_remote_peer(local_mode, local_pid, existing_leash),
+        MP_CMD_TIE_LEASH_HERE => can_tie_leash_on_clone(local_mode, local_pid, existing_leash),
+        MP_CMD_TAKE_LEASH => can_take_leash_on_clone(local_mode, local_pid, existing_leash),
         _ => false,
     }
 }
 
-/// Execute a Wave 2 Remote / Bio-Injector peer wheel verb, emitting the corresponding `LocalGameEvent`.
+/// Execute a Wave 2 Remote / Bio-Injector or Wave 3 Leash peer wheel verb on a `clone_char`.
 ///
 /// # Safety
 /// Must be called on the Unity main thread with live `local_char` and `target_char`.
@@ -120,8 +178,174 @@ pub unsafe fn execute_wave2_peer_op(
             });
             true
         }
+        MP_CMD_LEASH => {
+            play_local_operation_anim(
+                local_char,
+                ANIM_LAYER_SUFFIX_UPPER_BODY,
+                PEER_ACTION_ANIM_HELP_UP,
+            );
+            push_local_event(LocalGameEvent::PeerActionRequested {
+                target_char_ptr: target_char as usize,
+                action: PeerActionKind::LeashStart {
+                    max_length_m: DEFAULT_LEASH_LENGTH_M,
+                },
+            });
+            true
+        }
+        MP_CMD_UNLEASH => {
+            play_local_operation_anim(
+                local_char,
+                ANIM_LAYER_SUFFIX_UPPER_BODY,
+                PEER_ACTION_ANIM_HELP_UP,
+            );
+            push_local_event(LocalGameEvent::PeerActionRequested {
+                target_char_ptr: target_char as usize,
+                action: PeerActionKind::LeashStop,
+            });
+            true
+        }
+        MP_CMD_YANK_LEASH => {
+            play_local_operation_anim(
+                local_char,
+                ANIM_LAYER_SUFFIX_UPPER_BODY,
+                PEER_ACTION_ANIM_PUSH,
+            );
+            push_local_event(LocalGameEvent::PeerActionRequested {
+                target_char_ptr: target_char as usize,
+                action: PeerActionKind::LeashYank,
+            });
+            true
+        }
+        MP_CMD_TIE_LEASH_HERE => {
+            let local_pos = get_component_transform(local_char)
+                .and_then(|tf| get_transform_position(tf))
+                .map(NetVec3::from)
+                .unwrap_or(NetVec3::ZERO);
+            let tie_pos = NetVec3::new(local_pos.x, local_pos.y + 1.0, local_pos.z);
+            play_local_operation_anim(
+                local_char,
+                ANIM_LAYER_SUFFIX_UPPER_BODY,
+                PEER_ACTION_ANIM_HELP_UP,
+            );
+            push_local_event(LocalGameEvent::PeerActionRequested {
+                target_char_ptr: target_char as usize,
+                action: PeerActionKind::LeashTieAt { pos: tie_pos },
+            });
+            true
+        }
+        MP_CMD_TAKE_LEASH => {
+            let target_pid = peer_id_for_avatar_ptr(target_char).unwrap_or(0);
+            let max_length_m = hook_leash_for_peer(target_pid)
+                .map(|e| e.max_length_m)
+                .unwrap_or(DEFAULT_LEASH_LENGTH_M);
+            play_local_operation_anim(
+                local_char,
+                ANIM_LAYER_SUFFIX_UPPER_BODY,
+                PEER_ACTION_ANIM_HELP_UP,
+            );
+            push_local_event(LocalGameEvent::PeerActionRequested {
+                target_char_ptr: target_char as usize,
+                action: PeerActionKind::LeashStart { max_length_m },
+            });
+            true
+        }
         _ => false,
     }
+}
+
+unsafe extern "C-unwind" fn detour_operable_can_execute(
+    this: *mut Il2CppObject,
+    operation: *mut Il2CppObject,
+    reason: *mut *mut RawIl2CppString,
+    method: *const MethodInfo,
+) -> i32 {
+    if !is_protected_avatar_ptr(this)
+        && read_operation_command(operation).as_deref() == Some(MP_CMD_TIE_LEASH_HERE)
+    {
+        let local_char = read_local_character().unwrap_or(core::ptr::null_mut());
+        if is_unity_object_alive(this) && is_unity_object_alive(local_char) && this != local_char {
+            let local_mode: i32 = read_field(
+                local_char,
+                offsets::proto::character::instance::CONTROL_MODE,
+            );
+            if local_mode == 0 && local_held_leash_target_peer() != 0 {
+                return UTIL_TER_TRUE;
+            }
+        }
+        return UTIL_TER_FALSE;
+    }
+    let orig_addr = ORIG_OPERABLE_CAN_EXECUTE.load(Ordering::Acquire);
+    if orig_addr != 0 {
+        let orig: FnOperableCanExecute = core::mem::transmute(orig_addr);
+        orig(this, operation, reason, method)
+    } else {
+        UTIL_TER_FALSE
+    }
+}
+
+unsafe extern "C-unwind" fn detour_operation_execute(
+    this: *mut Il2CppObject,
+    method: *const MethodInfo,
+) -> i32 {
+    if !this.is_null() && read_operation_command(this).as_deref() == Some(MP_CMD_TIE_LEASH_HERE) {
+        let operable: *mut Il2CppObject = read_field(this, OFFSET_OPERATION_OPERABLE);
+        if is_unity_object_alive(operable) && !is_protected_avatar_ptr(operable) {
+            let local_char = read_local_character().unwrap_or(core::ptr::null_mut());
+            let held_target = local_held_leash_target_peer();
+            if is_outbound_sync_enabled()
+                && held_target != 0
+                && is_unity_object_alive(local_char)
+                && operable != local_char
+            {
+                let local_pos = get_component_transform(local_char)
+                    .and_then(|tf| get_transform_position(tf))
+                    .map(NetVec3::from)
+                    .unwrap_or(NetVec3::ZERO);
+                let op_pos = get_component_transform(operable)
+                    .and_then(|tf| get_transform_position(tf))
+                    .map(NetVec3::from)
+                    .unwrap_or(local_pos);
+                let raw_tie = clamp_world_tie_pos(local_pos, op_pos, MAX_WORLD_TIE_DISTANCE_M);
+                let tie_pos = NetVec3::new(raw_tie.x, raw_tie.y.max(local_pos.y + 0.5), raw_tie.z);
+                play_local_operation_anim(
+                    local_char,
+                    ANIM_LAYER_SUFFIX_UPPER_BODY,
+                    PEER_ACTION_ANIM_HELP_UP,
+                );
+                push_local_event(LocalGameEvent::TieHeldLeashAt {
+                    target_peer_id: held_target,
+                    pos: tie_pos,
+                });
+                write_value_field(this, OFFSET_OPERATION_STATE, OPERATION_STATE_SUCCESS);
+                return OPERATION_STATE_SUCCESS;
+            }
+            return OPERATION_STATE_FAILURE;
+        }
+    }
+    let orig_addr = ORIG_OPERATION_EXECUTE.load(Ordering::Acquire);
+    if orig_addr != 0 {
+        let orig: FnOperationExecute = core::mem::transmute(orig_addr);
+        orig(this, method)
+    } else {
+        OPERATION_STATE_FAILURE
+    }
+}
+
+pub(crate) fn world_leash_hook_targets() -> [GameplayHookTarget; 2] {
+    [
+        (
+            "Proto.Operable::CanExecute",
+            RVA_OPERABLE_CAN_EXECUTE,
+            detour_operable_can_execute as *const () as *mut c_void,
+            &ORIG_OPERABLE_CAN_EXECUTE,
+        ),
+        (
+            "Proto.Operation::Execute",
+            RVA_OPERATION_EXECUTE,
+            detour_operation_execute as *const () as *mut c_void,
+            &ORIG_OPERATION_EXECUTE,
+        ),
+    ]
 }
 
 /// Returns `true` when two `Option<CharacterSitState>` samples differ meaningfully (handling

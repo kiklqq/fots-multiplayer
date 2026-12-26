@@ -615,6 +615,65 @@ fn postcard_roundtrip_all_packet_variants() {
                 }],
             },
         ),
+        (
+            Channel::ReliableOrdered,
+            Packet::PeerAction {
+                actor_peer_id: 1,
+                target_peer_id: 2,
+                action: PeerActionKind::LeashStart { max_length_m: 2.0 },
+            },
+        ),
+        (
+            Channel::ReliableOrdered,
+            Packet::PeerAction {
+                actor_peer_id: 1,
+                target_peer_id: 2,
+                action: PeerActionKind::LeashTieAt {
+                    pos: NetVec3::new(1.5, 0.8, -2.0),
+                },
+            },
+        ),
+        (
+            Channel::ReliableOrdered,
+            Packet::PeerAction {
+                actor_peer_id: 1,
+                target_peer_id: 2,
+                action: PeerActionKind::LeashSetLength { max_length_m: 0.8 },
+            },
+        ),
+        (
+            Channel::ReliableOrdered,
+            Packet::PeerAction {
+                actor_peer_id: 1,
+                target_peer_id: 2,
+                action: PeerActionKind::LeashYank,
+            },
+        ),
+        (
+            Channel::ReliableOrdered,
+            Packet::PeerAction {
+                actor_peer_id: 1,
+                target_peer_id: 2,
+                action: PeerActionKind::LeashStop,
+            },
+        ),
+        (
+            Channel::ReliableOrdered,
+            Packet::LeashState {
+                leashes: vec![
+                    LeashEntry {
+                        leashed_peer_id: 2,
+                        anchor: LeashAnchor::Peer(1),
+                        max_length_m: 2.0,
+                    },
+                    LeashEntry {
+                        leashed_peer_id: 3,
+                        anchor: LeashAnchor::WorldPoint(NetVec3::new(3.0, 1.0, -4.0)),
+                        max_length_m: 3.5,
+                    },
+                ],
+            },
+        ),
     ];
 
     for (idx, (channel, payload)) in packets.into_iter().enumerate() {
@@ -902,7 +961,8 @@ fn sanitize_client_snapshot_neutralizes_and_extracts_host_tethers_only() {
 
 #[test]
 fn character_vitals_quantization_delta_gating_and_status_edge() {
-    assert_eq!(PROTOCOL_VERSION, 9);
+    assert_eq!(PROTOCOL_VERSION, 10);
+    assert_eq!(character_status::HAS_COLLAR, 1 << 11);
     assert_eq!(character_attitude::SUBMISSIVE, 100);
     assert_eq!(character_attitude::CASUAL, 200);
     assert_eq!(character_attitude::DOMINANT, 300);

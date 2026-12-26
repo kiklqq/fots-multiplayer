@@ -964,6 +964,10 @@ pub enum AutoRpInteraction<'a> {
     InjectPeer { mode: InjectorMode, target: &'a str },
     PressRemote,
     ArmTimedLock { item: &'a str, target: &'a str },
+    LeashClip { target: &'a str },
+    LeashUnclip { target: &'a str },
+    LeashYank { target: &'a str },
+    LeashTie { target: &'a str },
 }
 
 /// Clean a Unity prefab / object name into a readable RP item label (`#415`), stripping `(Clone)` /
@@ -1121,6 +1125,30 @@ pub fn format_auto_rp_action(actor: &str, action: AutoRpInteraction<'_>) -> Stri
             let item_name = clean_rp_item_display_name(item);
             format!(
                 "* {actor_clean} sets a timed lock on {}'s {item_name}.",
+                clean_target(target)
+            )
+        }
+        AutoRpInteraction::LeashClip { target } => {
+            format!(
+                "* {actor_clean} clips a leash onto {}'s collar.",
+                clean_target(target)
+            )
+        }
+        AutoRpInteraction::LeashUnclip { target } => {
+            format!(
+                "* {actor_clean} unclips the leash from {}'s collar.",
+                clean_target(target)
+            )
+        }
+        AutoRpInteraction::LeashYank { target } => {
+            format!(
+                "* {actor_clean} sharply yanks {}'s leash!",
+                clean_target(target)
+            )
+        }
+        AutoRpInteraction::LeashTie { target } => {
+            format!(
+                "* {actor_clean} ties {}'s leash to a nearby fixture.",
                 clean_target(target)
             )
         }

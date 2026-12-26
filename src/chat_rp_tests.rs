@@ -557,6 +557,22 @@ fn auto_rp_peer_interactions_clean_item_names_and_format_emote_lines() {
             },
             "* Alice sets a timed lock on Kate's Leather Armbinder.",
         ),
+        (
+            AutoRpInteraction::LeashClip { target: "Kate" },
+            "* Alice clips a leash onto Kate's collar.",
+        ),
+        (
+            AutoRpInteraction::LeashUnclip { target: "Kate" },
+            "* Alice unclips the leash from Kate's collar.",
+        ),
+        (
+            AutoRpInteraction::LeashYank { target: "Kate" },
+            "* Alice sharply yanks Kate's leash!",
+        ),
+        (
+            AutoRpInteraction::LeashTie { target: "Kate" },
+            "* Alice ties Kate's leash to a nearby fixture.",
+        ),
     ];
     for (action, expected) in cases {
         let line = format_auto_rp_action("Alice", action);

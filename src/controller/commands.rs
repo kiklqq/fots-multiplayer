@@ -5,7 +5,8 @@ use crate::avatar::{
     read_world_ready_flags,
 };
 use crate::chat_rp::{
-    format_outgoing_rp_chat, is_preformatted_rp_line, OutgoingRpChat, SpeechState,
+    format_outgoing_rp_chat, is_preformatted_rp_line, AutoRpInteraction, OutgoingRpChat,
+    SpeechState,
 };
 use crate::controller::{
     compute_manual_teleport_target, MultiplayerController, SUPPRESS_CLIENT_AI,
@@ -18,7 +19,7 @@ use crate::game_sync::{
 };
 use crate::plugin::log_info_host;
 use crate::profile::{default_profile_path, load_world_peers, save_profile};
-use crate::protocol::{HOST_PEER_ID, PROTOCOL_VERSION};
+use crate::protocol::{PeerActionKind, HOST_PEER_ID, PROTOCOL_VERSION};
 use crate::transport::{GameToNet, NetRuntime};
 use crate::ui_state::{LogKind, MpCommand, NetMode};
 use fots_modloader_il2cpp::Il2CppApi;
@@ -501,6 +502,37 @@ impl MultiplayerController {
             } => {
                 self.send_local_device_control(target_peer_id, command);
             }
+            MpCommand::LeashAction {
+                target_peer_id,
+                action,
+            } => {
+                self.send_local_leash_action(target_peer_id, action);
+            }
         }
+    }
+
+    /// Request the Host to stop carrying whoever the local player is currently carrying (`#297`).
+    pub(crate) fn request_local_carry_stop(&mut self, reason: &str) -> bool {
+        let Some((carried_peer_id, _style)) = self.carry_table.carrying(self.local_peer_id) else {
+            return false;
+        };
+        let target_name = self.peer_display_name(carried_peer_id);
+        if let Some(rt) = &self.runtime {
+            let _ = rt.send(GameToNet::SendPeerAction {
+                target_peer_id: carried_peer_id,
+                action: PeerActionKind::CarryStop,
+            });
+            self.push_log(
+                LogKind::System,
+                None,
+                format!("Putting down {target_name} ({reason})"),
+            );
+        } else {
+            self.apply_carry_state_change(self.local_peer_id, carried_peer_id, None);
+        }
+        self.emit_auto_rp_interaction(AutoRpInteraction::PutDown {
+            target: &target_name,
+        });
+        true
     }
 }

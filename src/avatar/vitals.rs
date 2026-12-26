@@ -1,11 +1,14 @@
 //! Phase A: `Proto.CharacterModel` vitals/traits/emotions/statuses sampling and remote clone
 //! application (breathing, skin gloss/heat tint, nipple layer, unconscious state, and skin splats).
 
+use crate::avatar::carry::has_active_carrier_attachment;
 use crate::avatar::clone_traits::{
     set_trait_rested_and_frozen, OFFSET_CHARACTER_MODEL_ALLOW_CHANGING_SKIN_MATERIALS,
     OFFSET_TRAIT_VALUE,
 };
 use crate::avatar::expressions::{RemoteExpressionPlayer, TYPE_FACIAL_FULL};
+use crate::avatar::leash::character_has_worn_collar;
+use crate::avatar::pose::assert_clone_animated_base_layers;
 use crate::avatar::puppet::{
     is_puppet_master_live_and_safe, read_character_puppet_master, read_character_ragdoll,
 };
@@ -18,7 +21,8 @@ use crate::suppress::{SuppressCategory, SuppressGuard};
 use fots_modloader_il2cpp::{Il2CppObject, Il2CppString as RawIl2CppString};
 use fots_modloader_sdk::generated::{offsets, types, TypeMeta};
 use fots_modloader_sdk::il2cpp::{
-    read_field, read_il2cpp_string, write_value_field, CachedRvaMethod, Il2CppList, Il2CppString,
+    read_field, read_il2cpp_string, write_value_field, CachedRvaMethod, Il2CppArray, Il2CppList,
+    Il2CppString,
 };
 use fots_modloader_sdk::unity::{is_unity_object_alive, Component};
 
@@ -61,8 +65,12 @@ pub const RVA_CHARACTER_IS_HOPPING: usize = 0x738DE0;
 pub const RVA_CHARACTER_SET_HOP: usize = 0x759590;
 pub const RVA_CHARACTER_IS_SUBMISSIVE: usize = 0x73A540;
 pub const RVA_CHARACTER_SET_SUB: usize = 0x75A690;
-/// Verified `Proto.Character.attitude` (`+0x668`) and non-ICF `SetAttitude(Character.Attitude)` (`#430`).
+/// Verified `Proto.Character` attitude & body-override attachment offsets (`dump.cs`, `#430`/`#464`).
+pub const OFFSET_CHARACTER_BODY_OVERRIDE_ATTACHMENTS: usize = 0x450;
 pub const OFFSET_CHARACTER_ATTITUDE: usize = 0x668;
+pub const OFFSET_CHARACTER_CURRENT_SUB_ATTACHMENT: usize = 0xBF8;
+pub const OFFSET_CHARACTER_CURRENT_ATTITUDE_ATTACHMENT: usize = 0xC00;
+pub const BODY_OVERRIDE_ZONE_ARMS: usize = 3;
 pub const RVA_CHARACTER_SET_ATTITUDE: usize = 0x756FB0;
 pub const RVA_ITEM_UPDATE_BODY_OVERRIDE_REFERENCES: usize = 0x7F5590;
 pub const RVA_ITEM_UPDATE_BODY_OVERRIDE_LAYER_WEIGHT: usize = 0x7F5380;
@@ -570,13 +578,23 @@ pub unsafe fn read_local_character_vitals(
         flags |= character_status::HOPPING;
     }
     let attitude_raw: i32 = read_field(local_char, OFFSET_CHARACTER_ATTITUDE);
-    let attitude = normalize_character_attitude(attitude_raw);
-    if attitude == character_attitude::SUBMISSIVE
+    let mut attitude = normalize_character_attitude(attitude_raw);
+    let has_sub_attachment =
+        !read_field::<*mut Il2CppObject>(local_char, OFFSET_CHARACTER_CURRENT_SUB_ATTACHMENT)
+            .is_null();
+    if has_sub_attachment && attitude == character_attitude::CASUAL {
+        attitude = character_attitude::SUBMISSIVE;
+    }
+    if has_sub_attachment
+        || attitude == character_attitude::SUBMISSIVE
         || METHOD_IS_SUBMISSIVE
             .call0_unbox::<u8>(local_char)
             .is_ok_and(|v| v != 0)
     {
         flags |= character_status::SUBMISSIVE;
+    }
+    if character_has_worn_collar(local_char) {
+        flags |= character_status::HAS_COLLAR;
     }
 
     Some(CharacterVitalsData {
@@ -850,6 +868,12 @@ pub(crate) unsafe fn apply_remote_vitals_with_state(
             }
         }
         refresh_character_body_overrides(clone_char);
+        let local_anim: *mut Il2CppObject = if is_unity_object_alive(local_char) {
+            read_field(local_char, offsets::proto::character::instance::ANIMATOR)
+        } else {
+            core::ptr::null_mut()
+        };
+        assert_clone_animated_base_layers(clone_char, local_anim);
     }
 
     if let Some(status_kind) = state.evaluate_status_bubble(prev, vitals) {
@@ -866,6 +890,47 @@ pub(crate) unsafe fn apply_remote_vitals_with_state(
     }
 
     state.last_visual_applied = Some(*vitals);
+}
+
+/// Returns `true` when `clone_char` has an active Arms body-override source (carry attachment,
+/// `currentSubAttachment (+0xBF8)`, non-Casual `currentAttitudeAttachment (+0xC00)`, or any
+/// entry in `bodyOverrideAttachments (+0x450)[Arms=3]`) so `drive_dummy_pose` never clobbers
+/// `OverrideArms` back to `0.0` (`#464`).
+///
+/// # Safety
+/// Must be called on the Unity main thread with a live `Proto.Character`.
+pub(crate) unsafe fn clone_has_active_arms_override(clone_char: *mut Il2CppObject) -> bool {
+    if !is_unity_object_alive(clone_char) {
+        return false;
+    }
+    if has_active_carrier_attachment(clone_char) {
+        return true;
+    }
+    if !read_field::<*mut Il2CppObject>(clone_char, OFFSET_CHARACTER_CURRENT_SUB_ATTACHMENT)
+        .is_null()
+    {
+        return true;
+    }
+    let att_ptr: *mut Il2CppObject =
+        read_field(clone_char, OFFSET_CHARACTER_CURRENT_ATTITUDE_ATTACHMENT);
+    if !att_ptr.is_null() {
+        let att_raw: i32 = read_field(clone_char, OFFSET_CHARACTER_ATTITUDE);
+        if normalize_character_attitude(att_raw) != character_attitude::CASUAL {
+            return true;
+        }
+    }
+    let overrides_ptr: *mut Il2CppObject =
+        read_field(clone_char, OFFSET_CHARACTER_BODY_OVERRIDE_ATTACHMENTS);
+    if let Some(zones) = Il2CppArray::<*mut Il2CppObject>::from_raw(overrides_ptr) {
+        if let Some(&arms_list) = zones.as_slice().get(BODY_OVERRIDE_ZONE_ARMS) {
+            if Il2CppList::<*mut Il2CppObject>::from_raw(arms_list)
+                .is_some_and(|l| !l.as_slice().is_empty())
+            {
+                return true;
+            }
+        }
+    }
+    false
 }
 
 #[inline]

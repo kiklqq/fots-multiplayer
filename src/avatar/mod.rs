@@ -22,6 +22,7 @@ pub mod equip_submenu;
 pub mod expressions;
 pub mod hair;
 pub mod head_look;
+pub mod leash;
 pub mod nicknames;
 pub mod peer_actions;
 pub mod pose;
@@ -141,6 +142,13 @@ pub use head_look::{
     RVA_ANIMATOR_GET_UPDATE_MODE, RVA_ANIMATOR_SET_UPDATE_MODE, RVA_EHA_GET_HEAD_DIRECTION,
     RVA_EHA_GET_OWN_EYE_CENTER, RVA_EHA_LOOK_AT_SPECIFIC_THING_VEC3, RVA_EHA_UPDATE1,
     RVA_EHA_UPDATE2, TYPE_EYE_AND_HEAD_ANIMATOR, TYPE_IK_EXECUTION_ORDER,
+};
+pub use leash::{
+    character_has_worn_collar, clear_all_visual_leashes, compute_leash_catenary_points,
+    compute_standing_leash_step, ensure_world_operable_tie_leash_op, is_collar_item_name,
+    resolve_leash_anchor_world_pos, sync_visual_leashes, tick_local_leashed_physics,
+    trigger_local_leash_yank, LeashTickResult, MP_CMD_LEASH, MP_CMD_TAKE_LEASH,
+    MP_CMD_TIE_LEASH_HERE, MP_CMD_UNLEASH, MP_CMD_YANK_LEASH,
 };
 pub use nicknames::NicknameOverrides;
 pub use peer_actions::{
@@ -1130,6 +1138,7 @@ impl RemoteAvatarRegistry {
 
     /// Destroy all cloned dummy avatars and clear protection & nickname overrides.
     pub fn clear(&mut self) {
+        leash::clear_world_tie_leash_cache();
         for (_, rt) in self.runtime.drain() {
             unregister_protected_animator_ptr(rt.animator_raw_ptr);
         }

@@ -147,14 +147,14 @@ static METHOD_RC_KILL_VELOCITY_CARRY: CachedRvaMethod = CachedRvaMethod::new(
     RVA_RAGDOLL_CONTROLLER_KILL_VELOCITY,
     "Proto.RagdollController::KillVelocity",
 );
-static METHOD_RB_ADD_FORCE_MODE: CachedRvaMethod = CachedRvaMethod::new(
+pub(crate) static METHOD_RB_ADD_FORCE_MODE: CachedRvaMethod = CachedRvaMethod::new(
     TYPE_UNITY_RIGIDBODY,
     b"AddForce\0",
     2,
     RVA_RIGIDBODY_ADD_FORCE_MODE,
     "UnityEngine.Rigidbody::AddForce(Vector3, ForceMode)",
 );
-static METHOD_RB_GET_POSITION: CachedRvaMethod = CachedRvaMethod::new(
+pub(crate) static METHOD_RB_GET_POSITION: CachedRvaMethod = CachedRvaMethod::new(
     TYPE_UNITY_RIGIDBODY,
     b"get_position\0",
     0,
@@ -168,7 +168,7 @@ static METHOD_RB_GET_ROTATION: CachedRvaMethod = CachedRvaMethod::new(
     RVA_RIGIDBODY_GET_ROTATION,
     "UnityEngine.Rigidbody::get_rotation",
 );
-static METHOD_RB_GET_VELOCITY: CachedRvaMethod = CachedRvaMethod::new(
+pub(crate) static METHOD_RB_GET_VELOCITY: CachedRvaMethod = CachedRvaMethod::new(
     TYPE_UNITY_RIGIDBODY,
     b"get_velocity\0",
     0,

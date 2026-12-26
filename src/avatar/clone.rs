@@ -34,6 +34,10 @@ use crate::avatar::puppet::{
     read_character_puppet_master, read_character_ragdoll,
 };
 use crate::avatar::vitals::{
+    OFFSET_CHARACTER_ATTITUDE, OFFSET_CHARACTER_CURRENT_ATTITUDE_ATTACHMENT,
+    OFFSET_CHARACTER_CURRENT_SUB_ATTACHMENT,
+};
+use crate::avatar::vitals::{
     OFFSET_CHARACTER_MODEL_CONTENTMENT, OFFSET_CHARACTER_MODEL_EXCITATION,
     OFFSET_CHARACTER_MODEL_MOTIVATION, OFFSET_CHARACTER_MODEL_TEMPLATE_SET, OFFSET_EMOTION_VALUE,
 };
@@ -43,7 +47,7 @@ use crate::game_sync::{
     METHOD_OBJECT_INSTANTIATE_SINGLE, METHOD_RIGIDBODY_SET_IS_KINEMATIC,
 };
 use crate::plugin::{log_info_host, log_warn_host};
-use crate::protocol::{NetQuat, NetVec3};
+use crate::protocol::{character_attitude, NetQuat, NetVec3};
 use crate::suppress::{SuppressCategory, SuppressGuard};
 use fots_modloader_il2cpp::{
     Il2CppApi, Il2CppObject, Il2CppString as RawIl2CppString, Quaternion, Vector3,
@@ -709,6 +713,24 @@ pub(crate) unsafe fn configure_cloned_dummy(
         clone_char,
         offsets::proto::character::instance::IS_CONTROLLED_BY_PLAYER,
         0,
+    );
+
+    // Clear aliased attitude/sub attachments & reset attitude to Casual before `SetDefaultAOC()`
+    // so `SetAttitude` never detaches `local_char`'s live `Attachment` (`#464`).
+    write_ref_or_raw(
+        clone_char,
+        OFFSET_CHARACTER_CURRENT_SUB_ATTACHMENT,
+        core::ptr::null_mut(),
+    );
+    write_ref_or_raw(
+        clone_char,
+        OFFSET_CHARACTER_CURRENT_ATTITUDE_ATTACHMENT,
+        core::ptr::null_mut(),
+    );
+    write_value_field::<i32>(
+        clone_char,
+        OFFSET_CHARACTER_ATTITUDE,
+        i32::from(character_attitude::CASUAL),
     );
 
     // CRITICAL T-Pose fix: clear `animatorControllerIsInstantiated` & `aoc` BEFORE invoking
