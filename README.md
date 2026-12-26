@@ -6,6 +6,17 @@ Online co-op multiplayer mod for **Flight of the Swallow**, built on [`fots-modl
 >
 > *Unofficial project — not affiliated with, endorsed by, or associated with the original creator of Flight of the Swallow.*
 
+## Installation & Usage
+
+1. Install [`fots-modloader`](https://github.com/kiklqq/fots-modloader) ([Download latest](https://github.com/kiklqq/fots-modloader/releases/latest)) (`FotS_Modded.exe` and `modloader.dll`) into your **Flight of the Swallow** game directory.
+2. Download `multiplayer.dll` from the **[Latest Release](https://github.com/kiklqq/fots-multiplayer/releases/latest)** (or build from source) and copy it into `<game>/Mods/multiplayer.dll`.
+3. Launch the game through **`FotS_Modded.exe`**.
+4. Load a save / enter a level, press **`F9`** to open the **Multiplayer** tab:
+   - **Connect:** Host or join a Relay room via the Room Browser, or expand **Advanced** for Direct IP / LAN hosting and Discovery URL configuration.
+   - **Players:** View connected peers, RTT, avatar status, teleport (`TP to`), or click **Put Down** while carrying someone.
+   - **Character:** Set your display name and character preset (saved per instance).
+   - **Chat:** View event/chat history or send messages (or press **`T`** in-game for the quick-chat HUD).
+
 ## Screenshots
 
 | Co-op avatars & cabin sync | ActionWheel peer interactions | Proximity RP chat & 3D bubbles |
@@ -48,18 +59,7 @@ Online co-op multiplayer mod for **Flight of the Swallow**, built on [`fots-modl
   - Live `GetSpeechClarity()` speech pipeline with vitals-driven stuttering (arousal, pain, cold, exhaustion) and 3-tier phonetic gag garbling.
   - Color-coded quick-chat HUD, `F9 -> Chat` tab, and 3D floating bubbles for speech, `/me` emotes, and status alerts.
 
-## Installation & Usage
-
-1. Install [`fots-modloader`](https://github.com/kiklqq/fots-modloader) ([Download latest](https://github.com/kiklqq/fots-modloader/releases/latest)) (`FotS_Modded.exe` and `modloader.dll`) into your **Flight of the Swallow** game directory.
-2. Download `multiplayer.dll` from the **[Latest Release](https://github.com/kiklqq/fots-multiplayer/releases/latest)** (or build from source) and copy it into `<game>/Mods/multiplayer.dll`.
-3. Launch the game through **`FotS_Modded.exe`**.
-4. Load a save / enter a level, press **`F9`** to open the **Multiplayer** tab:
-   - **Connect:** Host or join a Relay room via the Room Browser, or expand **Advanced** for Direct IP / LAN hosting and Discovery URL configuration.
-   - **Players:** View connected peers, RTT, avatar status, teleport (`TP to`), or click **Put Down** while carrying someone.
-   - **Character:** Set your display name and character preset (saved per instance).
-   - **Chat:** View event/chat history or send messages (or press **`T`** in-game for the quick-chat HUD).
-
-### Building from Source
+## Building from Source
 
 Requires Rust (stable, `x86_64-pc-windows-msvc`):
 
