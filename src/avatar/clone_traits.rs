@@ -8,15 +8,80 @@ use crate::avatar::is_protected_avatar_ptr;
 use crate::game_sync::{
     METHOD_ITEM_DO_DESTROY, METHOD_ITEM_REMOVE_ITEM, METHOD_OBJECT_DESTROY, TYPE_SYSTEM_STRING,
 };
+use crate::protocol::{NetQuat, NetVec3};
 use crate::suppress::{SuppressCategory, SuppressGuard};
 use fots_modloader_il2cpp::{Il2CppApi, Il2CppObject};
-use fots_modloader_sdk::generated::{offsets, TypeMeta};
-use fots_modloader_sdk::il2cpp::{read_field, resolve_class, write_value_field, Il2CppList};
+use fots_modloader_sdk::generated::{offsets, types, TypeMeta};
+use fots_modloader_sdk::il2cpp::{
+    read_field, resolve_class, write_value_field, CachedRvaMethod, Il2CppList,
+};
 use fots_modloader_sdk::il2cpp_args;
 use fots_modloader_sdk::unity::{
-    is_unity_object_alive, read_local_character, Behaviour, Component, GameObject,
+    is_unity_object_alive, read_local_character, Behaviour, Component, GameObject, Transform,
 };
 use std::collections::HashSet;
+
+/// Verified `MagicaCloth.BaseCloth` (`MagicaCloth.dll`, `TypeDefIndex: 11957`, base of both
+/// `MagicaBoneCloth` hair/skirts and `MagicaBoneSpring` breasts, `#510`/`#512`).
+pub const TYPE_MAGICA_BASE_CLOTH: TypeMeta = TypeMeta {
+    assembly: "MagicaCloth.dll",
+    namespace: "MagicaCloth",
+    name: "BaseCloth",
+    typedef_index: 11957,
+};
+/// Verified `MagicaCloth2.MagicaCloth` (`MagicaClothV2.dll`, `TypeDefIndex: 14261`, `#512`).
+pub const TYPE_MAGICA_CLOTH2: TypeMeta = TypeMeta {
+    assembly: "MagicaClothV2.dll",
+    namespace: "MagicaCloth2",
+    name: "MagicaCloth",
+    typedef_index: 14261,
+};
+/// Verified `MagicaCloth.PhysicsTeam` offsets (`dump.cs` TypeDefIndex 12133).
+pub const OFFSET_PHYSICS_TEAM_UPDATE_MODE: usize = 0x44;
+pub const OFFSET_PHYSICS_TEAM_TEAM_ID: usize = 0x50;
+pub const TEAM_UPDATE_MODE_NORMAL: i32 = 0;
+
+/// Verified non-ICF RVAs for `Behaviour::get_isActiveAndEnabled`, V1 `BaseCloth::ResetCloth`, and
+/// V2 `MagicaCloth2.MagicaCloth::{IsValid, ResetCloth}` (`#510`/`#512`).
+pub const RVA_BEHAVIOUR_GET_IS_ACTIVE_AND_ENABLED: usize = 0x2B1E2F0;
+pub const RVA_BASE_CLOTH_RESET_CLOTH: usize = 0x19E28A0;
+pub const RVA_MAGICA_CLOTH2_IS_VALID: usize = 0x1A1BDA0;
+pub const RVA_MAGICA_CLOTH2_RESET_CLOTH: usize = 0x1A1C1F0;
+
+/// Standing clone root-transform deadzone thresholds (`#509`/`#511`/`#512`) so idle remote clones
+/// never feed sub-mm quantized micro-steps into MagicaCloth hair & breast springs.
+pub const STANDING_TRANSFORM_POS_DEADZONE_M: f32 = 0.004;
+pub const STANDING_TRANSFORM_ROT_DOT_MIN: f32 = 0.999_996_5;
+pub const STANDING_TRANSFORM_VEL_MAX_MPS: f32 = 0.02;
+
+static METHOD_BEHAVIOUR_IS_ACTIVE_AND_ENABLED: CachedRvaMethod = CachedRvaMethod::new(
+    types::unity_engine::BEHAVIOUR,
+    b"get_isActiveAndEnabled\0",
+    0,
+    RVA_BEHAVIOUR_GET_IS_ACTIVE_AND_ENABLED,
+    "UnityEngine.Behaviour::get_isActiveAndEnabled",
+);
+static METHOD_BASE_CLOTH_RESET_CLOTH: CachedRvaMethod = CachedRvaMethod::new(
+    TYPE_MAGICA_BASE_CLOTH,
+    b"ResetCloth\0",
+    0,
+    RVA_BASE_CLOTH_RESET_CLOTH,
+    "MagicaCloth.BaseCloth::ResetCloth",
+);
+static METHOD_MAGICA_CLOTH2_IS_VALID: CachedRvaMethod = CachedRvaMethod::new(
+    TYPE_MAGICA_CLOTH2,
+    b"IsValid\0",
+    0,
+    RVA_MAGICA_CLOTH2_IS_VALID,
+    "MagicaCloth2.MagicaCloth::IsValid",
+);
+static METHOD_MAGICA_CLOTH2_RESET_CLOTH: CachedRvaMethod = CachedRvaMethod::new(
+    TYPE_MAGICA_CLOTH2,
+    b"ResetCloth\0",
+    0,
+    RVA_MAGICA_CLOTH2_RESET_CLOTH,
+    "MagicaCloth2.MagicaCloth::ResetCloth",
+);
 
 /// Verified `MagicaCloth.MagicaMeshCloth` metadata (`dump.cs` Image 12 `MagicaCloth.dll`,
 /// `TypeDefIndex: 11996`, `#417`/`#419`): disabled on remote clones so clothing renders cleanly
@@ -344,4 +409,287 @@ pub unsafe fn mark_clone_contents_scene_independent(
         let _ = disable_clone_mesh_cloth_under_go(clone_go, local_char);
     }
     marked
+}
+
+/// Rotate vector `v` by unit quaternion `q` (`q * (v, 0) * q^-1`).
+#[inline]
+pub fn rotate_vec_by_quat(q: NetQuat, v: NetVec3) -> NetVec3 {
+    let q = q.normalized();
+    let tx = 2.0 * (q.y * v.z - q.z * v.y);
+    let ty = 2.0 * (q.z * v.x - q.x * v.z);
+    let tz = 2.0 * (q.x * v.y - q.y * v.x);
+    NetVec3::new(
+        v.x + q.w * tx + (q.y * tz - q.z * ty),
+        v.y + q.w * ty + (q.z * tx - q.x * tz),
+        v.z + q.w * tz + (q.x * ty - q.y * tx),
+    )
+}
+
+/// Compute a spawn position offset to the right of `host_pos` by `distance` meters (`host_pos + right * distance`).
+#[inline]
+pub fn compute_right_offset_spawn(host_pos: NetVec3, host_rot: NetQuat, distance: f32) -> NetVec3 {
+    let right = rotate_vec_by_quat(host_rot, NetVec3::new(1.0, 0.0, 0.0));
+    NetVec3::new(
+        host_pos.x + right.x * distance,
+        host_pos.y + right.y * distance,
+        host_pos.z + right.z * distance,
+    )
+}
+
+/// Extract Unity Y-up left-handed heading yaw in radians `[-pi, pi]` from a quaternion.
+#[inline]
+pub fn quat_yaw_radians(q: NetQuat) -> f32 {
+    let q = q.normalized();
+    let fwd_x = 2.0 * (q.x * q.z + q.w * q.y);
+    let fwd_z = 1.0 - 2.0 * (q.x * q.x + q.y * q.y);
+    fwd_x.atan2(fwd_z)
+}
+
+/// Wrap an angle in radians into `[-pi, pi]`.
+#[inline]
+pub fn wrap_angle_pi(mut angle: f32) -> f32 {
+    use core::f32::consts::PI;
+    while angle > PI {
+        angle -= 2.0 * PI;
+    }
+    while angle < -PI {
+        angle += 2.0 * PI;
+    }
+    angle
+}
+
+/// Pure standing root-transform deadzone predicate (`#509`/`#511`/`#512`): returns `true` when a
+/// standing, idle remote clone's target `(pos, rot)` is within `< 4mm` and `< 0.3°` of its live
+/// Unity `Transform`, preventing quantized micro-steps from resonating MagicaCloth hair/breasts.
+#[allow(clippy::too_many_arguments)]
+pub fn should_skip_standing_transform_write(
+    cur_pos: Option<NetVec3>,
+    target_pos: NetVec3,
+    cur_rot: Option<NetQuat>,
+    target_rot: NetQuat,
+    control_mode: u8,
+    force_teleport: bool,
+    anim_horiz_mag: f32,
+    vel: NetVec3,
+) -> bool {
+    if control_mode != 0 || force_teleport {
+        return false;
+    }
+    let horiz_speed_sq = vel.x * vel.x + vel.z * vel.z;
+    if anim_horiz_mag >= STANDING_TRANSFORM_VEL_MAX_MPS
+        || horiz_speed_sq >= STANDING_TRANSFORM_VEL_MAX_MPS * STANDING_TRANSFORM_VEL_MAX_MPS
+    {
+        return false;
+    }
+    let (Some(cp), Some(cr)) = (cur_pos, cur_rot) else {
+        return false;
+    };
+    let dx = target_pos.x - cp.x;
+    let dy = target_pos.y - cp.y;
+    let dz = target_pos.z - cp.z;
+    let dist_sq = dx * dx + dy * dy + dz * dz;
+    if !dist_sq.is_finite()
+        || dist_sq >= STANDING_TRANSFORM_POS_DEADZONE_M * STANDING_TRANSFORM_POS_DEADZONE_M
+    {
+        return false;
+    }
+    let a = cr.normalized();
+    let b = target_rot.normalized();
+    let dot = (a.x * b.x + a.y * b.y + a.z * b.z + a.w * b.w).abs();
+    dot.is_finite() && dot >= STANDING_TRANSFORM_ROT_DOT_MIN
+}
+
+/// Apply `clone_char`'s root `Transform` `(position, rotation)`, skipping sub-mm standing idle
+/// micro-steps via [`should_skip_standing_transform_write`] (`#511`/`#512`).
+///
+/// # Safety
+/// Unity main thread only.
+#[allow(clippy::too_many_arguments)]
+pub(crate) unsafe fn apply_clone_root_transform(
+    clone_char: *mut Il2CppObject,
+    target_pos: NetVec3,
+    target_rot: NetQuat,
+    control_mode: u8,
+    force_teleport: bool,
+    anim_horiz_mag: f32,
+    vel: NetVec3,
+) {
+    let Some(tf) = Component::transform(clone_char) else {
+        return;
+    };
+    let cur_pos = Transform::position(tf).map(NetVec3::from);
+    let cur_rot = Transform::rotation(tf).map(NetQuat::from);
+    if should_skip_standing_transform_write(
+        cur_pos,
+        target_pos,
+        cur_rot,
+        target_rot,
+        control_mode,
+        force_teleport,
+        anim_horiz_mag,
+        vel,
+    ) {
+        return;
+    }
+    let _guard = SuppressGuard::enter(SuppressCategory::Transforms);
+    let _ = Transform::set_position(tf, target_pos.into());
+    let _ = Transform::set_rotation(tf, target_rot.normalized().into());
+}
+
+/// Align every active MagicaCloth V1 (`BaseCloth`: hair `MagicaBoneCloth` + breasts
+/// `MagicaBoneSpring`) under `clone_root_go` to `TeamUpdateMode::Normal (0)` (matching `clone_anim`
+/// update rate) and reset both V1 (`BaseCloth::ResetCloth` `0x19E28A0`) and V2
+/// (`MagicaCloth2.MagicaCloth::ResetCloth` `0x1A1C1F0`) cloth simulations (`#510`/`#511`/`#512`).
+///
+/// Strictly skips any component aliased with `local_char` and skips V1 teams with `teamId < 0`
+/// (preserving Magica TLSF memory safety).
+///
+/// # Safety
+/// Must be called on the Unity main thread.
+pub unsafe fn reset_clone_cloth_physics(
+    clone_root_go: *mut Il2CppObject,
+    local_char: *mut Il2CppObject,
+) -> usize {
+    if !is_unity_object_alive(clone_root_go) {
+        return 0;
+    }
+    let mut local_v1: HashSet<usize> = HashSet::new();
+    let mut local_v2: HashSet<usize> = HashSet::new();
+    if is_unity_object_alive(local_char) {
+        if let Some(local_go) = Component::game_object(local_char) {
+            if local_go == clone_root_go {
+                return 0;
+            }
+            for c in GameObject::get_components_in_children(local_go, TYPE_MAGICA_BASE_CLOTH, true)
+            {
+                if !c.is_null() {
+                    local_v1.insert(c as usize);
+                }
+            }
+            for c in GameObject::get_components_in_children(local_go, TYPE_MAGICA_CLOTH2, true) {
+                if !c.is_null() {
+                    local_v2.insert(c as usize);
+                }
+            }
+        }
+    }
+
+    let mut reset = 0usize;
+    for c in GameObject::get_components_in_children(clone_root_go, TYPE_MAGICA_BASE_CLOTH, true) {
+        if !is_unity_object_alive(c) || local_v1.contains(&(c as usize)) {
+            continue;
+        }
+        let active = METHOD_BEHAVIOUR_IS_ACTIVE_AND_ENABLED
+            .call0_unbox::<u8>(c)
+            .is_ok_and(|v| v != 0);
+        if !active {
+            continue;
+        }
+        let team_id: i32 = read_field(c, OFFSET_PHYSICS_TEAM_TEAM_ID);
+        if team_id < 0 {
+            continue;
+        }
+        write_value_field::<i32>(c, OFFSET_PHYSICS_TEAM_UPDATE_MODE, TEAM_UPDATE_MODE_NORMAL);
+        if METHOD_BASE_CLOTH_RESET_CLOTH.call0(c).is_ok() {
+            reset += 1;
+        }
+    }
+
+    for c in GameObject::get_components_in_children(clone_root_go, TYPE_MAGICA_CLOTH2, true) {
+        if !is_unity_object_alive(c) || local_v2.contains(&(c as usize)) {
+            continue;
+        }
+        let active = METHOD_BEHAVIOUR_IS_ACTIVE_AND_ENABLED
+            .call0_unbox::<u8>(c)
+            .is_ok_and(|v| v != 0);
+        if !active {
+            continue;
+        }
+        let valid = METHOD_MAGICA_CLOTH2_IS_VALID
+            .call0_unbox::<u8>(c)
+            .is_ok_and(|v| v != 0);
+        if !valid {
+            continue;
+        }
+        if METHOD_MAGICA_CLOTH2_RESET_CLOTH.call0(c).is_ok() {
+            reset += 1;
+        }
+    }
+
+    reset
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    #[allow(clippy::assertions_on_constants)]
+    fn magica_cloth_reset_constants_and_standing_deadzone() {
+        assert_eq!(TYPE_MAGICA_BASE_CLOTH.assembly, "MagicaCloth.dll");
+        assert_eq!(TYPE_MAGICA_BASE_CLOTH.typedef_index, 11957);
+        assert_eq!(TYPE_MAGICA_CLOTH2.assembly, "MagicaClothV2.dll");
+        assert_eq!(TYPE_MAGICA_CLOTH2.typedef_index, 14261);
+        assert_eq!(OFFSET_PHYSICS_TEAM_UPDATE_MODE, 0x44);
+        assert_eq!(OFFSET_PHYSICS_TEAM_TEAM_ID, 0x50);
+        assert_eq!(RVA_BASE_CLOTH_RESET_CLOTH, 0x19E28A0);
+        assert_eq!(RVA_MAGICA_CLOTH2_IS_VALID, 0x1A1BDA0);
+        assert_eq!(RVA_MAGICA_CLOTH2_RESET_CLOTH, 0x1A1C1F0);
+
+        let p0 = NetVec3::new(1.0, 2.0, 3.0);
+        let q0 = NetQuat::IDENTITY;
+        // Standing still with <4mm / <0.3 deg jitter -> skip transform write.
+        assert!(should_skip_standing_transform_write(
+            Some(p0),
+            NetVec3::new(1.001, 2.0, 3.001),
+            Some(q0),
+            q0,
+            0,
+            false,
+            0.0,
+            NetVec3::ZERO,
+        ));
+        // Real movement (>4mm) -> write transform.
+        assert!(!should_skip_standing_transform_write(
+            Some(p0),
+            NetVec3::new(1.02, 2.0, 3.0),
+            Some(q0),
+            q0,
+            0,
+            false,
+            0.0,
+            NetVec3::ZERO,
+        ));
+        // Force teleport or ragdoll or active walking velocity -> never skip.
+        assert!(!should_skip_standing_transform_write(
+            Some(p0),
+            p0,
+            Some(q0),
+            q0,
+            0,
+            true,
+            0.0,
+            NetVec3::ZERO,
+        ));
+        assert!(!should_skip_standing_transform_write(
+            Some(p0),
+            p0,
+            Some(q0),
+            q0,
+            1,
+            false,
+            0.0,
+            NetVec3::ZERO,
+        ));
+        assert!(!should_skip_standing_transform_write(
+            Some(p0),
+            p0,
+            Some(q0),
+            q0,
+            0,
+            false,
+            0.25,
+            NetVec3::ZERO,
+        ));
+    }
 }

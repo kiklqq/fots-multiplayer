@@ -21,7 +21,7 @@ pub use vitals::{
     AnimEventKind, CarryStyle, CharacterAnimEventData, CharacterExpressionData, CharacterSitState,
     CharacterSpeechData, CharacterSplatsData, CharacterVitalsData, CharacterVocalData,
     CharacterVocalEvent, DeviceControlKind, ExpressionAction, InjectorMode, LeashAnchor,
-    LeashEntry, PeerActionKind, PlayerRagdollPoseData, ShockCommand, TimedLockInfo, VibeCommand,
+    LeashEntry, PeerActionKind, PlayerRagdollPoseData, ShockCommand, VibeCommand,
     DEFAULT_PEER_PUSH_IMPULSE, RAGDOLL_CHILD_BONE_COUNT,
 };
 
@@ -30,7 +30,7 @@ use fots_modloader_il2cpp::{Quaternion, Vector3};
 use serde::{Deserialize, Serialize};
 
 /// Protocol compatibility version exchanged during `Hello`/`Welcome`.
-pub const PROTOCOL_VERSION: u16 = 10;
+pub const PROTOCOL_VERSION: u16 = 11;
 
 /// 64-bit `renet2_netcode` protocol identifier (unique to FotS co-op v1).
 pub const RENET_PROTOCOL_ID: u64 = 0x464F_5453_434F_0001;
@@ -556,14 +556,12 @@ pub enum Packet {
         peer_id: PeerId,
         sit: Option<CharacterSitState>,
     },
-    /// Directed Vibe/Shock Remote, Bio-Injector, or Timed Lock command (`Ch1`, `#448`).
+    /// Directed Vibe/Shock Remote or Bio-Injector command (`Ch1`, `#448`).
     PeerDeviceControl {
         actor_peer_id: PeerId,
         target_peer_id: PeerId,
         command: DeviceControlKind,
     },
-    /// Host-authoritative active timed locks snapshot (`Ch1`, `#448`).
-    TimedLockStatus { locks: Vec<TimedLockInfo> },
     /// Host-authoritative active co-op leashes snapshot (`Ch1`, `#454`/`#455`).
     LeashState { leashes: Vec<LeashEntry> },
 }

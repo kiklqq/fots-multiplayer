@@ -668,6 +668,8 @@ fn draw_multiplayer_tab_renders_all_four_subtabs_via_ui_api() {
         .iter()
         .any(|(t, sel)| t == "Players" && *sel));
     assert!(rec1.buttons.iter().any(|b| b == "TP to"));
+    assert!(rec1.buttons.iter().any(|b| b == "Leash"));
+    assert!(rec1.buttons.iter().any(|b| b == "Reset Physics"));
     assert!(rec1
         .labels
         .iter()

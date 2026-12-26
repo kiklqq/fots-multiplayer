@@ -40,8 +40,7 @@ use crate::protocol::{
     CharacterVitalsData, CharacterVocalData, DeviceControlKind, DoorAction, ElevatorAction,
     ItemLockSyncData, ItemOwnerSyncData, ItemQuantitySyncData, ItemSecuritySyncData, LeashEntry,
     LooseItemTransformData, NetQuat, NetVec3, OwnershipKind, Packet, PeerActionKind, PeerInfo,
-    PersistentGuid, PlayerRagdollPoseData, SpawnEntityData, TetherSyncData, TimedLockInfo,
-    RENET_PROTOCOL_ID,
+    PersistentGuid, PlayerRagdollPoseData, SpawnEntityData, TetherSyncData, RENET_PROTOCOL_ID,
 };
 use crate::ui_state::{NetMode, PacketCounters};
 pub(crate) use client::client_send_pkt;
@@ -435,14 +434,10 @@ pub enum GameToNet {
     },
     /// Furniture sitting/lying `"Sit"` Animator layer state (`Ch1`, `#428`/`#431`).
     SendCharacterSitState(Option<CharacterSitState>),
-    /// Directed Wave 2 Vibe/Shock Remote, Bio-Injector, or Timed Lock command (`Ch1`, `#448`).
+    /// Directed Wave 2 Vibe/Shock Remote or Bio-Injector command (`Ch1`, `#448`).
     SendPeerDeviceControl {
         target_peer_id: u32,
         command: DeviceControlKind,
-    },
-    /// Host -> All timed-lock snapshot (server masks `remaining_secs = None` per hidden wearer, `#448`).
-    BroadcastTimedLocks {
-        locks: Vec<TimedLockInfo>,
     },
     Shutdown,
 }
@@ -621,9 +616,6 @@ pub enum NetToGame {
         actor_peer_id: u32,
         target_peer_id: u32,
         command: DeviceControlKind,
-    },
-    TimedLockStatusUpdated {
-        locks: Vec<TimedLockInfo>,
     },
     LeashStateChanged {
         leashes: Vec<LeashEntry>,

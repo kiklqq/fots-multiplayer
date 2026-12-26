@@ -35,6 +35,10 @@ impl MultiplayerController {
                 self.set_mode(mode);
                 if local_peer_id != 0 {
                     self.local_peer_id = local_peer_id;
+                    crate::game_sync::peer_ops_state::set_active_leashes_hook_state(
+                        self.local_peer_id,
+                        &self.leash_table.snapshot(),
+                    );
                 }
                 log_info_host(
                     "mp",
@@ -147,6 +151,10 @@ impl MultiplayerController {
                     self.expecting_migration_resume && !expects_world_snapshot && host_epoch > 1;
                 self.expecting_migration_resume = false;
                 self.local_peer_id = local_peer_id;
+                crate::game_sync::peer_ops_state::set_active_leashes_hook_state(
+                    self.local_peer_id,
+                    &self.leash_table.snapshot(),
+                );
                 self.host_peer_id = host_peer_id;
                 self.host_epoch = host_epoch;
                 self.pending_migration = None;
@@ -305,6 +313,10 @@ impl MultiplayerController {
             } => {
                 self.set_mode(NetMode::Host);
                 self.local_peer_id = local_peer_id;
+                crate::game_sync::peer_ops_state::set_active_leashes_hook_state(
+                    self.local_peer_id,
+                    &self.leash_table.snapshot(),
+                );
                 self.host_peer_id = local_peer_id;
                 self.host_epoch = host_epoch;
                 self.pending_migration = None;
@@ -451,7 +463,6 @@ impl MultiplayerController {
                     }
                 }
                 set_peer_bound_arms(peer_id, false);
-                crate::game_sync::peer_ops_state::set_peer_has_collar(peer_id, false);
                 self.scene_bridge.unbind_remote_proxy(peer_id);
                 self.scene_bridge
                     .pending_entities_mut()
@@ -461,9 +472,6 @@ impl MultiplayerController {
                 self.last_remote_sit.remove(&peer_id);
                 if self.paired_remote_peer_id == Some(peer_id) {
                     self.paired_remote_peer_id = None;
-                }
-                if self.mode == NetMode::Host && self.timed_locks.remove_peer(peer_id) > 0 {
-                    self.broadcast_host_timed_locks();
                 }
                 let label = self
                     .peers
@@ -817,10 +825,6 @@ impl MultiplayerController {
                         data.peer_id,
                         (data.status_flags & character_status::BOUND_ARMS) != 0,
                     );
-                    crate::game_sync::peer_ops_state::set_peer_has_collar(
-                        data.peer_id,
-                        (data.status_flags & character_status::HAS_COLLAR) != 0,
-                    );
                     if Il2CppApi::get().is_some() {
                         let _ = unsafe {
                             self.scene_bridge
@@ -1054,13 +1058,7 @@ impl MultiplayerController {
                 target_peer_id,
                 command,
             } => {
-                if matches!(
-                    command,
-                    crate::protocol::DeviceControlKind::TimedLockSet { .. }
-                        | crate::protocol::DeviceControlKind::TimedLockCancel { .. }
-                ) {
-                    self.handle_host_timed_lock_command(actor_peer_id, target_peer_id, command);
-                } else if target_peer_id == self.local_peer_id {
+                if target_peer_id == self.local_peer_id {
                     self.apply_local_device_command(actor_peer_id, &command);
                 } else if matches!(
                     command,
@@ -1074,9 +1072,6 @@ impl MultiplayerController {
                             .apply_remote_device_command(target_peer_id, &command)
                     };
                 }
-            }
-            NetToGame::TimedLockStatusUpdated { locks } => {
-                self.visible_timed_locks = locks;
             }
             NetToGame::LeashStateChanged { leashes } => {
                 self.apply_authoritative_leashes(leashes);

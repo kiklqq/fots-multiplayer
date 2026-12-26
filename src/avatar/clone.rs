@@ -12,10 +12,15 @@ pub use crate::avatar::clone_guards::{
 };
 pub use crate::avatar::clone_traits::{
     mark_clone_contents_scene_independent, mark_item_scene_independent,
-    mark_item_scene_independent_raw, reset_cloned_model_traits_to_rested,
-    set_trait_rested_and_frozen, should_strip_cloned_dummy_item, CHARACTER_MODEL_RESTED_TRAITS,
-    OFFSET_CHARACTER_MODEL_ALLOW_CHANGING_SKIN_MATERIALS, OFFSET_TRAIT_FROZEN,
-    OFFSET_TRAIT_PREVIOUS_VALUE, OFFSET_TRAIT_VALUE, TYPE_MAGICA_MESH_CLOTH,
+    mark_item_scene_independent_raw, reset_clone_cloth_physics,
+    reset_cloned_model_traits_to_rested, set_trait_rested_and_frozen,
+    should_skip_standing_transform_write, should_strip_cloned_dummy_item,
+    CHARACTER_MODEL_RESTED_TRAITS, OFFSET_CHARACTER_MODEL_ALLOW_CHANGING_SKIN_MATERIALS,
+    OFFSET_PHYSICS_TEAM_TEAM_ID, OFFSET_PHYSICS_TEAM_UPDATE_MODE, OFFSET_TRAIT_FROZEN,
+    OFFSET_TRAIT_PREVIOUS_VALUE, OFFSET_TRAIT_VALUE, RVA_BASE_CLOTH_RESET_CLOTH,
+    RVA_MAGICA_CLOTH2_IS_VALID, RVA_MAGICA_CLOTH2_RESET_CLOTH, STANDING_TRANSFORM_POS_DEADZONE_M,
+    STANDING_TRANSFORM_ROT_DOT_MIN, STANDING_TRANSFORM_VEL_MAX_MPS, TEAM_UPDATE_MODE_NORMAL,
+    TYPE_MAGICA_BASE_CLOTH, TYPE_MAGICA_CLOTH2, TYPE_MAGICA_MESH_CLOTH,
 };
 
 use crate::avatar::clone_guards::{
@@ -932,6 +937,8 @@ pub(crate) unsafe fn configure_cloned_dummy(
         OFFSET_CHARACTER_HAS_PUPPET,
         u8::from(pm_enabled),
     );
+    // Align MagicaCloth V1 hair/breasts to `Normal` update mode + settle springs on spawn (`#511`).
+    let _ = reset_clone_cloth_physics(clone_root_go, local_char);
 
     log_info_host(
         "mp-avatar",

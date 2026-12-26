@@ -5,22 +5,19 @@
 //! Every Unity/Proto invocation goes strictly through `il2cpp_runtime_invoke`.
 
 use crate::avatar::is_unity_object_alive;
-use crate::game_sync::il2cpp_ops::get_component_game_object;
-use crate::game_sync::methods::{
-    CachedMethod, METHOD_RIGIDBODY_SET_IS_KINEMATIC, TYPE_SYSTEM_STRING,
-};
+use crate::game_sync::methods::{CachedMethod, TYPE_SYSTEM_STRING};
 use crate::game_sync::RawGuid;
 use crate::plugin::log_warn_host;
 use crate::protocol::PersistentGuid;
 use core::ffi::c_void;
 use core::mem::size_of;
 use fots_modloader_il2cpp::{
-    Il2CppApi, Il2CppArrayHeader, Il2CppObject, Il2CppString as RawIl2CppString, Vector3,
+    Il2CppApi, Il2CppArrayHeader, Il2CppObject, Il2CppString as RawIl2CppString,
 };
 use fots_modloader_sdk::generated::{offsets, rvas, types};
 pub(crate) use fots_modloader_sdk::il2cpp::invoke::CachedRvaMethod;
 use fots_modloader_sdk::il2cpp::{
-    read_field, resolve_class, write_value_field, Il2CppArray, Il2CppList, Il2CppString,
+    resolve_class, write_value_field, Il2CppArray, Il2CppList, Il2CppString,
 };
 use fots_modloader_sdk::unity::GameManager;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -53,6 +50,7 @@ pub const ARGS_RIGIDBODY_SET_ANGULAR_VELOCITY: i32 = 1;
 pub const ARGS_RIGIDBODY_MOVE_POSITION: i32 = 1;
 pub const ARGS_RIGIDBODY_MOVE_ROTATION: i32 = 1;
 pub const ARGS_RIGIDBODY_SET_COLLISION_DETECTION_MODE: i32 = 1;
+pub const ARGS_RIGIDBODY_SET_USE_GRAVITY: i32 = 1;
 /// `UnityEngine.CollisionDetectionMode.Continuous = 1` (`dump.cs`, `TypeDefIndex: 16817`).
 pub const COLLISION_DETECTION_MODE_CONTINUOUS: i32 = 1;
 pub const ARGS_ITEM_REMOVE_ATTACHMENT_AT: i32 = 1;
@@ -82,6 +80,8 @@ pub const RVA_BLEND_SHAPES_REBUILD: usize = 0x717D30;
 pub const RVA_ITEM_DROP_AT: usize = 0x7E16C0;
 /// Verified `UnityEngine.Rigidbody::set_collisionDetectionMode(CollisionDetectionMode)` (`dump.cs`, invoke-only).
 pub const RVA_RIGIDBODY_SET_COLLISION_DETECTION_MODE: usize = 0x2B9E880;
+/// Verified `UnityEngine.Rigidbody::set_useGravity(bool)` (`dump.cs`, non-ICF invoke-only, `#514`).
+pub const RVA_RIGIDBODY_SET_USE_GRAVITY: usize = 0x2B9ED90;
 
 pub(crate) static METHOD_ITEM_SET_OWNER: CachedMethod = CachedMethod::new(
     types::proto::ITEM,
@@ -260,6 +260,13 @@ pub(crate) static METHOD_RIGIDBODY_SET_COLLISION_DETECTION_MODE: CachedRvaMethod
         RVA_RIGIDBODY_SET_COLLISION_DETECTION_MODE,
         "UnityEngine.Rigidbody::set_collisionDetectionMode",
     );
+pub(crate) static METHOD_RIGIDBODY_SET_USE_GRAVITY: CachedRvaMethod = CachedRvaMethod::new(
+    types::unity_engine::RIGIDBODY,
+    b"set_useGravity\0",
+    ARGS_RIGIDBODY_SET_USE_GRAVITY,
+    RVA_RIGIDBODY_SET_USE_GRAVITY,
+    "UnityEngine.Rigidbody::set_useGravity",
+);
 pub(crate) static METHOD_ITEM_REMOVE_ATTACHMENT_AT: CachedRvaMethod = CachedRvaMethod::new(
     types::proto::ITEM,
     b"RemoveAttachmentAt\0",
@@ -357,64 +364,6 @@ pub unsafe fn stamp_canonical_guid(
         raw,
     );
     Ok(())
-}
-
-/// Freeze every `UnityEngine.Rigidbody` on a freshly spawned loose remote item (`Continuous`
-/// collision mode, zero linear/angular velocity, then `set_isKinematic(true)`) so spawner items
-/// hover cleanly in place on both Host and Client without falling through decks until picked up
-/// (`#480` + `#483`).
-///
-/// # Safety
-/// Must be called on the Unity main thread with a live `Proto.Item`.
-pub unsafe fn freeze_spawned_item_rigidbodies(item: *mut Il2CppObject) -> usize {
-    if !is_unity_object_alive(item) {
-        return 0;
-    }
-    let contained_in: *mut Il2CppObject =
-        read_field(item, offsets::proto::item::instance::CONTAINED_IN);
-    if !contained_in.is_null() {
-        return 0;
-    }
-    let mut rbs: Vec<*mut Il2CppObject> = Vec::new();
-    let root_rb: *mut Il2CppObject = read_field(item, offsets::proto::persistent::instance::RB);
-    if is_unity_object_alive(root_rb) {
-        rbs.push(root_rb);
-    }
-    if let Some(go) = get_component_game_object(item) {
-        for rb in fots_modloader_sdk::unity::GameObject::get_components_in_children(
-            go,
-            types::unity_engine::RIGIDBODY,
-            true,
-        ) {
-            if is_unity_object_alive(rb) && !rbs.contains(&rb) {
-                rbs.push(rb);
-            }
-        }
-    }
-    let mut frozen = 0usize;
-    for rb in rbs {
-        let mut mode = COLLISION_DETECTION_MODE_CONTINUOUS;
-        let mut mode_args: [*mut c_void; 1] = [(&mut mode as *mut i32).cast::<c_void>()];
-        let _ = METHOD_RIGIDBODY_SET_COLLISION_DETECTION_MODE.invoke_instance(rb, &mut mode_args);
-        let mut zero = Vector3 {
-            x: 0.0,
-            y: 0.0,
-            z: 0.0,
-        };
-        let mut v_args: [*mut c_void; 1] = [(&mut zero as *mut Vector3).cast::<c_void>()];
-        let _ = METHOD_RIGIDBODY_SET_VELOCITY.invoke_instance(rb, &mut v_args);
-        let mut w_args: [*mut c_void; 1] = [(&mut zero as *mut Vector3).cast::<c_void>()];
-        let _ = METHOD_RIGIDBODY_SET_ANGULAR_VELOCITY.invoke_instance(rb, &mut w_args);
-        let mut kinematic: u8 = 1;
-        let mut kin_args: [*mut c_void; 1] = [(&mut kinematic as *mut u8).cast::<c_void>()];
-        if METHOD_RIGIDBODY_SET_IS_KINEMATIC
-            .invoke_instance(rb, &mut kin_args)
-            .is_ok()
-        {
-            frozen += 1;
-        }
-    }
-    frozen
 }
 
 /// Read `UnityEngine.GameObject.get_scene().handle` (`0` for prefab assets not in any scene,

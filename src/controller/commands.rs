@@ -508,6 +508,168 @@ impl MultiplayerController {
             } => {
                 self.send_local_leash_action(target_peer_id, action);
             }
+            MpCommand::ResetAvatarPhysics => {
+                if Il2CppApi::get().is_some() {
+                    let count = unsafe { self.scene_bridge.avatars().reset_all_clone_physics() };
+                    self.push_log(
+                        LogKind::System,
+                        None,
+                        format!("Reset cloth/hair physics on {count} remote component(s)"),
+                    );
+                } else {
+                    self.push_log(LogKind::System, None, "Reset avatar physics requested");
+                }
+            }
+        }
+    }
+
+    /// Host-authoritative gravity preset application + immediate `Ch1` `GravitySync` broadcast (`#431` §1).
+    pub(crate) fn apply_and_broadcast_host_gravity(
+        &mut self,
+        label: &str,
+        gravity: crate::protocol::NetVec3,
+        change_speed: f32,
+    ) -> bool {
+        if self.mode != NetMode::Host {
+            self.push_log(
+                LogKind::System,
+                None,
+                "Only the Host can change ship gravity.",
+            );
+            return false;
+        }
+        if !self.in_playable_world {
+            self.push_log(
+                LogKind::System,
+                None,
+                "Enter the playable world before changing ship gravity.",
+            );
+            return false;
+        }
+        if Il2CppApi::get().is_some() {
+            let _ = unsafe { crate::game_sync::apply_gravity_request(gravity, Some(change_speed)) };
+        }
+        let state = crate::game_sync::GravityState {
+            gravity,
+            target_gravity: gravity,
+            change_speed,
+        };
+        self.last_broadcast_gravity = Some(state);
+        self.latest_host_gravity = Some(state);
+        if let Some(rt) = &self.runtime {
+            let _ = rt.send(GameToNet::BroadcastGravity {
+                gravity,
+                target_gravity: gravity,
+                change_speed,
+            });
+        }
+        let msg = format!("Gravity set to {label} ({:.2} m/s²)", gravity.y);
+        self.push_log(LogKind::System, None, msg.clone());
+        crate::plugin::push_chat_line_to_host(Some("System"), &msg);
+        true
+    }
+
+    /// Dispatch a local user-initiated Wave 2 Remote (Vibe/Shock) or Bio-Injector command.
+    pub(crate) fn send_local_device_control(
+        &mut self,
+        target_peer_id: u32,
+        command: crate::protocol::DeviceControlKind,
+    ) {
+        use crate::protocol::DeviceControlKind;
+        if self.mode == NetMode::Offline || target_peer_id == 0 {
+            return;
+        }
+        let target_name = if target_peer_id == self.local_peer_id {
+            self.profile.player_name.clone()
+        } else {
+            self.peer_display_name(target_peer_id)
+        };
+        match &command {
+            DeviceControlKind::Vibe(_) | DeviceControlKind::Shock(_) => {
+                self.emit_auto_rp_interaction(AutoRpInteraction::PressRemote);
+            }
+            DeviceControlKind::Inject(mode) => {
+                self.emit_auto_rp_interaction(AutoRpInteraction::InjectPeer {
+                    mode: *mode,
+                    target: &target_name,
+                });
+            }
+        }
+
+        let is_audible_device = matches!(
+            command,
+            DeviceControlKind::Vibe(_) | DeviceControlKind::Shock(_)
+        );
+        if target_peer_id == self.local_peer_id {
+            self.apply_local_device_command(self.local_peer_id, &command);
+            if !is_audible_device {
+                return;
+            }
+        } else if self.mode == NetMode::Host && is_audible_device && Il2CppApi::get().is_some() {
+            let _ = unsafe {
+                self.scene_bridge
+                    .avatars()
+                    .apply_remote_device_command(target_peer_id, &command)
+            };
+        }
+        if let Some(rt) = &self.runtime {
+            let _ = rt.send(GameToNet::SendPeerDeviceControl {
+                target_peer_id,
+                command,
+            });
+        }
+    }
+
+    /// Execute an incoming Vibe / Shock / Bio-Injector command on our real `localChar`.
+    pub(crate) fn apply_local_device_command(
+        &mut self,
+        actor_peer_id: u32,
+        command: &crate::protocol::DeviceControlKind,
+    ) {
+        use crate::protocol::DeviceControlKind;
+        let actor_name = if actor_peer_id == self.local_peer_id {
+            self.profile.player_name.clone()
+        } else {
+            self.peer_display_name(actor_peer_id)
+        };
+        let il2cpp_ready = Il2CppApi::get().is_some();
+        match *command {
+            DeviceControlKind::Vibe(vibe_cmd) => {
+                if il2cpp_ready {
+                    if let Some(lc) = unsafe { read_local_character() } {
+                        let _ = unsafe { crate::avatar::apply_local_vibe_command(lc, vibe_cmd) };
+                    }
+                }
+                self.push_log(
+                    LogKind::System,
+                    None,
+                    format!("{actor_name} triggered remote vibe ({vibe_cmd:?})"),
+                );
+            }
+            DeviceControlKind::Shock(shock_cmd) => {
+                if il2cpp_ready {
+                    if let Some(lc) = unsafe { read_local_character() } {
+                        let _ = unsafe { crate::avatar::apply_local_shock_command(lc, shock_cmd) };
+                    }
+                }
+                self.push_log(
+                    LogKind::System,
+                    None,
+                    format!("{actor_name} triggered remote shock ({shock_cmd:?})"),
+                );
+            }
+            DeviceControlKind::Inject(mode) => {
+                if il2cpp_ready {
+                    if let Some(lc) = unsafe { read_local_character() } {
+                        unsafe { crate::avatar::apply_local_injector_effect(lc, mode) };
+                    }
+                }
+                self.push_log(
+                    LogKind::System,
+                    None,
+                    format!("{actor_name} injected you with a {}", mode.label()),
+                );
+            }
         }
     }
 

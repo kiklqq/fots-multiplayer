@@ -2,7 +2,7 @@
 //! character vitals/traits/emotions/statuses, discrete body/facial expressions,
 //! skin splats, non-dialogue vocalizations, and spoken dialogue/bark reactions.
 
-use crate::protocol::{NetQuat, NetVec3, PeerId, PersistentGuid};
+use crate::protocol::{NetQuat, NetVec3, PeerId};
 use serde::{Deserialize, Serialize};
 
 /// Number of child humanoid bones replicated alongside `Hips` in [`PlayerRagdollPoseData`].
@@ -510,30 +510,10 @@ impl InjectorMode {
     }
 }
 
-/// Directed multiplayer scripted device / injector / timed-lock command (`Ch1`, `#448`).
+/// Directed multiplayer scripted device / bio-injector command (`Ch1`, `#448`).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub enum DeviceControlKind {
     Vibe(VibeCommand),
     Shock(ShockCommand),
     Inject(InjectorMode),
-    TimedLockSet {
-        item_guid: PersistentGuid,
-        item_label: String,
-        duration_secs: f32,
-        hidden: bool,
-    },
-    TimedLockCancel {
-        item_guid: PersistentGuid,
-    },
-}
-
-/// Active Host-authoritative timed lock broadcast entry (`Ch1`, `#448`).
-/// `remaining_secs` is `None` when masked for the target wearer on a `hidden == true` lock.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct TimedLockInfo {
-    pub item_guid: PersistentGuid,
-    pub target_peer_id: PeerId,
-    pub item_label: String,
-    pub remaining_secs: Option<f32>,
-    pub hidden: bool,
 }

@@ -1,27 +1,22 @@
 //! Players subtab, Host Gravity controls (`#431`), Remote Controller (Vibe/Shock), and
-//! Host-authoritative Timed Locks controls (`#448`).
+//! Co-Op Leash controls (`#455`/`#506`).
 
+use crate::controller::leash_table::DEFAULT_LEASH_LENGTH_M;
 use crate::game_sync::{
     DEFAULT_GRAVITY_CHANGE_SPEED, GRAVITY_PRESET_EARTH, GRAVITY_PRESET_SHIP, GRAVITY_PRESET_ZERO,
 };
 use crate::plugin::to_cstring;
 use crate::plugin::ui::{ui_button, ui_colored_label, ui_heading, ui_label};
 use crate::protocol::{
-    DeviceControlKind, LeashAnchor, LeashEntry, NetVec3, PeerActionKind, ShockCommand,
-    TimedLockInfo, VibeCommand,
+    DeviceControlKind, LeashAnchor, LeashEntry, NetVec3, PeerActionKind, ShockCommand, VibeCommand,
 };
-use crate::ui_state::{LockedPeerItemSnapshot, MpCommand, MpUiSnapshot, NetMode, PeerSnapshot};
+use crate::ui_state::{MpCommand, MpUiSnapshot, NetMode, PeerSnapshot};
 use core::ffi::c_void;
 use fots_modloader_abi::UiApi;
-use std::sync::atomic::{AtomicBool, Ordering};
 
-static TIMED_LOCK_HIDDEN_TOGGLE: AtomicBool = AtomicBool::new(false);
-
-fn format_countdown_mm_ss(secs: f32) -> String {
-    let total = secs.max(0.0).ceil() as u32;
-    let mins = total / 60;
-    let rem = total % 60;
-    format!("{mins:02}:{rem:02}")
+struct PeerRowCtx<'a> {
+    peer: &'a PeerSnapshot,
+    holding_leash: bool,
 }
 
 unsafe extern "C" fn draw_peer_row(ui: *mut c_void, api: *const UiApi, user_data: *mut c_void) {
@@ -29,7 +24,8 @@ unsafe extern "C" fn draw_peer_row(ui: *mut c_void, api: *const UiApi, user_data
         return;
     }
     let api = &*api;
-    let peer = &*(user_data as *const PeerSnapshot);
+    let ctx = &*(user_data as *const PeerRowCtx<'_>);
+    let peer = ctx.peer;
     let avatar_status = match &peer.bound_avatar_name {
         Some(bound) => format!("Avatar bound: {bound}"),
         None if peer.proxy_bound => format!("Avatar bound: {}", peer.preset),
@@ -42,6 +38,21 @@ unsafe extern "C" fn draw_peer_row(ui: *mut c_void, api: *const UiApi, user_data
     ui_label(ui, api, &summary);
     if ui_button(ui, api, "TP to") {
         crate::send_command(MpCommand::TeleportToPeer(peer.peer_id));
+    }
+    if ctx.holding_leash {
+        if ui_button(ui, api, "Unleash") {
+            crate::send_command(MpCommand::LeashAction {
+                target_peer_id: peer.peer_id,
+                action: PeerActionKind::LeashStop,
+            });
+        }
+    } else if ui_button(ui, api, "Leash") {
+        crate::send_command(MpCommand::LeashAction {
+            target_peer_id: peer.peer_id,
+            action: PeerActionKind::LeashStart {
+                max_length_m: DEFAULT_LEASH_LENGTH_M,
+            },
+        });
     }
 }
 
@@ -162,79 +173,6 @@ unsafe extern "C" fn draw_shock_row(ui: *mut c_void, api: *const UiApi, user_dat
     }
 }
 
-struct ActiveTimedLockRowCtx<'a> {
-    lock: &'a TimedLockInfo,
-    target_name: String,
-    can_cancel: bool,
-}
-
-unsafe extern "C" fn draw_active_timed_lock_row(
-    ui: *mut c_void,
-    api: *const UiApi,
-    user_data: *mut c_void,
-) {
-    if ui.is_null() || api.is_null() || user_data.is_null() {
-        return;
-    }
-    let api = &*api;
-    let ctx = &*(user_data as *const ActiveTimedLockRowCtx<'_>);
-    let timer_str = match ctx.lock.remaining_secs {
-        Some(rem) if ctx.lock.hidden => format!("{} [Hidden]", format_countdown_mm_ss(rem)),
-        Some(rem) => format_countdown_mm_ss(rem),
-        None => "[Hidden]".to_string(),
-    };
-    ui_colored_label(
-        ui,
-        api,
-        (245, 205, 120),
-        &format!("{} — {}: {timer_str}", ctx.target_name, ctx.lock.item_label),
-    );
-    if ctx.can_cancel && ui_button(ui, api, "Cancel") {
-        crate::send_command(MpCommand::SendDeviceControl {
-            target_peer_id: ctx.lock.target_peer_id,
-            command: DeviceControlKind::TimedLockCancel {
-                item_guid: ctx.lock.item_guid,
-            },
-        });
-    }
-}
-
-unsafe extern "C" fn draw_arm_timed_lock_row(
-    ui: *mut c_void,
-    api: *const UiApi,
-    user_data: *mut c_void,
-) {
-    if ui.is_null() || api.is_null() || user_data.is_null() {
-        return;
-    }
-    let api = &*api;
-    let item = &*(user_data as *const LockedPeerItemSnapshot);
-    ui_label(
-        ui,
-        api,
-        &format!("{} — {}:", item.target_name, item.item_label),
-    );
-    let hidden = TIMED_LOCK_HIDDEN_TOGGLE.load(Ordering::Relaxed);
-    for (lbl, secs) in [
-        ("1m", 60.0f32),
-        ("2m", 120.0),
-        ("5m", 300.0),
-        ("10m", 600.0),
-    ] {
-        if ui_button(ui, api, lbl) {
-            crate::send_command(MpCommand::SendDeviceControl {
-                target_peer_id: item.target_peer_id,
-                command: DeviceControlKind::TimedLockSet {
-                    item_guid: item.item_guid,
-                    item_label: item.item_label.clone(),
-                    duration_secs: secs,
-                    hidden,
-                },
-            });
-        }
-    }
-}
-
 struct LeashRowCtx<'a> {
     entry: &'a LeashEntry,
     wearer_name: String,
@@ -336,58 +274,6 @@ pub(crate) unsafe fn draw_players_subtab(ui: *mut c_void, api: &UiApi, snap: &Mp
         (api.separator)(ui);
     }
 
-    if snap.mode != NetMode::Offline
-        && (!snap.active_timed_locks.is_empty() || !snap.locked_peer_items.is_empty())
-    {
-        ui_heading(ui, api, "Timed Locks");
-        for lock in &snap.active_timed_locks {
-            let target_name = if lock.target_peer_id == snap.local_peer_id {
-                snap.local_name.clone()
-            } else {
-                snap.peers
-                    .iter()
-                    .find(|p| p.peer_id == lock.target_peer_id)
-                    .map(|p| p.name.clone())
-                    .unwrap_or_else(|| format!("Peer #{}", lock.target_peer_id))
-            };
-            let ctx = ActiveTimedLockRowCtx {
-                lock,
-                target_name,
-                can_cancel: !(lock.hidden && lock.target_peer_id == snap.local_peer_id),
-            };
-            (api.horizontal_begin)(
-                ui,
-                draw_active_timed_lock_row,
-                (&ctx as *const ActiveTimedLockRowCtx<'_>) as *mut c_void,
-            );
-        }
-        let unclocked: Vec<&LockedPeerItemSnapshot> = snap
-            .locked_peer_items
-            .iter()
-            .filter(|item| {
-                !snap
-                    .active_timed_locks
-                    .iter()
-                    .any(|l| l.item_guid == item.item_guid)
-            })
-            .collect();
-        if !unclocked.is_empty() {
-            let mut hidden_u8 = u8::from(TIMED_LOCK_HIDDEN_TOGGLE.load(Ordering::Relaxed));
-            let hidden_lbl = to_cstring("Hide countdown from wearer");
-            if (api.checkbox)(ui, hidden_lbl.as_ptr(), &mut hidden_u8 as *mut u8) != 0 {
-                TIMED_LOCK_HIDDEN_TOGGLE.store(hidden_u8 != 0, Ordering::Relaxed);
-            }
-            for item in unclocked {
-                (api.horizontal_begin)(
-                    ui,
-                    draw_arm_timed_lock_row,
-                    (item as *const LockedPeerItemSnapshot) as *mut c_void,
-                );
-            }
-        }
-        (api.separator)(ui);
-    }
-
     if snap.mode != NetMode::Offline && !snap.active_leashes.is_empty() {
         ui_heading(ui, api, "Co-Op Leashes");
         let name_of = |pid: u32| -> String {
@@ -426,11 +312,22 @@ pub(crate) unsafe fn draw_players_subtab(ui: *mut c_void, api: &UiApi, snap: &Mp
         ui_colored_label(ui, api, (160, 165, 175), "No remote peers connected.");
     } else {
         for peer in &snap.peers {
+            let holding_leash = snap.active_leashes.iter().any(|e| {
+                e.leashed_peer_id == peer.peer_id
+                    && e.anchor == LeashAnchor::Peer(snap.local_peer_id)
+            });
+            let ctx = PeerRowCtx {
+                peer,
+                holding_leash,
+            };
             (api.horizontal_begin)(
                 ui,
                 draw_peer_row,
-                (peer as *const PeerSnapshot) as *mut c_void,
+                (&ctx as *const PeerRowCtx<'_>) as *mut c_void,
             );
+        }
+        if snap.mode != NetMode::Offline && ui_button(ui, api, "Reset Physics") {
+            crate::send_command(MpCommand::ResetAvatarPhysics);
         }
     }
 

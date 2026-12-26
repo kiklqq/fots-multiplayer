@@ -216,9 +216,6 @@ impl MultiplayerController {
                         self.emit_auto_rp_interaction(action);
                     }
                 }
-                if !locked {
-                    self.on_host_item_unlocked_cancel_timed_lock(item_guid);
-                }
                 Some(GameToNet::ItemLockSync(ItemLockSyncData {
                     item_guid,
                     locked,
@@ -537,9 +534,6 @@ impl MultiplayerController {
             }
             NetToGame::ApplyItemLockSync(data) => {
                 self.shadow_ledger.record_item_lock(data.clone());
-                if !data.locked {
-                    self.on_host_item_unlocked_cancel_timed_lock(data.item_guid);
-                }
                 if self.is_self_echo(data.initiator_peer_id) {
                     return;
                 }

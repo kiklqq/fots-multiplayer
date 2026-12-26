@@ -3,7 +3,7 @@
 use crate::discovery::RoomSummary;
 use crate::protocol::{
     CharacterAppearance, DeviceControlKind, LeashEntry, NetVec3, OwnershipKind, PeerActionKind,
-    PersistentGuid, TimedLockInfo,
+    PersistentGuid,
 };
 use std::net::SocketAddr;
 
@@ -77,16 +77,18 @@ pub enum MpCommand {
     },
     /// Pair or unpair the handheld Remote Controller to a peer (`#448`).
     PairRemotePeer(Option<u32>),
-    /// Send a Wave 2 Vibe/Shock Remote, Bio-Injector, or Timed Lock command (`#448`).
+    /// Send a Wave 2 Vibe/Shock Remote or Bio-Injector command (`#448`).
     SendDeviceControl {
         target_peer_id: u32,
         command: DeviceControlKind,
     },
-    /// Issue a Co-Op Leash action from the F9 Players UI (`Tie Here`, `Take`, length, `Yank`, `Unleash`, `#455`).
+    /// Issue a Co-Op Leash action from the F9 Players UI (`Leash`, `Tie Here`, `Take`, length, `Yank`, `Unleash`, `#455`/`#506`).
     LeashAction {
         target_peer_id: u32,
         action: PeerActionKind,
     },
+    /// On-demand reset of `MagicaCloth.BaseCloth` hair/breasts physics on all remote avatar clones (`#511`).
+    ResetAvatarPhysics,
 }
 
 /// Categorization for recent chat and replication log entries.
@@ -108,15 +110,6 @@ pub struct LogEntry {
     pub kind: LogKind,
     pub sender: Option<String>,
     pub text: String,
-}
-
-/// Locked worn item on a connected peer eligible for a Host-authoritative timed lock (`#448`).
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct LockedPeerItemSnapshot {
-    pub item_guid: PersistentGuid,
-    pub target_peer_id: u32,
-    pub target_name: String,
-    pub item_label: String,
 }
 
 /// Read-only view of a connected peer for UI rendering.
@@ -198,10 +191,6 @@ pub struct MpUiSnapshot {
     pub paired_remote_peer_id: Option<u32>,
     /// Display name of the currently paired remote peer, if any (`#448`).
     pub paired_remote_peer_name: Option<String>,
-    /// Locked worn items on connected peers eligible for timed locks (`#448`).
-    pub locked_peer_items: Vec<LockedPeerItemSnapshot>,
-    /// Active Host-authoritative timed locks (masked for hidden locks targeting local peer, `#448`).
-    pub active_timed_locks: Vec<TimedLockInfo>,
     /// Active Host-authoritative co-op leashes (`#455`).
     pub active_leashes: Vec<LeashEntry>,
     pub peers: Vec<PeerSnapshot>,

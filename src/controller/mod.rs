@@ -11,12 +11,10 @@ mod tests;
 #[cfg(test)]
 mod tests_carry;
 mod tick;
-pub(crate) mod timed_locks;
 
 use self::leash_table::LeashTable;
 use self::relay_migration::{ActiveRelaySession, PendingHostMigration};
 use self::shadow_ledger::ShadowLedger;
-use self::timed_locks::TimedLockTable;
 use crate::autotest::AutotestDriver;
 use crate::avatar::{
     is_unity_object_alive, remove_local_carrier_attachment, resolve_character_carry_anchor,
@@ -41,7 +39,7 @@ use crate::profile::{
 };
 use crate::protocol::{
     CarryStyle, CharacterAppearance, CharacterSitState, CharacterVitalsData, HostTetherSnapshot,
-    HostWornItemSnapshot, NetQuat, NetVec3, PeerInfo, PersistentGuid, TimedLockInfo, HOST_PEER_ID,
+    HostWornItemSnapshot, NetQuat, NetVec3, PeerInfo, PersistentGuid, HOST_PEER_ID,
 };
 use crate::transport::{CarryTable, GameToNet, LooseItemSequenceFilter, NetRuntime};
 use crate::ui_state::{LogEntry, LogKind, MpUiSnapshot, NetMode, PacketCounters, PeerSnapshot};
@@ -209,9 +207,6 @@ pub struct MultiplayerController {
     pub(crate) leash_table: LeashTable,
     pub(crate) holding_remote_controller: bool,
     pub(crate) paired_remote_peer_id: Option<u32>,
-    pub(crate) timed_locks: TimedLockTable,
-    pub(crate) timed_lock_broadcast_accum_secs: f32,
-    pub(crate) visible_timed_locks: Vec<TimedLockInfo>,
     pub(crate) peers: BTreeMap<u32, RemotePeerState>,
     pub(crate) counters: PacketCounters,
     pub(crate) log: VecDeque<LogEntry>,
@@ -317,9 +312,6 @@ impl MultiplayerController {
             leash_table: LeashTable::new(),
             holding_remote_controller: false,
             paired_remote_peer_id: None,
-            timed_locks: TimedLockTable::new(),
-            timed_lock_broadcast_accum_secs: 0.0,
-            visible_timed_locks: Vec::new(),
             peers: BTreeMap::new(),
             counters: PacketCounters::default(),
             log: VecDeque::with_capacity(MAX_UI_LOG_ENTRIES),
@@ -638,9 +630,6 @@ impl MultiplayerController {
         crate::avatar::clear_local_injector_effects();
         self.holding_remote_controller = false;
         self.paired_remote_peer_id = None;
-        self.timed_locks.clear();
-        self.timed_lock_broadcast_accum_secs = 0.0;
-        self.visible_timed_locks.clear();
         self.tracked_loose_items.clear();
         self.loose_item_out_seq.clear();
         self.loose_item_seq_filter.clear();
@@ -778,9 +767,6 @@ impl MultiplayerController {
         }
         crate::avatar::clear_local_injector_effects();
         self.holding_remote_controller = false;
-        self.timed_locks.clear();
-        self.timed_lock_broadcast_accum_secs = 0.0;
-        self.visible_timed_locks.clear();
         self.presets_enumerated_in_world = false;
         self.local_preset_applied_in_world = false;
         if self.awaiting_snapshot_load_finish {
@@ -794,6 +780,12 @@ impl MultiplayerController {
         self.door_sync_guard.clear();
         self.clear_all_carry_state(il2cpp_ready && cur_local_char_ptr != 0);
         clear_all_peer_bound_arms();
+        if self.local_peer_id != 0 {
+            crate::game_sync::peer_ops_state::set_active_leashes_hook_state(
+                self.local_peer_id,
+                &[],
+            );
+        }
         self.tracked_loose_items.clear();
         self.loose_item_out_seq.clear();
         self.loose_item_seq_filter.clear();
@@ -1094,12 +1086,6 @@ impl MultiplayerController {
         let paired_remote_peer_name = self
             .paired_remote_peer_id
             .map(|pid| self.peer_display_name(pid));
-        let locked_peer_items = self.collect_locked_peer_items();
-        let active_timed_locks = if self.mode == NetMode::Host {
-            self.timed_locks.snapshot_for_viewer(self.local_peer_id)
-        } else {
-            self.visible_timed_locks.clone()
-        };
         let active_leashes = self.leash_table.snapshot();
         let peers = self
             .peers
@@ -1155,8 +1141,6 @@ impl MultiplayerController {
             holding_remote_controller: self.holding_remote_controller,
             paired_remote_peer_id: self.paired_remote_peer_id,
             paired_remote_peer_name,
-            locked_peer_items,
-            active_timed_locks,
             active_leashes,
             peers,
             recent_log: self.log.iter().cloned().collect(),

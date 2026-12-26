@@ -963,7 +963,6 @@ pub enum AutoRpInteraction<'a> {
     StrikeWithItem { item: &'a str, target: &'a str },
     InjectPeer { mode: InjectorMode, target: &'a str },
     PressRemote,
-    ArmTimedLock { item: &'a str, target: &'a str },
     LeashClip { target: &'a str },
     LeashUnclip { target: &'a str },
     LeashYank { target: &'a str },
@@ -1120,13 +1119,6 @@ pub fn format_auto_rp_action(actor: &str, action: AutoRpInteraction<'_>) -> Stri
         }
         AutoRpInteraction::PressRemote => {
             format!("* {actor_clean} presses a button on the remote.")
-        }
-        AutoRpInteraction::ArmTimedLock { item, target } => {
-            let item_name = clean_rp_item_display_name(item);
-            format!(
-                "* {actor_clean} sets a timed lock on {}'s {item_name}.",
-                clean_target(target)
-            )
         }
         AutoRpInteraction::LeashClip { target } => {
             format!(

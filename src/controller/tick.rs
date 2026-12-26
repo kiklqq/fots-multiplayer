@@ -601,11 +601,6 @@ impl MultiplayerController {
             }
         }
 
-        // 6d. Host-authoritative timed-lock countdown tick + 1 Hz status broadcast (`#448`).
-        if self.mode == NetMode::Host && self.in_playable_world {
-            self.tick_host_timed_locks(clamped_dt);
-        }
-
         // 7. Auto-clone independent remote dummy avatars & apply interpolated poses.
         // Update live local-carrier anchor BEFORE section 7 pose apply so `carried_clone` has
         // zero 1-frame lag behind `localChar`'s shoulder/front handle while walking (`#347`).

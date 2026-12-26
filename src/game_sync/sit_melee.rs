@@ -17,7 +17,7 @@ use crate::game_sync::items::{find_item_component, read_canonical_prefab_name};
 use crate::game_sync::peer_ops_state::{
     can_leash_remote_peer, can_take_leash_on_clone, can_tie_leash_on_clone,
     can_unleash_remote_peer, can_yank_remote_peer, clamp_world_tie_pos, hook_leash_for_peer,
-    hook_local_peer_id, is_peer_wearing_collar, local_held_leash_target_peer,
+    hook_local_peer_id, local_held_leash_target_peer,
 };
 use crate::game_sync::{
     get_component_transform, get_transform_position, read_local_character, LocalGameEvent,
@@ -124,13 +124,9 @@ pub unsafe fn can_execute_wave2_peer_op(
         MP_CMD_INJECT_SEDATIVE | MP_CMD_INJECT_STIMULANT | MP_CMD_INJECT_APHRODISIAC => {
             local_mode == 0 && find_held_bio_injector(local_char).is_some()
         }
-        MP_CMD_LEASH => can_leash_remote_peer(
-            local_mode,
-            local_pid,
-            target_peer_id,
-            is_peer_wearing_collar(target_peer_id),
-            existing_leash,
-        ),
+        MP_CMD_LEASH => {
+            can_leash_remote_peer(local_mode, local_pid, target_peer_id, existing_leash)
+        }
         MP_CMD_UNLEASH => can_unleash_remote_peer(local_pid, existing_leash),
         MP_CMD_YANK_LEASH => can_yank_remote_peer(local_mode, local_pid, existing_leash),
         MP_CMD_TIE_LEASH_HERE => can_tie_leash_on_clone(local_mode, local_pid, existing_leash),

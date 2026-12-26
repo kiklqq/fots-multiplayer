@@ -584,39 +584,6 @@ fn postcard_roundtrip_all_packet_variants() {
         ),
         (
             Channel::ReliableOrdered,
-            Packet::PeerDeviceControl {
-                actor_peer_id: 1,
-                target_peer_id: 2,
-                command: DeviceControlKind::TimedLockSet {
-                    item_guid: guid,
-                    item_label: "Armbinder".to_string(),
-                    duration_secs: 120.0,
-                    hidden: true,
-                },
-            },
-        ),
-        (
-            Channel::ReliableOrdered,
-            Packet::PeerDeviceControl {
-                actor_peer_id: 1,
-                target_peer_id: 2,
-                command: DeviceControlKind::TimedLockCancel { item_guid: guid },
-            },
-        ),
-        (
-            Channel::ReliableOrdered,
-            Packet::TimedLockStatus {
-                locks: vec![TimedLockInfo {
-                    item_guid: guid,
-                    target_peer_id: 2,
-                    item_label: "Armbinder".to_string(),
-                    remaining_secs: Some(95.5),
-                    hidden: false,
-                }],
-            },
-        ),
-        (
-            Channel::ReliableOrdered,
             Packet::PeerAction {
                 actor_peer_id: 1,
                 target_peer_id: 2,
@@ -961,7 +928,7 @@ fn sanitize_client_snapshot_neutralizes_and_extracts_host_tethers_only() {
 
 #[test]
 fn character_vitals_quantization_delta_gating_and_status_edge() {
-    assert_eq!(PROTOCOL_VERSION, 10);
+    assert_eq!(PROTOCOL_VERSION, 11);
     assert_eq!(character_status::HAS_COLLAR, 1 << 11);
     assert_eq!(character_attitude::SUBMISSIVE, 100);
     assert_eq!(character_attitude::CASUAL, 200);

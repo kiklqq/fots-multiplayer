@@ -732,9 +732,6 @@ fn handle_client_packet(
                 command,
             });
         }
-        Packet::TimedLockStatus { locks } => {
-            let _ = from_net_tx.send(NetToGame::TimedLockStatusUpdated { locks });
-        }
         Packet::LeashState { leashes } => {
             let _ = from_net_tx.send(NetToGame::LeashStateChanged { leashes });
         }

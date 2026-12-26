@@ -8,7 +8,12 @@ use crate::avatar::clone::{
     OFFSET_CHARACTER_BASE_ANIMATOR_LAYER_INDEX, OFFSET_CHARACTER_CACHED_STANDING_SPEED_MULTIPLIERS,
     OFFSET_CHARACTER_CLICKABLES, OFFSET_CHARACTER_RAGDOLL_ANIMATOR_LAYER_INDEX,
 };
-use crate::avatar::clone_traits::reset_cloned_model_traits_to_rested;
+use crate::avatar::clone_traits::{
+    apply_clone_root_transform, reset_clone_cloth_physics, reset_cloned_model_traits_to_rested,
+};
+pub use crate::avatar::clone_traits::{
+    compute_right_offset_spawn, quat_yaw_radians, rotate_vec_by_quat, wrap_angle_pi,
+};
 use crate::avatar::expressions::{RemoteExpressionPlayer, RVA_ANIMATOR_SET_LAYER_WEIGHT};
 use crate::avatar::head_look::{
     deactivate_clone_head_look, drive_clone_head_look, ensure_clone_animator_normal_update_mode,
@@ -36,7 +41,6 @@ use crate::plugin::log_warn_host;
 use crate::protocol::{character_status, NetQuat, NetVec3};
 use crate::suppress::{SuppressCategory, SuppressGuard};
 use core::cell::Cell;
-use core::f32::consts::PI;
 use core::ffi::c_void;
 use fots_modloader_il2cpp::{Il2CppApi, Il2CppObject, Quaternion, Vector3};
 use fots_modloader_sdk::generated::{offsets, types};
@@ -630,52 +634,6 @@ fn ema_step(cur: f32, target: f32, alpha: f32) -> f32 {
     }
 }
 
-/// Rotate vector `v` by unit quaternion `q` (`q * (v, 0) * q^-1`).
-#[inline]
-pub fn rotate_vec_by_quat(q: NetQuat, v: NetVec3) -> NetVec3 {
-    let q = q.normalized();
-    let tx = 2.0 * (q.y * v.z - q.z * v.y);
-    let ty = 2.0 * (q.z * v.x - q.x * v.z);
-    let tz = 2.0 * (q.x * v.y - q.y * v.x);
-    NetVec3::new(
-        v.x + q.w * tx + (q.y * tz - q.z * ty),
-        v.y + q.w * ty + (q.z * tx - q.x * tz),
-        v.z + q.w * tz + (q.x * ty - q.y * tx),
-    )
-}
-
-/// Compute a spawn position offset to the right of `host_pos` by `distance` meters (`host_pos + right * distance`).
-#[inline]
-pub fn compute_right_offset_spawn(host_pos: NetVec3, host_rot: NetQuat, distance: f32) -> NetVec3 {
-    let right = rotate_vec_by_quat(host_rot, NetVec3::new(1.0, 0.0, 0.0));
-    NetVec3::new(
-        host_pos.x + right.x * distance,
-        host_pos.y + right.y * distance,
-        host_pos.z + right.z * distance,
-    )
-}
-
-/// Extract Unity Y-up left-handed heading yaw in radians `[-pi, pi]` from a quaternion.
-#[inline]
-pub fn quat_yaw_radians(q: NetQuat) -> f32 {
-    let q = q.normalized();
-    let fwd_x = 2.0 * (q.x * q.z + q.w * q.y);
-    let fwd_z = 1.0 - 2.0 * (q.x * q.x + q.y * q.y);
-    fwd_x.atan2(fwd_z)
-}
-
-/// Wrap an angle in radians into `[-pi, pi]`.
-#[inline]
-pub fn wrap_angle_pi(mut angle: f32) -> f32 {
-    while angle > PI {
-        angle -= 2.0 * PI;
-    }
-    while angle < -PI {
-        angle += 2.0 * PI;
-    }
-    angle
-}
-
 /// Convert world velocity & rotation into character-local walk/strafe/turn inputs for `Character::UpdateAnimator`.
 pub fn compute_local_animator_input(
     world_vel: NetVec3,
@@ -820,11 +778,15 @@ pub(crate) unsafe fn drive_dummy_pose(
         force_teleport,
     );
 
-    if let Some(tf) = Component::transform(clone_char) {
-        let _guard = SuppressGuard::enter(SuppressCategory::Transforms);
-        let _ = Transform::set_position(tf, effective_pos.into());
-        let _ = Transform::set_rotation(tf, pose.rot.normalized().into());
-    }
+    apply_clone_root_transform(
+        clone_char,
+        effective_pos,
+        pose.rot,
+        pose.control_mode,
+        force_teleport,
+        pose.anim_horiz_mag,
+        pose.vel,
+    );
 
     let local_char = read_local_character().unwrap_or(core::ptr::null_mut());
     if !local_char.is_null() && clone_char == local_char {
@@ -875,6 +837,12 @@ pub(crate) unsafe fn drive_dummy_pose(
                 u8::from(standing),
             );
             let _ = Behaviour::set_enabled(clone_posture, standing);
+        }
+    }
+
+    if needs_pm_snap || mode_changed {
+        if let Some(go) = Component::game_object(clone_char) {
+            let _ = reset_clone_cloth_physics(go, local_char);
         }
     }
 

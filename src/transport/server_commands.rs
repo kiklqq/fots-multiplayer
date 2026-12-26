@@ -244,7 +244,6 @@ pub(crate) fn handle_host_command(cmd: GameToNet, ctx: &mut HostCommandContext<'
             ctx.entity_ledger.clear();
             ctx.carry_table.clear();
             ctx.vitals_state.latest_sit.clear();
-            ctx.vitals_state.latest_timed_locks.clear();
             ctx.vitals_state.leash_table.clear();
             if ctx.peers.is_empty() {
                 ctx.loading_barrier.clear();
@@ -746,11 +745,6 @@ pub(crate) fn handle_host_command(cmd: GameToNet, ctx: &mut HostCommandContext<'
             target_peer_id,
             command,
         } => {
-            let is_timed_lock = matches!(
-                command,
-                crate::protocol::DeviceControlKind::TimedLockSet { .. }
-                    | crate::protocol::DeviceControlKind::TimedLockCancel { .. }
-            );
             let is_audible_device = matches!(
                 command,
                 crate::protocol::DeviceControlKind::Vibe(_)
@@ -770,7 +764,7 @@ pub(crate) fn handle_host_command(cmd: GameToNet, ctx: &mut HostCommandContext<'
                     },
                     ctx.counters,
                 );
-            } else if is_timed_lock || target_peer_id == ctx.host_peer_id {
+            } else if target_peer_id == ctx.host_peer_id {
                 let _ = ctx.from_net_tx.send(NetToGame::ApplyPeerDeviceControl {
                     actor_peer_id: ctx.host_peer_id,
                     target_peer_id,
@@ -786,20 +780,6 @@ pub(crate) fn handle_host_command(cmd: GameToNet, ctx: &mut HostCommandContext<'
                         target_peer_id,
                         command,
                     },
-                    ctx.counters,
-                );
-            }
-        }
-        GameToNet::BroadcastTimedLocks { locks } => {
-            ctx.vitals_state.latest_timed_locks = locks.clone();
-            for (&pid, entry) in ctx.peers.iter() {
-                let masked =
-                    crate::controller::timed_locks::mask_timed_locks_for_viewer(&locks, pid);
-                server_send_pkt(
-                    ctx.server,
-                    entry.client_id,
-                    Channel::ReliableOrdered,
-                    &Packet::TimedLockStatus { locks: masked },
                     ctx.counters,
                 );
             }

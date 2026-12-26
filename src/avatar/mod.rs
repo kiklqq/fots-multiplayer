@@ -66,25 +66,29 @@ pub use clone::{
     destroy_cloned_root_go, find_lowest_common_ancestor, is_stray_leash_handle_name,
     mark_clone_contents_scene_independent, mark_item_scene_independent,
     mark_item_scene_independent_raw, neutralize_brain_slots, neutralize_guid_component,
-    reset_cloned_model_traits_to_rested, restore_brain_slots, restore_guid_component,
-    set_trait_rested_and_frozen, should_strip_cloned_dummy_item,
-    verify_and_activate_clone_clickables, LocalCharCloneGuard, SavedBrainSlots, SavedGuidComponent,
-    CHARACTER_ANIMATOR_LAYER_OFFSETS, CHARACTER_CONTROL_MODE_ANIMATED,
-    CHARACTER_MODEL_RESTED_TRAITS, OFFSET_BLEND_SHAPES_CHARACTER, OFFSET_BLEND_SHAPES_SMR_BODY,
-    OFFSET_BLEND_SHAPES_WRAPPERS, OFFSET_BRAIN_SLOTS, OFFSET_CHARACTER_BASE_ANIMATOR_LAYER_INDEX,
-    OFFSET_CHARACTER_CACHED_CROUCH_SPEED_MULTIPLIERS,
+    reset_clone_cloth_physics, reset_cloned_model_traits_to_rested, restore_brain_slots,
+    restore_guid_component, set_trait_rested_and_frozen, should_skip_standing_transform_write,
+    should_strip_cloned_dummy_item, verify_and_activate_clone_clickables, LocalCharCloneGuard,
+    SavedBrainSlots, SavedGuidComponent, CHARACTER_ANIMATOR_LAYER_OFFSETS,
+    CHARACTER_CONTROL_MODE_ANIMATED, CHARACTER_MODEL_RESTED_TRAITS, OFFSET_BLEND_SHAPES_CHARACTER,
+    OFFSET_BLEND_SHAPES_SMR_BODY, OFFSET_BLEND_SHAPES_WRAPPERS, OFFSET_BRAIN_SLOTS,
+    OFFSET_CHARACTER_BASE_ANIMATOR_LAYER_INDEX, OFFSET_CHARACTER_CACHED_CROUCH_SPEED_MULTIPLIERS,
     OFFSET_CHARACTER_CACHED_PRONE_SPEED_MULTIPLIERS,
     OFFSET_CHARACTER_CACHED_STANDING_SPEED_MULTIPLIERS, OFFSET_CHARACTER_CLICKABLES,
     OFFSET_CHARACTER_HAS_MODEL, OFFSET_CHARACTER_HAS_PUPPET, OFFSET_CHARACTER_HAS_RAGDOLL,
     OFFSET_CHARACTER_INITIALIZED, OFFSET_CHARACTER_MODEL_ALLOW_CHANGING_SKIN_MATERIALS,
     OFFSET_CHARACTER_RAGDOLL_ANIMATOR_LAYER_INDEX, OFFSET_GUID_COMPONENT_GUID,
-    OFFSET_GUID_COMPONENT_SERIALIZED_GUID, OFFSET_LIST_SIZE, OFFSET_REFERENCE_CHARACTER_CHAR,
-    OFFSET_TRAIT_FROZEN, OFFSET_TRAIT_PREVIOUS_VALUE, OFFSET_TRAIT_VALUE,
+    OFFSET_GUID_COMPONENT_SERIALIZED_GUID, OFFSET_LIST_SIZE, OFFSET_PHYSICS_TEAM_TEAM_ID,
+    OFFSET_PHYSICS_TEAM_UPDATE_MODE, OFFSET_REFERENCE_CHARACTER_CHAR, OFFSET_TRAIT_FROZEN,
+    OFFSET_TRAIT_PREVIOUS_VALUE, OFFSET_TRAIT_VALUE, RVA_BASE_CLOTH_RESET_CLOTH,
     RVA_BEHAVIOR_DISABLE_BEHAVIOR, RVA_BLEND_SHAPES_REBUILD, RVA_BRAIN_SET_UPDATE_MODE,
     RVA_BRAIN_SHUTDOWN, RVA_CHARACTER_CACHE_ANIMATED_HIP,
     RVA_CHARACTER_RECALCULATE_CACHED_SPEED_MULTIPLIERS, RVA_CHARACTER_SET_DEFAULT_AOC,
-    RVA_GAME_OBJECT_GET_COMPONENTS_INTERNAL, RVA_TRANSFORM_SET_PARENT, TYPE_GROVE_BRAIN,
-    TYPE_GUID_COMPONENT, TYPE_MAGICA_MESH_CLOTH, TYPE_REFERENCE_CHARACTER,
+    RVA_GAME_OBJECT_GET_COMPONENTS_INTERNAL, RVA_MAGICA_CLOTH2_IS_VALID,
+    RVA_MAGICA_CLOTH2_RESET_CLOTH, RVA_TRANSFORM_SET_PARENT, STANDING_TRANSFORM_POS_DEADZONE_M,
+    STANDING_TRANSFORM_ROT_DOT_MIN, STANDING_TRANSFORM_VEL_MAX_MPS, TEAM_UPDATE_MODE_NORMAL,
+    TYPE_GROVE_BRAIN, TYPE_GUID_COMPONENT, TYPE_MAGICA_BASE_CLOTH, TYPE_MAGICA_CLOTH2,
+    TYPE_MAGICA_MESH_CLOTH, TYPE_REFERENCE_CHARACTER,
 };
 pub use crop_hit::{
     apply_local_melee_hit_reaction, compute_post_melee_hit_comfort, find_held_melee_weapon,
@@ -1077,9 +1081,30 @@ impl RemoteAvatarRegistry {
             if is_unity_object_alive(ptr) && ptr != local_char {
                 let _ = mark_item_scene_independent_raw(ptr);
                 marked += mark_clone_contents_scene_independent(ptr, local_char);
+                let _ = reset_clone_cloth_physics(slot.root_go_ptr(), local_char);
             }
         }
         marked
+    }
+
+    /// Reset MagicaCloth V1/V2 hair & breast springs on all bound remote clones (`#511`).
+    ///
+    /// # Safety
+    /// Must be called on the Unity main thread.
+    pub unsafe fn reset_all_clone_physics(&self) -> usize {
+        let local_char = read_local_character().unwrap_or(core::ptr::null_mut());
+        let mut reset = 0usize;
+        for slot in self.bound.values() {
+            let root_go = slot.root_go_ptr();
+            if is_unity_object_alive(root_go) {
+                reset += reset_clone_cloth_physics(root_go, local_char);
+            } else if let Some(go) =
+                fots_modloader_sdk::unity::Component::game_object(slot.char_ptr())
+            {
+                reset += reset_clone_cloth_physics(go, local_char);
+            }
+        }
+        reset
     }
 
     /// Mute or unmute voice/breathing `AudioSource`s on all currently bound remote clones (`#414`).

@@ -551,13 +551,6 @@ fn auto_rp_peer_interactions_clean_item_names_and_format_emote_lines() {
             "* Alice presses a button on the remote.",
         ),
         (
-            AutoRpInteraction::ArmTimedLock {
-                item: "LeatherArmbinder(Clone)",
-                target: "Kate",
-            },
-            "* Alice sets a timed lock on Kate's Leather Armbinder.",
-        ),
-        (
             AutoRpInteraction::LeashClip { target: "Kate" },
             "* Alice clips a leash onto Kate's collar.",
         ),

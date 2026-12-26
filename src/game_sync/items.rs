@@ -15,23 +15,25 @@ pub use crate::game_sync::items_prefab::{
     resolve_live_drop_pose, resolve_live_spawn_state, LiveSpawnState,
 };
 use crate::game_sync::items_prefab::{find_item_template_by_prefab, read_item_prefab_field};
-use crate::game_sync::methods::{CachedMethod, METHOD_GAME_OBJECT_GET_COMPONENT};
+use crate::game_sync::methods::{
+    CachedMethod, METHOD_GAME_OBJECT_GET_COMPONENT, METHOD_RIGIDBODY_SET_IS_KINEMATIC,
+};
 use crate::game_sync::methods_items::{
-    build_managed_string_array, freeze_spawned_item_rigidbodies, game_object_scene_handle,
-    lookup_actor_by_guid, stamp_canonical_guid, COLLISION_DETECTION_MODE_CONTINUOUS,
-    METHOD_BLEND_SHAPES_REBUILD, METHOD_CHARACTER_REFRESH_POSTURES,
-    METHOD_CHARACTER_SET_CURRENT_RESTRAINT, METHOD_GAME_MANAGER_INSTANTIATE_ITEM,
-    METHOD_GAME_MANAGER_INSTANTIATE_ITEM_GO, METHOD_GAME_MANAGER_INSTANTIATE_PERSISTENT,
-    METHOD_GAME_MANAGER_INSTANTIATE_PREFAB, METHOD_ITEM_COPY, METHOD_ITEM_DROP_AT,
-    METHOD_ITEM_IS_CHARACTER, METHOD_ITEM_LOCK_LOCK, METHOD_ITEM_RECALCULATE_IK_TARGETS,
-    METHOD_ITEM_RECALCULATE_PHYSIC_CONSTRAINTS, METHOD_ITEM_REMOVE_ATTACHMENT_AT,
-    METHOD_ITEM_RESET_BODY_OVERRIDE_LAYERS_WEIGHTS, METHOD_ITEM_RESET_PHYSIC_CONSTRAINTS,
-    METHOD_ITEM_RESTRAINT_SET_SECURITY, METHOD_ITEM_SET_OWNER, METHOD_ITEM_SET_QUANTITY,
-    METHOD_ITEM_UPDATE_BODY_OVERRIDE_LAYER_WEIGHT, METHOD_ITEM_UPDATE_BODY_OVERRIDE_REFS,
-    METHOD_PERSISTENT_DO_DESTROY, METHOD_RIGIDBODY_GET_ANGULAR_VELOCITY,
-    METHOD_RIGIDBODY_IS_SLEEPING, METHOD_RIGIDBODY_MOVE_POSITION, METHOD_RIGIDBODY_MOVE_ROTATION,
+    build_managed_string_array, game_object_scene_handle, lookup_actor_by_guid,
+    stamp_canonical_guid, COLLISION_DETECTION_MODE_CONTINUOUS, METHOD_BLEND_SHAPES_REBUILD,
+    METHOD_CHARACTER_REFRESH_POSTURES, METHOD_CHARACTER_SET_CURRENT_RESTRAINT,
+    METHOD_GAME_MANAGER_INSTANTIATE_ITEM, METHOD_GAME_MANAGER_INSTANTIATE_ITEM_GO,
+    METHOD_GAME_MANAGER_INSTANTIATE_PERSISTENT, METHOD_GAME_MANAGER_INSTANTIATE_PREFAB,
+    METHOD_ITEM_COPY, METHOD_ITEM_DROP_AT, METHOD_ITEM_IS_CHARACTER, METHOD_ITEM_LOCK_LOCK,
+    METHOD_ITEM_RECALCULATE_IK_TARGETS, METHOD_ITEM_RECALCULATE_PHYSIC_CONSTRAINTS,
+    METHOD_ITEM_REMOVE_ATTACHMENT_AT, METHOD_ITEM_RESET_BODY_OVERRIDE_LAYERS_WEIGHTS,
+    METHOD_ITEM_RESET_PHYSIC_CONSTRAINTS, METHOD_ITEM_RESTRAINT_SET_SECURITY,
+    METHOD_ITEM_SET_OWNER, METHOD_ITEM_SET_QUANTITY, METHOD_ITEM_UPDATE_BODY_OVERRIDE_LAYER_WEIGHT,
+    METHOD_ITEM_UPDATE_BODY_OVERRIDE_REFS, METHOD_PERSISTENT_DO_DESTROY,
+    METHOD_RIGIDBODY_GET_ANGULAR_VELOCITY, METHOD_RIGIDBODY_IS_SLEEPING,
+    METHOD_RIGIDBODY_MOVE_POSITION, METHOD_RIGIDBODY_MOVE_ROTATION,
     METHOD_RIGIDBODY_SET_ANGULAR_VELOCITY, METHOD_RIGIDBODY_SET_COLLISION_DETECTION_MODE,
-    METHOD_RIGIDBODY_SET_VELOCITY, METHOD_RIGIDBODY_SLEEP,
+    METHOD_RIGIDBODY_SET_USE_GRAVITY, METHOD_RIGIDBODY_SET_VELOCITY, METHOD_RIGIDBODY_SLEEP,
 };
 use crate::game_sync::{RawGuid, SceneSyncBridge};
 use crate::plugin::log_warn_host;
@@ -695,8 +697,10 @@ pub(crate) unsafe fn find_item_component(
     is_unity_object_alive(comp).then_some(comp)
 }
 
-/// Set `CollisionDetectionMode.Continuous (1)` and zero linear/angular velocity on a dropped or
-/// freshly spawned loose item's `Rigidbody` so thin collars never tunnel through ship decks (`#431` §2).
+/// Restore normal dynamic physics (`isKinematic = false`, `useGravity = true`), set
+/// `CollisionDetectionMode.Continuous (1)`, and zero linear/angular velocity on every `Rigidbody`
+/// of a dropped loose item so previously frozen spawner items always regain gravity and never
+/// tunnel through ship decks (`#431` §2 / `#514`).
 ///
 /// # Safety
 /// Must be called on the Unity main thread with a live `Proto.Item` / `Proto.Persistent`.
@@ -704,26 +708,45 @@ pub unsafe fn stabilize_loose_item_rigidbody(item: *mut Il2CppObject) -> bool {
     if !is_unity_object_alive(item) {
         return false;
     }
-    let mut rb: *mut Il2CppObject = read_field(item, offsets::proto::persistent::instance::RB);
-    if !is_unity_object_alive(rb) {
-        rb = find_item_component(item, types::unity_engine::RIGIDBODY)
-            .unwrap_or(core::ptr::null_mut());
+    let mut rbs: Vec<*mut Il2CppObject> = Vec::new();
+    let root_rb: *mut Il2CppObject = read_field(item, offsets::proto::persistent::instance::RB);
+    if is_unity_object_alive(root_rb) {
+        rbs.push(root_rb);
     }
-    if !is_unity_object_alive(rb) {
+    if let Some(go) = get_component_game_object(item) {
+        for rb in fots_modloader_sdk::unity::GameObject::get_components_in_children(
+            go,
+            types::unity_engine::RIGIDBODY,
+            true,
+        ) {
+            if is_unity_object_alive(rb) && !rbs.contains(&rb) {
+                rbs.push(rb);
+            }
+        }
+    }
+    if rbs.is_empty() {
         return false;
     }
-    let mut mode = COLLISION_DETECTION_MODE_CONTINUOUS;
-    let mut mode_args: [*mut c_void; 1] = [(&mut mode as *mut i32).cast::<c_void>()];
-    let _ = METHOD_RIGIDBODY_SET_COLLISION_DETECTION_MODE.invoke_instance(rb, &mut mode_args);
-    let mut zero = Vector3 {
-        x: 0.0,
-        y: 0.0,
-        z: 0.0,
-    };
-    let mut v_args: [*mut c_void; 1] = [(&mut zero as *mut Vector3).cast::<c_void>()];
-    let _ = METHOD_RIGIDBODY_SET_VELOCITY.invoke_instance(rb, &mut v_args);
-    let mut w_args: [*mut c_void; 1] = [(&mut zero as *mut Vector3).cast::<c_void>()];
-    let _ = METHOD_RIGIDBODY_SET_ANGULAR_VELOCITY.invoke_instance(rb, &mut w_args);
+    for rb in rbs {
+        let mut kinematic: u8 = 0;
+        let mut kin_args: [*mut c_void; 1] = [(&mut kinematic as *mut u8).cast::<c_void>()];
+        let _ = METHOD_RIGIDBODY_SET_IS_KINEMATIC.invoke_instance(rb, &mut kin_args);
+        let mut use_gravity: u8 = 1;
+        let mut grav_args: [*mut c_void; 1] = [(&mut use_gravity as *mut u8).cast::<c_void>()];
+        let _ = METHOD_RIGIDBODY_SET_USE_GRAVITY.invoke_instance(rb, &mut grav_args);
+        let mut mode = COLLISION_DETECTION_MODE_CONTINUOUS;
+        let mut mode_args: [*mut c_void; 1] = [(&mut mode as *mut i32).cast::<c_void>()];
+        let _ = METHOD_RIGIDBODY_SET_COLLISION_DETECTION_MODE.invoke_instance(rb, &mut mode_args);
+        let mut zero = Vector3 {
+            x: 0.0,
+            y: 0.0,
+            z: 0.0,
+        };
+        let mut v_args: [*mut c_void; 1] = [(&mut zero as *mut Vector3).cast::<c_void>()];
+        let _ = METHOD_RIGIDBODY_SET_VELOCITY.invoke_instance(rb, &mut v_args);
+        let mut w_args: [*mut c_void; 1] = [(&mut zero as *mut Vector3).cast::<c_void>()];
+        let _ = METHOD_RIGIDBODY_SET_ANGULAR_VELOCITY.invoke_instance(rb, &mut w_args);
+    }
     true
 }
 
@@ -883,7 +906,7 @@ impl SceneSyncBridge {
                 let mut q_params: [*mut c_void; 1] = [(&mut qty as *mut i32).cast::<c_void>()];
                 let _ = METHOD_ITEM_SET_QUANTITY.invoke_instance(obj, &mut q_params);
             }
-            let _ = freeze_spawned_item_rigidbodies(obj);
+            let _ = stabilize_loose_item_rigidbody(obj);
         }
         true
     }

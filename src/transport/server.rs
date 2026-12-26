@@ -5,8 +5,8 @@ use crate::controller::shadow_ledger::PromotedHostState;
 use crate::ownership::{BarrierState, LoadingBarrier, OwnershipTable};
 use crate::protocol::{
     decode_packet, encode_packet, Channel, CharacterAppearance, CharacterSitState,
-    CharacterSplatsData, CharacterVitalsData, NetVec3, Packet, PeerInfo, TimedLockInfo,
-    HOST_PEER_ID, RENET_PROTOCOL_ID,
+    CharacterSplatsData, CharacterVitalsData, NetVec3, Packet, PeerInfo, HOST_PEER_ID,
+    RENET_PROTOCOL_ID,
 };
 use crate::transport::items_ledger::HostEntityLedger;
 use crate::transport::relay_socket::{
@@ -46,7 +46,6 @@ pub(crate) struct HostVitalsState {
     pub(crate) latest_splats: HashMap<u32, CharacterSplatsData>,
     pub(crate) latest_sit: HashMap<u32, CharacterSitState>,
     pub(crate) latest_gravity: Option<(NetVec3, NetVec3, f32)>,
-    pub(crate) latest_timed_locks: Vec<TimedLockInfo>,
     pub(crate) leash_table: LeashTable,
     /// Peer IDs that were actively in the session prior to host migration and are eligible for
     /// one-time zero-reload migration resume (`resume_epoch == Some(host_epoch)`, `#408`).

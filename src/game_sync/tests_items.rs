@@ -1113,10 +1113,15 @@ fn wave1_elevator_bugs_gravity_presets_floor_tunnel_and_sit_melee_helpers() {
         anchor: LeashAnchor::WorldPoint(NetVec3::new(1.0, 1.0, 1.0)),
         max_length_m: 2.0,
     });
-    assert!(can_leash_remote_peer(0, 1, 2, true, None));
-    assert!(!can_leash_remote_peer(0, 1, 2, false, None));
-    assert!(!can_leash_remote_peer(0, 1, 2, true, held_by_me));
-    assert!(can_leash_remote_peer(0, 1, 2, true, tied_world));
+    assert!(can_leash_remote_peer(0, 1, 2, None));
+    assert!(!can_leash_remote_peer(1, 1, 2, None));
+    assert!(!can_leash_remote_peer(0, 0, 2, None));
+    assert!(!can_leash_remote_peer(0, 1, 2, held_by_me));
+    assert!(can_leash_remote_peer(0, 1, 2, tied_world));
+    assert_eq!(
+        super::methods_items::METHOD_RIGIDBODY_SET_USE_GRAVITY.expected_rva,
+        0x2B9ED90
+    );
     assert!(can_unleash_remote_peer(1, held_by_me));
     assert!(can_unleash_remote_peer(1, tied_world));
     assert!(!can_unleash_remote_peer(1, None));

@@ -13,7 +13,6 @@ static LOCAL_PEER_ID_MIRROR: AtomicU32 = AtomicU32::new(0);
 static LOCAL_HELD_LEASH_TARGET_PEER: AtomicU32 = AtomicU32::new(0);
 static BUSY_CARRY_PEER_IDS: OnceLock<RwLock<HashSet<u32>>> = OnceLock::new();
 static BOUND_ARMS_PEER_IDS: OnceLock<RwLock<HashSet<u32>>> = OnceLock::new();
-static COLLAR_PEER_IDS: OnceLock<RwLock<HashSet<u32>>> = OnceLock::new();
 static ACTIVE_LEASHES_MIRROR: OnceLock<RwLock<Vec<LeashEntry>>> = OnceLock::new();
 
 fn busy_carry_peers() -> &'static RwLock<HashSet<u32>> {
@@ -22,10 +21,6 @@ fn busy_carry_peers() -> &'static RwLock<HashSet<u32>> {
 
 fn bound_arms_peers() -> &'static RwLock<HashSet<u32>> {
     BOUND_ARMS_PEER_IDS.get_or_init(|| RwLock::new(HashSet::new()))
-}
-
-fn collar_peers() -> &'static RwLock<HashSet<u32>> {
-    COLLAR_PEER_IDS.get_or_init(|| RwLock::new(HashSet::new()))
 }
 
 fn active_leashes_mirror() -> &'static RwLock<Vec<LeashEntry>> {
@@ -52,38 +47,12 @@ pub(crate) fn clear_all_peer_bound_arms() {
         .write()
         .unwrap_or_else(|e| e.into_inner())
         .clear();
-    collar_peers()
-        .write()
-        .unwrap_or_else(|e| e.into_inner())
-        .clear();
     active_leashes_mirror()
         .write()
         .unwrap_or_else(|e| e.into_inner())
         .clear();
     LOCAL_PEER_ID_MIRROR.store(0, Ordering::Release);
     LOCAL_HELD_LEASH_TARGET_PEER.store(0, Ordering::Release);
-}
-
-/// Update synced `character_status::HAS_COLLAR` (`1 << 11`) state for remote `peer_id` (`#455`).
-pub(crate) fn set_peer_has_collar(peer_id: u32, has_collar: bool) {
-    if peer_id == 0 {
-        return;
-    }
-    let mut guard = collar_peers().write().unwrap_or_else(|e| e.into_inner());
-    if has_collar {
-        guard.insert(peer_id);
-    } else {
-        guard.remove(&peer_id);
-    }
-}
-
-#[inline]
-pub(crate) fn is_peer_wearing_collar(peer_id: u32) -> bool {
-    peer_id != 0
-        && collar_peers()
-            .read()
-            .unwrap_or_else(|e| e.into_inner())
-            .contains(&peer_id)
 }
 
 /// Synchronize the lockless active-leashes mirror queried by ActionWheel hooks (`#455`/`#459`).
@@ -127,21 +96,19 @@ pub(crate) fn hook_leash_for_peer(target_peer_id: u32) -> Option<LeashEntry> {
         .find(|e| e.leashed_peer_id == target_peer_id)
 }
 
-/// Pure eligibility predicate for `mp_leash` (`#455`): standing local player, target wears a collar,
-/// and target is not already leashed to `local_peer_id`.
+/// Pure eligibility predicate for `mp_leash` (`#455`/`#506`): standing local player, valid remote
+/// target peer, and target is not already leashed to `local_peer_id` (no collar requirement!).
 #[inline]
 pub fn can_leash_remote_peer(
     local_mode: i32,
     local_peer_id: u32,
     target_peer_id: u32,
-    target_has_collar: bool,
     existing_leash: Option<LeashEntry>,
 ) -> bool {
     local_mode == 0
         && local_peer_id != 0
         && target_peer_id != 0
         && target_peer_id != local_peer_id
-        && target_has_collar
         && existing_leash.is_none_or(|e| e.anchor != LeashAnchor::Peer(local_peer_id))
 }
 
