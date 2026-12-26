@@ -17,11 +17,12 @@ pub use crate::game_sync::items_prefab::{
 use crate::game_sync::items_prefab::{find_item_template_by_prefab, read_item_prefab_field};
 use crate::game_sync::methods::{CachedMethod, METHOD_GAME_OBJECT_GET_COMPONENT};
 use crate::game_sync::methods_items::{
-    build_managed_string_array, game_object_scene_handle, lookup_actor_by_guid,
-    stamp_canonical_guid, COLLISION_DETECTION_MODE_CONTINUOUS, METHOD_BLEND_SHAPES_REBUILD,
-    METHOD_CHARACTER_REFRESH_POSTURES, METHOD_CHARACTER_SET_CURRENT_RESTRAINT,
-    METHOD_GAME_MANAGER_INSTANTIATE_ITEM, METHOD_GAME_MANAGER_INSTANTIATE_ITEM_GO,
-    METHOD_GAME_MANAGER_INSTANTIATE_PERSISTENT, METHOD_ITEM_COPY, METHOD_ITEM_DROP_AT,
+    build_managed_string_array, freeze_spawned_item_rigidbodies, game_object_scene_handle,
+    lookup_actor_by_guid, stamp_canonical_guid, COLLISION_DETECTION_MODE_CONTINUOUS,
+    METHOD_BLEND_SHAPES_REBUILD, METHOD_CHARACTER_REFRESH_POSTURES,
+    METHOD_CHARACTER_SET_CURRENT_RESTRAINT, METHOD_GAME_MANAGER_INSTANTIATE_ITEM,
+    METHOD_GAME_MANAGER_INSTANTIATE_ITEM_GO, METHOD_GAME_MANAGER_INSTANTIATE_PERSISTENT,
+    METHOD_GAME_MANAGER_INSTANTIATE_PREFAB, METHOD_ITEM_COPY, METHOD_ITEM_DROP_AT,
     METHOD_ITEM_IS_CHARACTER, METHOD_ITEM_LOCK_LOCK, METHOD_ITEM_RECALCULATE_IK_TARGETS,
     METHOD_ITEM_RECALCULATE_PHYSIC_CONSTRAINTS, METHOD_ITEM_REMOVE_ATTACHMENT_AT,
     METHOD_ITEM_RESET_BODY_OVERRIDE_LAYERS_WEIGHTS, METHOD_ITEM_RESET_PHYSIC_CONSTRAINTS,
@@ -837,21 +838,33 @@ impl SceneSyncBridge {
                 return false;
             };
             let mut params: [*mut c_void; 1] = [prefab_str.as_ptr() as *mut c_void];
-            let Ok(spawned) =
-                METHOD_GAME_MANAGER_INSTANTIATE_PERSISTENT.invoke_instance(gm_ptr, &mut params)
-            else {
+            let spawned = METHOD_GAME_MANAGER_INSTANTIATE_PERSISTENT
+                .invoke_instance(gm_ptr, &mut params)
+                .ok()
+                .filter(|&p| is_unity_object_alive(p))
+                .or_else(|| {
+                    METHOD_GAME_MANAGER_INSTANTIATE_PREFAB
+                        .invoke_instance(gm_ptr, &mut params)
+                        .ok()
+                        .filter(|&go| is_unity_object_alive(go))
+                        .and_then(|go| {
+                            fots_modloader_sdk::unity::GameObject::get_component_meta(
+                                go,
+                                types::proto::PERSISTENT,
+                            )
+                        })
+                        .filter(|&p| is_unity_object_alive(p))
+                });
+            let Some(spawned) = spawned else {
                 log_warn_host(
                     "mp-items",
                     format!(
-                        "failed to instantiate persistent '{}' for {}",
+                        "failed to instantiate persistent '{}' (InstantiatePersistent+InstantiatePrefab) for {}",
                         data.prefab, data.guid
                     ),
                 );
                 return false;
             };
-            if !is_unity_object_alive(spawned) {
-                return false;
-            }
             let _ = stamp_canonical_guid(spawned, data.guid);
             spawned
         };
@@ -870,7 +883,7 @@ impl SceneSyncBridge {
                 let mut q_params: [*mut c_void; 1] = [(&mut qty as *mut i32).cast::<c_void>()];
                 let _ = METHOD_ITEM_SET_QUANTITY.invoke_instance(obj, &mut q_params);
             }
-            let _ = stabilize_loose_item_rigidbody(obj);
+            let _ = freeze_spawned_item_rigidbodies(obj);
         }
         true
     }

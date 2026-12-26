@@ -2,8 +2,9 @@ use super::hook_registry::all_gameplay_hook_targets;
 use super::hooks_items::phase2_hook_targets;
 use super::methods::CachedMethod;
 use super::methods_items::{
-    CachedRvaMethod, METHOD_GAME_MANAGER_GET_ACTOR, METHOD_GAME_MANAGER_INSTANTIATE_ITEM,
-    METHOD_GAME_MANAGER_INSTANTIATE_ITEM_GO, METHOD_GAME_MANAGER_INSTANTIATE_PERSISTENT,
+    CachedRvaMethod, ARGS_GAME_MANAGER_INSTANTIATE_PREFAB, METHOD_GAME_MANAGER_GET_ACTOR,
+    METHOD_GAME_MANAGER_INSTANTIATE_ITEM, METHOD_GAME_MANAGER_INSTANTIATE_ITEM_GO,
+    METHOD_GAME_MANAGER_INSTANTIATE_PERSISTENT, METHOD_GAME_MANAGER_INSTANTIATE_PREFAB,
     METHOD_ITEM_COPY, METHOD_ITEM_LOCK_LOCK, METHOD_ITEM_RESTRAINT_SET_SECURITY,
     METHOD_ITEM_SET_OWNER, METHOD_ITEM_SET_QUANTITY, METHOD_PERSISTENT_DO_DESTROY,
     METHOD_PERSISTENT_SET_GUID, METHOD_RIGIDBODY_GET_ANGULAR_VELOCITY,
@@ -339,6 +340,11 @@ fn phase2_rvas_and_offsets_are_non_icf_and_verified() {
             rvas::proto::game_manager::INSTANTIATE_PERSISTENT,
             ARGS_GAME_MANAGER_INSTANTIATE_PERSISTENT,
         ),
+        (
+            &METHOD_GAME_MANAGER_INSTANTIATE_PREFAB,
+            rvas::proto::game_manager::INSTANTIATE_PREFAB,
+            ARGS_GAME_MANAGER_INSTANTIATE_PREFAB,
+        ),
         (&METHOD_ITEM_COPY, rvas::proto::item::COPY, ARGS_ITEM_COPY),
     ];
     for &(m, rva, expected) in rva_methods {
@@ -346,6 +352,15 @@ fn phase2_rvas_and_offsets_are_non_icf_and_verified() {
         assert_eq!(m.args_count, expected, "{}", m.label);
         assert_eq!(m.expected_rva, rva.rva, "{}", m.label);
     }
+    assert_eq!(
+        METHOD_GAME_MANAGER_INSTANTIATE_PREFAB.expected_rva,
+        0x83E070
+    );
+    assert!(!rvas::proto::game_manager::INSTANTIATE_PREFAB.icf_shared);
+    assert_eq!(
+        crate::game_sync::methods::METHOD_RIGIDBODY_SET_IS_KINEMATIC.args_count,
+        1
+    );
     assert_eq!(
         METHOD_ITEM_RESTRAINT_SET_SECURITY.method_name,
         b"set_Security\0"

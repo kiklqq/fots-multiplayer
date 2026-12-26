@@ -668,18 +668,25 @@ impl MultiplayerController {
                         IncomingChatFilter::DropOutOfRange => return,
                         IncomingChatFilter::FadedWhisper(faded) => (faded, None),
                         IncomingChatFilter::Deliver(msg) => {
-                            let bubble =
-                                extract_rp_floating_bubble(&msg, &sender_name).map(|b| b.rich_text);
+                            let bubble = is_remote
+                                .then(|| {
+                                    extract_rp_floating_bubble(&msg, &sender_name)
+                                        .map(|b| b.rich_text)
+                                })
+                                .flatten();
                             (msg, bubble)
                         }
                     };
 
-                if let Some(rich_text) = bubble_rich_text {
+                if let (Some(rich_text), Some(pid)) = (
+                    bubble_rich_text,
+                    resolve_chat_bubble_target(sender_peer_id, self.local_peer_id),
+                ) {
                     if Il2CppApi::get().is_some() {
                         // Pass empty `speaker_name` so `DisplaySubtitle` omits `[Name] ` above the
-                        // character's head (color-tagged rich_text matches the HUD palette, #266/#267).
+                        // remote peer's head (color-tagged rich_text matches the HUD palette, #266/#267).
                         let speech = crate::protocol::CharacterSpeechData {
-                            peer_id: sender_peer_id,
+                            peer_id: pid,
                             speech_type: 0,
                             text: rich_text,
                             node_full_name: String::new(),
@@ -687,23 +694,11 @@ impl MultiplayerController {
                             clarity: 1.0,
                             duration: IC_SPEECH_BUBBLE_DURATION_SECS,
                         };
-                        match resolve_chat_bubble_target(sender_peer_id, self.local_peer_id) {
-                            Some(ChatBubbleTarget::Remote(pid)) => {
-                                let _ = unsafe {
-                                    self.scene_bridge
-                                        .avatars_mut()
-                                        .play_peer_speech(pid, "", &speech)
-                                };
-                            }
-                            Some(ChatBubbleTarget::Local) => {
-                                if let Some(lc) = unsafe { read_local_character() } {
-                                    let _ = unsafe {
-                                        crate::avatar::play_local_speech_bubble(lc, "", &speech)
-                                    };
-                                }
-                            }
-                            None => {}
-                        }
+                        let _ = unsafe {
+                            self.scene_bridge
+                                .avatars_mut()
+                                .play_peer_speech(pid, "", &speech)
+                        };
                     }
                 }
 
@@ -1085,24 +1080,15 @@ impl MultiplayerController {
     }
 }
 
-/// Resolved target character for rendering a 3D floating RP chat / `/me` bubble (`#470`/`#472`).
-#[derive(Debug, Copy, Clone, PartialEq, Eq)]
-pub(crate) enum ChatBubbleTarget {
-    Local,
-    Remote(u32),
-}
-
-/// Resolve whether an incoming chat bubble should display over `local_char` or a remote `clone_char`.
+/// Resolve the remote peer ID for rendering a 3D floating RP chat / `/me` bubble (`#486`).
+///
+/// Returns `Some(sender_peer_id)` ONLY for remote peers (`sender_peer_id != 0 && != local_peer_id`),
+/// suppressing floating bubbles above the local player's own character.
 #[inline]
-pub(crate) fn resolve_chat_bubble_target(
-    sender_peer_id: u32,
-    local_peer_id: u32,
-) -> Option<ChatBubbleTarget> {
-    if sender_peer_id == 0 {
+pub(crate) fn resolve_chat_bubble_target(sender_peer_id: u32, local_peer_id: u32) -> Option<u32> {
+    if sender_peer_id == 0 || sender_peer_id == local_peer_id {
         None
-    } else if sender_peer_id == local_peer_id {
-        Some(ChatBubbleTarget::Local)
     } else {
-        Some(ChatBubbleTarget::Remote(sender_peer_id))
+        Some(sender_peer_id)
     }
 }

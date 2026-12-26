@@ -1074,21 +1074,15 @@ fn wave3_coop_leash_start_tie_length_yank_unleash_and_disconnect_end_to_end() {
 }
 
 #[test]
-fn duplicate_player_uid_evicts_stale_peer_on_rejoin_and_local_bubble_target_resolves() {
+fn duplicate_player_uid_evicts_stale_peer_on_rejoin_and_remote_only_bubble_target() {
     let _lock = crate::game_sync::hooks::outbound_sync_test_lock();
     use crate::chat_rp::extract_rp_floating_bubble;
-    use crate::controller::net_events::{resolve_chat_bubble_target, ChatBubbleTarget};
+    use crate::controller::net_events::resolve_chat_bubble_target;
 
-    // 1. Local & remote floating bubble dispatch (`#470`/`#472`).
+    // 1. Remote-only floating bubble dispatch (`#486`: never render bubble above local character).
     assert_eq!(resolve_chat_bubble_target(0, 1), None);
-    assert_eq!(
-        resolve_chat_bubble_target(1, 1),
-        Some(ChatBubbleTarget::Local)
-    );
-    assert_eq!(
-        resolve_chat_bubble_target(2, 1),
-        Some(ChatBubbleTarget::Remote(2))
-    );
+    assert_eq!(resolve_chat_bubble_target(1, 1), None);
+    assert_eq!(resolve_chat_bubble_target(2, 1), Some(2));
     assert!(extract_rp_floating_bubble("Cass says: hello!", "Cass").is_some());
     assert!(extract_rp_floating_bubble("* Cass waves cheerfully.", "Cass").is_some());
     assert!(extract_rp_floating_bubble("[OOC] Cass: brb", "Cass").is_none());
