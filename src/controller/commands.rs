@@ -482,6 +482,25 @@ impl MultiplayerController {
             } => {
                 self.apply_and_broadcast_host_gravity(&label, gravity, change_speed);
             }
+            MpCommand::PairRemotePeer(target) => {
+                self.paired_remote_peer_id = target.filter(|pid| self.peers.contains_key(pid));
+                if let Some(pid) = self.paired_remote_peer_id {
+                    let name = self.peer_display_name(pid);
+                    self.push_log(
+                        LogKind::System,
+                        None,
+                        format!("Remote paired to {name} (#{pid})"),
+                    );
+                } else {
+                    self.push_log(LogKind::System, None, "Remote unpaired");
+                }
+            }
+            MpCommand::SendDeviceControl {
+                target_peer_id,
+                command,
+            } => {
+                self.send_local_device_control(target_peer_id, command);
+            }
         }
     }
 }

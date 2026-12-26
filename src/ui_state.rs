@@ -1,7 +1,9 @@
 //! UI-framework-agnostic command and status snapshot types for `fots-host` (`egui` tab).
 
 use crate::discovery::RoomSummary;
-use crate::protocol::{CharacterAppearance, NetVec3, OwnershipKind, PersistentGuid};
+use crate::protocol::{
+    CharacterAppearance, DeviceControlKind, NetVec3, OwnershipKind, PersistentGuid, TimedLockInfo,
+};
 use std::net::SocketAddr;
 
 /// Active networking topology role.
@@ -72,6 +74,13 @@ pub enum MpCommand {
         gravity: NetVec3,
         change_speed: f32,
     },
+    /// Pair or unpair the handheld Remote Controller to a peer (`#448`).
+    PairRemotePeer(Option<u32>),
+    /// Send a Wave 2 Vibe/Shock Remote, Bio-Injector, or Timed Lock command (`#448`).
+    SendDeviceControl {
+        target_peer_id: u32,
+        command: DeviceControlKind,
+    },
 }
 
 /// Categorization for recent chat and replication log entries.
@@ -93,6 +102,15 @@ pub struct LogEntry {
     pub kind: LogKind,
     pub sender: Option<String>,
     pub text: String,
+}
+
+/// Locked worn item on a connected peer eligible for a Host-authoritative timed lock (`#448`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LockedPeerItemSnapshot {
+    pub item_guid: PersistentGuid,
+    pub target_peer_id: u32,
+    pub target_name: String,
+    pub item_label: String,
 }
 
 /// Read-only view of a connected peer for UI rendering.
@@ -168,6 +186,16 @@ pub struct MpUiSnapshot {
     pub snapshot_progress: Option<(u32, u32)>,
     /// Display name of the remote peer the local player is currently carrying, if any (`#297`).
     pub carrying_peer_name: Option<String>,
+    /// `true` while the local player is holding a handheld Remote Controller (`dru_larus_1` / `tape_player_robert_on_sirens`, `#448`).
+    pub holding_remote_controller: bool,
+    /// Currently paired peer ID for the Remote Controller, if any (`#448`).
+    pub paired_remote_peer_id: Option<u32>,
+    /// Display name of the currently paired remote peer, if any (`#448`).
+    pub paired_remote_peer_name: Option<String>,
+    /// Locked worn items on connected peers eligible for timed locks (`#448`).
+    pub locked_peer_items: Vec<LockedPeerItemSnapshot>,
+    /// Active Host-authoritative timed locks (masked for hidden locks targeting local peer, `#448`).
+    pub active_timed_locks: Vec<TimedLockInfo>,
     pub peers: Vec<PeerSnapshot>,
     pub recent_log: Vec<LogEntry>,
     pub counters: PacketCounters,

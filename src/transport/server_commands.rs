@@ -244,6 +244,7 @@ pub(crate) fn handle_host_command(cmd: GameToNet, ctx: &mut HostCommandContext<'
             ctx.entity_ledger.clear();
             ctx.carry_table.clear();
             ctx.vitals_state.latest_sit.clear();
+            ctx.vitals_state.latest_timed_locks.clear();
             if ctx.peers.is_empty() {
                 ctx.loading_barrier.clear();
             } else {
@@ -667,6 +668,49 @@ pub(crate) fn handle_host_command(cmd: GameToNet, ctx: &mut HostCommandContext<'
                 },
                 ctx.counters,
             );
+        }
+        GameToNet::SendPeerDeviceControl {
+            target_peer_id,
+            command,
+        } => {
+            let is_timed_lock = matches!(
+                command,
+                crate::protocol::DeviceControlKind::TimedLockSet { .. }
+                    | crate::protocol::DeviceControlKind::TimedLockCancel { .. }
+            );
+            if is_timed_lock || target_peer_id == ctx.host_peer_id {
+                let _ = ctx.from_net_tx.send(NetToGame::ApplyPeerDeviceControl {
+                    actor_peer_id: ctx.host_peer_id,
+                    target_peer_id,
+                    command,
+                });
+            } else if let Some(entry) = ctx.peers.get(&target_peer_id) {
+                server_send_pkt(
+                    ctx.server,
+                    entry.client_id,
+                    Channel::ReliableOrdered,
+                    &Packet::PeerDeviceControl {
+                        actor_peer_id: ctx.host_peer_id,
+                        target_peer_id,
+                        command,
+                    },
+                    ctx.counters,
+                );
+            }
+        }
+        GameToNet::BroadcastTimedLocks { locks } => {
+            ctx.vitals_state.latest_timed_locks = locks.clone();
+            for (&pid, entry) in ctx.peers.iter() {
+                let masked =
+                    crate::controller::timed_locks::mask_timed_locks_for_viewer(&locks, pid);
+                server_send_pkt(
+                    ctx.server,
+                    entry.client_id,
+                    Channel::ReliableOrdered,
+                    &Packet::TimedLockStatus { locks: masked },
+                    ctx.counters,
+                );
+            }
         }
         GameToNet::Shutdown => return true,
     }

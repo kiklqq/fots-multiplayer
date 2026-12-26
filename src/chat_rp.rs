@@ -5,7 +5,7 @@
 //! All string transforms operate strictly on Unicode scalar values (`char`), guaranteeing
 //! 100% UTF-8 safety with zero byte-slicing panics on Cyrillic or other multi-byte input.
 
-use crate::protocol::{character_status, dequantize_unit_u8, CharacterVitalsData};
+use crate::protocol::{character_status, dequantize_unit_u8, CharacterVitalsData, InjectorMode};
 
 /// Maximum hearing distance (meters) for IC `/w` whispers before fading to an inaudible emote.
 pub const WHISPER_MAX_RANGE_M: f32 = 6.5;
@@ -961,6 +961,9 @@ pub enum AutoRpInteraction<'a> {
     AttachTether { target: &'a str },
     DetachTether { target: &'a str },
     StrikeWithItem { item: &'a str, target: &'a str },
+    InjectPeer { mode: InjectorMode, target: &'a str },
+    PressRemote,
+    ArmTimedLock { item: &'a str, target: &'a str },
 }
 
 /// Clean a Unity prefab / object name into a readable RP item label (`#415`), stripping `(Clone)` /
@@ -1097,6 +1100,27 @@ pub fn format_auto_rp_action(actor: &str, action: AutoRpInteraction<'_>) -> Stri
             let item_name = clean_rp_item_display_name(item);
             format!(
                 "* {actor_clean} strikes {} with {item_name}.",
+                clean_target(target)
+            )
+        }
+        AutoRpInteraction::InjectPeer { mode, target } => {
+            let article = match mode {
+                InjectorMode::Aphrodisiac => "an",
+                InjectorMode::Sedative | InjectorMode::Stimulant => "a",
+            };
+            format!(
+                "* {actor_clean} injects {} with {article} {}.",
+                clean_target(target),
+                mode.label()
+            )
+        }
+        AutoRpInteraction::PressRemote => {
+            format!("* {actor_clean} presses a button on the remote.")
+        }
+        AutoRpInteraction::ArmTimedLock { item, target } => {
+            let item_name = clean_rp_item_display_name(item);
+            format!(
+                "* {actor_clean} sets a timed lock on {}'s {item_name}.",
                 clean_target(target)
             )
         }

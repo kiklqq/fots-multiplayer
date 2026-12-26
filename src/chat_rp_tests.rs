@@ -525,6 +525,38 @@ fn auto_rp_peer_interactions_clean_item_names_and_format_emote_lines() {
             },
             "* Alice strikes Kate with crop natalie.",
         ),
+        (
+            AutoRpInteraction::InjectPeer {
+                mode: crate::protocol::InjectorMode::Sedative,
+                target: "Kate",
+            },
+            "* Alice injects Kate with a sedative.",
+        ),
+        (
+            AutoRpInteraction::InjectPeer {
+                mode: crate::protocol::InjectorMode::Stimulant,
+                target: "Kate",
+            },
+            "* Alice injects Kate with a stimulant.",
+        ),
+        (
+            AutoRpInteraction::InjectPeer {
+                mode: crate::protocol::InjectorMode::Aphrodisiac,
+                target: "Kate",
+            },
+            "* Alice injects Kate with an aphrodisiac.",
+        ),
+        (
+            AutoRpInteraction::PressRemote,
+            "* Alice presses a button on the remote.",
+        ),
+        (
+            AutoRpInteraction::ArmTimedLock {
+                item: "LeatherArmbinder(Clone)",
+                target: "Kate",
+            },
+            "* Alice sets a timed lock on Kate's Leather Armbinder.",
+        ),
     ];
     for (action, expected) in cases {
         let line = format_auto_rp_action("Alice", action);

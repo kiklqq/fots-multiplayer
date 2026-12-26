@@ -747,3 +747,201 @@ fn host_gravity_command_sit_sync_late_join_and_melee_hit_route_end_to_end() {
     client.shutdown();
     host.shutdown();
 }
+
+#[test]
+fn wave2_remote_vibe_shock_injector_and_timed_lock_hidden_expiry_end_to_end() {
+    let _lock = crate::game_sync::hooks::outbound_sync_test_lock();
+    use crate::protocol::{
+        DeviceControlKind, InjectorMode, ItemLockSyncData, ItemOwnerSyncData, NetQuat, NetVec3,
+        PersistentGuid, ShockCommand, SpawnEntityData, TargetRef, VibeCommand,
+    };
+    use crate::ui_state::LogKind;
+
+    let mut host = MultiplayerController::new();
+    let mut client = MultiplayerController::new();
+    host.on_scene_loaded(2);
+    host.handle_command(MpCommand::StartHost {
+        port: 0,
+        name: "Alice".to_string(),
+    });
+    let host_port = host.snapshot().bound_addr.expect("host bound_addr").port();
+    let host_addr = SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), host_port);
+    client.handle_command(MpCommand::Connect {
+        addr: host_addr,
+        name: "Bob".to_string(),
+    });
+    for _ in 0..160 {
+        host.tick(0.016);
+        client.tick(0.016);
+        if client.snapshot().local_peer_id != 0 && host.peers.contains_key(&2) {
+            break;
+        }
+        thread::sleep(Duration::from_millis(10));
+    }
+    assert_eq!(client.snapshot().local_peer_id, 2);
+
+    // 1. Host sends Vibe, Shock, and Bio-Injector commands to Client (#2).
+    host.handle_command(MpCommand::PairRemotePeer(Some(2)));
+    assert_eq!(host.snapshot().paired_remote_peer_id, Some(2));
+    host.handle_command(MpCommand::SendDeviceControl {
+        target_peer_id: 2,
+        command: DeviceControlKind::Vibe(VibeCommand::Pattern(1)),
+    });
+    host.handle_command(MpCommand::SendDeviceControl {
+        target_peer_id: 2,
+        command: DeviceControlKind::Shock(ShockCommand::Zap {
+            power: 0.8,
+            duration: 1.5,
+        }),
+    });
+    host.handle_command(MpCommand::SendDeviceControl {
+        target_peer_id: 2,
+        command: DeviceControlKind::Inject(InjectorMode::Sedative),
+    });
+
+    // 2. Seed a locked Armbinder on Bob (#2) and arm a 5s HIDDEN timed lock on it.
+    let cuff_guid = PersistentGuid([0xD4; 16]);
+    host.shadow_ledger.record_spawn(SpawnEntityData {
+        guid: cuff_guid,
+        prefab: "LeatherArmbinder(Clone)".to_string(),
+        is_item: true,
+        pos: NetVec3::ZERO,
+        rot: NetQuat::IDENTITY,
+        quantity: None,
+        spawner_peer_id: 1,
+    });
+    host.shadow_ledger.record_item_owner(ItemOwnerSyncData {
+        item_guid: cuff_guid,
+        target: TargetRef::PeerBody(2),
+        params: Vec::new(),
+        level: 0,
+        sort_type: 0,
+        drop_pos: None,
+        drop_rot: None,
+        replaced_by_guid: None,
+        replaced_prefab: None,
+        initiator_peer_id: 1,
+    });
+    host.shadow_ledger.record_item_lock(ItemLockSyncData {
+        item_guid: cuff_guid,
+        locked: true,
+        with_sound: true,
+        initiator_peer_id: 1,
+    });
+    assert_eq!(host.snapshot().locked_peer_items.len(), 1);
+    host.handle_command(MpCommand::SendDeviceControl {
+        target_peer_id: 2,
+        command: DeviceControlKind::TimedLockSet {
+            item_guid: cuff_guid,
+            item_label: "Leather Armbinder".to_string(),
+            duration_secs: 5.0,
+            hidden: true,
+        },
+    });
+
+    // Pump network so Client receives device controls + masked TimedLockStatus.
+    for _ in 0..80 {
+        host.tick(0.016);
+        client.tick(0.016);
+        if !client.snapshot().active_timed_locks.is_empty()
+            && client
+                .snapshot()
+                .recent_log
+                .iter()
+                .any(|e| e.text.contains("injected you with a sedative"))
+        {
+            break;
+        }
+        thread::sleep(Duration::from_millis(5));
+    }
+
+    let c_snap = client.snapshot();
+    assert!(
+        c_snap
+            .recent_log
+            .iter()
+            .any(|e| e.text.contains("triggered remote vibe")),
+        "Client must receive Vibe command"
+    );
+    assert!(
+        c_snap
+            .recent_log
+            .iter()
+            .any(|e| e.text.contains("triggered remote shock")),
+        "Client must receive Shock command"
+    );
+    assert!(
+        c_snap
+            .recent_log
+            .iter()
+            .any(|e| e.text.contains("injected you with a sedative")),
+        "Client must receive Inject(Sedative) command"
+    );
+    assert!(
+        c_snap
+            .recent_log
+            .iter()
+            .any(|e| e.kind == LogKind::Chat && e.text == "* Alice injects Bob with a sedative."),
+        "expected auto-/me injection emote"
+    );
+    assert!(
+        c_snap.recent_log.iter().any(|e| e.kind == LogKind::Chat
+            && e.text == "* Alice sets a timed lock on Bob's Leather Armbinder."),
+        "expected auto-/me timed-lock arm emote"
+    );
+    assert_eq!(c_snap.active_timed_locks.len(), 1);
+    assert_eq!(
+        c_snap.active_timed_locks[0].remaining_secs, None,
+        "hidden timed lock MUST mask remaining_secs = None for the target wearer over the wire!"
+    );
+    assert!(
+        host.snapshot().active_timed_locks[0]
+            .remaining_secs
+            .is_some(),
+        "Host must still see remaining_secs for Bob's hidden timed lock"
+    );
+
+    // 3. Advance Host clock by > 5s so the timed lock expires -> auto-unlock + /do click message!
+    for _ in 0..30 {
+        host.tick(0.25);
+        client.tick(0.016);
+        thread::sleep(Duration::from_millis(2));
+    }
+    for _ in 0..60 {
+        host.tick(0.016);
+        client.tick(0.016);
+        if client.snapshot().active_timed_locks.is_empty()
+            && client.snapshot().recent_log.iter().any(|e| {
+                e.kind == LogKind::Chat
+                    && e.text
+                        == "* A soft metallic click echoes as the timed lock on Bob's Leather Armbinder releases."
+            })
+        {
+            break;
+        }
+        thread::sleep(Duration::from_millis(5));
+    }
+    assert!(
+        client.snapshot().active_timed_locks.is_empty(),
+        "expired timed lock must clear from Client UI"
+    );
+    assert!(
+        host.shadow_ledger
+            .entity_ledger
+            .get(&cuff_guid)
+            .and_then(|r| r.lock.as_ref())
+            .is_some_and(|l| !l.locked),
+        "Host must record unlocked ItemLockSync on timed lock expiry"
+    );
+    assert!(
+        client.snapshot().recent_log.iter().any(|e| {
+            e.kind == LogKind::Chat
+                && e.text
+                    == "* A soft metallic click echoes as the timed lock on Bob's Leather Armbinder releases."
+        }),
+        "Client must receive atmospheric /do release message on expiry"
+    );
+
+    client.shutdown();
+    host.shutdown();
+}

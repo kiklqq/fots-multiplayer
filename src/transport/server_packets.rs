@@ -213,6 +213,19 @@ pub(crate) fn handle_host_packet(
                         );
                     }
                 }
+                if !vitals_state.latest_timed_locks.is_empty() {
+                    let masked = crate::controller::timed_locks::mask_timed_locks_for_viewer(
+                        &vitals_state.latest_timed_locks,
+                        assigned_peer_id,
+                    );
+                    server_send_pkt(
+                        server,
+                        client_id,
+                        Channel::ReliableOrdered,
+                        &Packet::TimedLockStatus { locks: masked },
+                        counters,
+                    );
+                }
             }
 
             let _ = from_net_tx.send(NetToGame::PeerJoined(info.clone()));
@@ -537,6 +550,19 @@ pub(crate) fn handle_host_packet(
                     );
                 }
             }
+            if !vitals_state.latest_timed_locks.is_empty() {
+                let masked = crate::controller::timed_locks::mask_timed_locks_for_viewer(
+                    &vitals_state.latest_timed_locks,
+                    peer_id,
+                );
+                server_send_pkt(
+                    server,
+                    client_id,
+                    Channel::ReliableOrdered,
+                    &Packet::TimedLockStatus { locks: masked },
+                    counters,
+                );
+            }
         }
         Packet::OneShotEffect { kind, pos, param } => {
             let _ = from_net_tx.send(NetToGame::OneShotEffectReceived {
@@ -846,6 +872,37 @@ pub(crate) fn handle_host_packet(
                 &Packet::CharacterSitSync { peer_id, sit },
                 counters,
             );
+        }
+        Packet::PeerDeviceControl {
+            target_peer_id,
+            command,
+            ..
+        } => {
+            let actor_peer_id = peer_id;
+            let is_timed_lock = matches!(
+                command,
+                crate::protocol::DeviceControlKind::TimedLockSet { .. }
+                    | crate::protocol::DeviceControlKind::TimedLockCancel { .. }
+            );
+            if is_timed_lock || target_peer_id == host_peer_id {
+                let _ = from_net_tx.send(NetToGame::ApplyPeerDeviceControl {
+                    actor_peer_id,
+                    target_peer_id,
+                    command,
+                });
+            } else if let Some(entry) = peers.get(&target_peer_id) {
+                server_send_pkt(
+                    server,
+                    entry.client_id,
+                    Channel::ReliableOrdered,
+                    &Packet::PeerDeviceControl {
+                        actor_peer_id,
+                        target_peer_id,
+                        command,
+                    },
+                    counters,
+                );
+            }
         }
         _ => {}
     }

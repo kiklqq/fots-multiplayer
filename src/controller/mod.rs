@@ -10,9 +10,11 @@ mod tests;
 #[cfg(test)]
 mod tests_carry;
 mod tick;
+pub(crate) mod timed_locks;
 
 use self::relay_migration::{ActiveRelaySession, PendingHostMigration};
 use self::shadow_ledger::ShadowLedger;
+use self::timed_locks::TimedLockTable;
 use crate::autotest::AutotestDriver;
 use crate::avatar::{
     is_unity_object_alive, remove_local_carrier_attachment, resolve_character_carry_anchor,
@@ -23,10 +25,10 @@ use crate::chat_rp::{format_auto_rp_action, AutoRpInteraction};
 use crate::discovery::{DiscoveryWorker, RoomSummary};
 use crate::game_sync::hooks_anim::{clear_all_peer_bound_arms, set_local_carry_hook_state};
 use crate::game_sync::{
-    apply_gravity_request, clear_security_throttle_cache, clear_vocal_cooldown_cache,
-    drain_local_events, is_additive_deck_stream, is_game_manager_loading_game,
-    read_local_character, set_mp_time_lock_active, set_outbound_sync_enabled, DoorSyncGuard,
-    GameplayHooks, GravityState, SceneSyncBridge,
+    clear_security_throttle_cache, clear_vocal_cooldown_cache, drain_local_events,
+    is_additive_deck_stream, is_game_manager_loading_game, read_local_character,
+    set_mp_time_lock_active, set_outbound_sync_enabled, DoorSyncGuard, GameplayHooks, GravityState,
+    SceneSyncBridge,
 };
 use crate::interpolation::InterpolationBuffer;
 use crate::ownership::OwnershipTable;
@@ -37,7 +39,8 @@ use crate::profile::{
 };
 use crate::protocol::{
     CarryStyle, CharacterAppearance, CharacterSitState, CharacterVitalsData, HostTetherSnapshot,
-    HostWornItemSnapshot, NetQuat, NetVec3, PeerActionKind, PeerInfo, PersistentGuid, HOST_PEER_ID,
+    HostWornItemSnapshot, NetQuat, NetVec3, PeerActionKind, PeerInfo, PersistentGuid,
+    TimedLockInfo, HOST_PEER_ID,
 };
 use crate::transport::{CarryTable, GameToNet, LooseItemSequenceFilter, NetRuntime};
 use crate::ui_state::{LogEntry, LogKind, MpUiSnapshot, NetMode, PacketCounters, PeerSnapshot};
@@ -202,6 +205,11 @@ pub struct MultiplayerController {
     pub(crate) ownership: OwnershipTable,
     pub(crate) carry_table: CarryTable,
     pub(crate) carry_auto_drop_sent_for: Option<u32>,
+    pub(crate) holding_remote_controller: bool,
+    pub(crate) paired_remote_peer_id: Option<u32>,
+    pub(crate) timed_locks: TimedLockTable,
+    pub(crate) timed_lock_broadcast_accum_secs: f32,
+    pub(crate) visible_timed_locks: Vec<TimedLockInfo>,
     pub(crate) peers: BTreeMap<u32, RemotePeerState>,
     pub(crate) counters: PacketCounters,
     pub(crate) log: VecDeque<LogEntry>,
@@ -304,6 +312,11 @@ impl MultiplayerController {
             ownership: OwnershipTable::new(),
             carry_table: CarryTable::new(),
             carry_auto_drop_sent_for: None,
+            holding_remote_controller: false,
+            paired_remote_peer_id: None,
+            timed_locks: TimedLockTable::new(),
+            timed_lock_broadcast_accum_secs: 0.0,
+            visible_timed_locks: Vec::new(),
             peers: BTreeMap::new(),
             counters: PacketCounters::default(),
             log: VecDeque::with_capacity(MAX_UI_LOG_ENTRIES),
@@ -391,52 +404,6 @@ impl MultiplayerController {
         } else {
             self.push_log(LogKind::Chat, None, formatted);
         }
-    }
-
-    /// Host-authoritative gravity preset application + immediate `Ch1` `GravitySync` broadcast (`#431` §1).
-    pub(crate) fn apply_and_broadcast_host_gravity(
-        &mut self,
-        label: &str,
-        gravity: NetVec3,
-        change_speed: f32,
-    ) -> bool {
-        if self.mode != NetMode::Host {
-            self.push_log(
-                LogKind::System,
-                None,
-                "Only the Host can change ship gravity.",
-            );
-            return false;
-        }
-        if !self.in_playable_world {
-            self.push_log(
-                LogKind::System,
-                None,
-                "Enter the playable world before changing ship gravity.",
-            );
-            return false;
-        }
-        if Il2CppApi::get().is_some() {
-            let _ = unsafe { apply_gravity_request(gravity, Some(change_speed)) };
-        }
-        let state = GravityState {
-            gravity,
-            target_gravity: gravity,
-            change_speed,
-        };
-        self.last_broadcast_gravity = Some(state);
-        self.latest_host_gravity = Some(state);
-        if let Some(rt) = &self.runtime {
-            let _ = rt.send(GameToNet::BroadcastGravity {
-                gravity,
-                target_gravity: gravity,
-                change_speed,
-            });
-        }
-        let msg = format!("Gravity set to {label} ({:.2} m/s²)", gravity.y);
-        self.push_log(LogKind::System, None, msg.clone());
-        crate::plugin::push_chat_line_to_host(Some("System"), &msg);
-        true
     }
 
     pub(crate) fn sync_local_nickname_override(&mut self, il2cpp_ready: bool) {
@@ -661,6 +628,12 @@ impl MultiplayerController {
         self.door_sync_guard.clear();
         self.clear_all_carry_state(false);
         clear_all_peer_bound_arms();
+        crate::avatar::clear_local_injector_effects();
+        self.holding_remote_controller = false;
+        self.paired_remote_peer_id = None;
+        self.timed_locks.clear();
+        self.timed_lock_broadcast_accum_secs = 0.0;
+        self.visible_timed_locks.clear();
         self.tracked_loose_items.clear();
         self.loose_item_out_seq.clear();
         self.loose_item_seq_filter.clear();
@@ -672,6 +645,11 @@ impl MultiplayerController {
         self.last_sent_splats = None;
         self.sit_poll_accum_secs = 0.0;
         self.last_sent_sit = None;
+        crate::avatar::clear_local_injector_effects();
+        self.holding_remote_controller = false;
+        self.timed_locks.clear();
+        self.timed_lock_broadcast_accum_secs = 0.0;
+        self.visible_timed_locks.clear();
         self.last_remote_vitals.clear();
         self.last_remote_splats.clear();
         self.last_remote_sit.clear();
@@ -792,6 +770,11 @@ impl MultiplayerController {
         self.local_voice_muted_char_ptr = 0;
         self.sit_poll_accum_secs = 0.0;
         self.last_sent_sit = None;
+        crate::avatar::clear_local_injector_effects();
+        self.holding_remote_controller = false;
+        self.timed_locks.clear();
+        self.timed_lock_broadcast_accum_secs = 0.0;
+        self.visible_timed_locks.clear();
         self.presets_enumerated_in_world = false;
         self.local_preset_applied_in_world = false;
         if self.awaiting_snapshot_load_finish {
@@ -1123,15 +1106,19 @@ impl MultiplayerController {
 
     /// Produce an immutable [`MpUiSnapshot`] for UI rendering.
     pub fn snapshot(&self) -> MpUiSnapshot {
-        let carrying_peer_name =
-            self.carry_table
-                .carrying(self.local_peer_id)
-                .map(|(carried_id, _)| {
-                    self.peers
-                        .get(&carried_id)
-                        .map(|p| p.info.name.clone())
-                        .unwrap_or_else(|| format!("Peer #{carried_id}"))
-                });
+        let carrying_peer_name = self
+            .carry_table
+            .carrying(self.local_peer_id)
+            .map(|(carried_id, _)| self.peer_display_name(carried_id));
+        let paired_remote_peer_name = self
+            .paired_remote_peer_id
+            .map(|pid| self.peer_display_name(pid));
+        let locked_peer_items = self.collect_locked_peer_items();
+        let active_timed_locks = if self.mode == NetMode::Host {
+            self.timed_locks.snapshot_for_viewer(self.local_peer_id)
+        } else {
+            self.visible_timed_locks.clone()
+        };
         let peers = self
             .peers
             .iter()
@@ -1183,6 +1170,11 @@ impl MultiplayerController {
             snapshot_status: self.snapshot_status.clone(),
             snapshot_progress: self.snapshot_progress,
             carrying_peer_name,
+            holding_remote_controller: self.holding_remote_controller,
+            paired_remote_peer_id: self.paired_remote_peer_id,
+            paired_remote_peer_name,
+            locked_peer_items,
+            active_timed_locks,
             peers,
             recent_log: self.log.iter().cloned().collect(),
             counters: self.counters,

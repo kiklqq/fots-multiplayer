@@ -37,10 +37,11 @@ use crate::profile::{generate_player_uid, DEFAULT_PRESET};
 use crate::protocol::{
     seq_more_recent, CarryStyle, Channel, CharacterAnimEventData, CharacterAppearance,
     CharacterExpressionData, CharacterSitState, CharacterSpeechData, CharacterSplatsData,
-    CharacterVitalsData, CharacterVocalData, DoorAction, ElevatorAction, ItemLockSyncData,
-    ItemOwnerSyncData, ItemQuantitySyncData, ItemSecuritySyncData, LooseItemTransformData, NetQuat,
-    NetVec3, OwnershipKind, Packet, PeerActionKind, PeerInfo, PersistentGuid,
-    PlayerRagdollPoseData, SpawnEntityData, TetherSyncData, RENET_PROTOCOL_ID,
+    CharacterVitalsData, CharacterVocalData, DeviceControlKind, DoorAction, ElevatorAction,
+    ItemLockSyncData, ItemOwnerSyncData, ItemQuantitySyncData, ItemSecuritySyncData,
+    LooseItemTransformData, NetQuat, NetVec3, OwnershipKind, Packet, PeerActionKind, PeerInfo,
+    PersistentGuid, PlayerRagdollPoseData, SpawnEntityData, TetherSyncData, TimedLockInfo,
+    RENET_PROTOCOL_ID,
 };
 use crate::ui_state::{NetMode, PacketCounters};
 pub(crate) use client::client_send_pkt;
@@ -434,6 +435,15 @@ pub enum GameToNet {
     },
     /// Furniture sitting/lying `"Sit"` Animator layer state (`Ch1`, `#428`/`#431`).
     SendCharacterSitState(Option<CharacterSitState>),
+    /// Directed Wave 2 Vibe/Shock Remote, Bio-Injector, or Timed Lock command (`Ch1`, `#448`).
+    SendPeerDeviceControl {
+        target_peer_id: u32,
+        command: DeviceControlKind,
+    },
+    /// Host -> All timed-lock snapshot (server masks `remaining_secs = None` per hidden wearer, `#448`).
+    BroadcastTimedLocks {
+        locks: Vec<TimedLockInfo>,
+    },
     Shutdown,
 }
 
@@ -606,6 +616,14 @@ pub enum NetToGame {
     ApplyCharacterSitState {
         peer_id: u32,
         sit: Option<CharacterSitState>,
+    },
+    ApplyPeerDeviceControl {
+        actor_peer_id: u32,
+        target_peer_id: u32,
+        command: DeviceControlKind,
+    },
+    TimedLockStatusUpdated {
+        locks: Vec<TimedLockInfo>,
     },
     StatsUpdated(PacketCounters),
     Error(String),

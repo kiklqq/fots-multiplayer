@@ -433,6 +433,12 @@ impl MultiplayerController {
                 self.last_remote_vitals.remove(&peer_id);
                 self.last_remote_splats.remove(&peer_id);
                 self.last_remote_sit.remove(&peer_id);
+                if self.paired_remote_peer_id == Some(peer_id) {
+                    self.paired_remote_peer_id = None;
+                }
+                if self.mode == NetMode::Host && self.timed_locks.remove_peer(peer_id) > 0 {
+                    self.broadcast_host_timed_locks();
+                }
                 let label = self
                     .peers
                     .remove(&peer_id)
@@ -978,6 +984,24 @@ impl MultiplayerController {
                         .avatars_mut()
                         .set_peer_sit_state(peer_id, sit);
                 }
+            }
+            NetToGame::ApplyPeerDeviceControl {
+                actor_peer_id,
+                target_peer_id,
+                command,
+            } => {
+                if matches!(
+                    command,
+                    crate::protocol::DeviceControlKind::TimedLockSet { .. }
+                        | crate::protocol::DeviceControlKind::TimedLockCancel { .. }
+                ) {
+                    self.handle_host_timed_lock_command(actor_peer_id, target_peer_id, command);
+                } else if target_peer_id == self.local_peer_id {
+                    self.apply_local_device_command(actor_peer_id, &command);
+                }
+            }
+            NetToGame::TimedLockStatusUpdated { locks } => {
+                self.visible_timed_locks = locks;
             }
             NetToGame::StatsUpdated(counters) => {
                 self.counters = counters;

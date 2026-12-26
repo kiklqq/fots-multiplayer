@@ -2,7 +2,7 @@
 //! character vitals/traits/emotions/statuses, discrete body/facial expressions,
 //! skin splats, non-dialogue vocalizations, and spoken dialogue/bark reactions.
 
-use crate::protocol::{NetQuat, NetVec3, PeerId};
+use crate::protocol::{NetQuat, NetVec3, PeerId, PersistentGuid};
 use serde::{Deserialize, Serialize};
 
 /// Number of child humanoid bones replicated alongside `Hips` in [`PlayerRagdollPoseData`].
@@ -441,4 +441,71 @@ pub enum PeerActionKind {
     CarryStop,
     /// One-click riding crop / melee weapon strike delivered to the target peer (`#428`/`#431`).
     MeleeHit,
+}
+
+/// Remote control command for a worn `Proto.ItemEgg` vibrator (`#447`/`#448`).
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub enum VibeCommand {
+    /// Pattern index (`-1` = OFF, `0..patterns.len()` = active pattern).
+    Pattern(i32),
+    /// Inflate or deflate the egg (`ItemEgg::Inflate(inflate, true)`).
+    Inflate(bool),
+    /// Vibration speed/strength multiplier (clamped `0.2..=2.0`).
+    Strength(f32),
+}
+
+/// Remote control command for a worn `Proto.ItemZapper` / `electro_nipple_clamps` (`#447`/`#448`).
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub enum ShockCommand {
+    /// Trigger an electric shock pulse (`power` `0.1..=1.0`, `duration` `0.2..=4.0` s).
+    Zap { power: f32, duration: f32 },
+    /// Immediately stop an active shock (`ItemZapper::StopZap`).
+    Stop,
+}
+
+/// Bio-Injector pharmacological mode (`#447`/`#448`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum InjectorMode {
+    Sedative,
+    Stimulant,
+    Aphrodisiac,
+}
+
+impl InjectorMode {
+    #[inline]
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Sedative => "sedative",
+            Self::Stimulant => "stimulant",
+            Self::Aphrodisiac => "aphrodisiac",
+        }
+    }
+}
+
+/// Directed multiplayer scripted device / injector / timed-lock command (`Ch1`, `#448`).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub enum DeviceControlKind {
+    Vibe(VibeCommand),
+    Shock(ShockCommand),
+    Inject(InjectorMode),
+    TimedLockSet {
+        item_guid: PersistentGuid,
+        item_label: String,
+        duration_secs: f32,
+        hidden: bool,
+    },
+    TimedLockCancel {
+        item_guid: PersistentGuid,
+    },
+}
+
+/// Active Host-authoritative timed lock broadcast entry (`Ch1`, `#448`).
+/// `remaining_secs` is `None` when masked for the target wearer on a `hidden == true` lock.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct TimedLockInfo {
+    pub item_guid: PersistentGuid,
+    pub target_peer_id: PeerId,
+    pub item_label: String,
+    pub remaining_secs: Option<f32>,
+    pub hidden: bool,
 }

@@ -1,13 +1,18 @@
 //! Wave 1 helpers for furniture `CharacterSitState` change detection and 1-click Riding Crop
 //! (`Proto.ItemMeleeWeapon`) strike execution (`#428` / `#431`).
 
-use crate::avatar::is_unity_object_alive;
+use crate::avatar::{
+    find_held_bio_injector, find_held_remote_controller, is_unity_object_alive,
+    MP_CMD_INJECT_APHRODISIAC, MP_CMD_INJECT_SEDATIVE, MP_CMD_INJECT_STIMULANT, MP_CMD_PAIR_REMOTE,
+};
+use crate::game_sync::hooks::push_local_event;
 use crate::game_sync::hooks_anim::{
     play_local_operation_anim, ANIM_LAYER_SUFFIX_UPPER_BODY, OFFSET_OP_TMPL_PARAM,
-    PEER_ACTION_ANIM_PUSH,
+    PEER_ACTION_ANIM_HELP_UP, PEER_ACTION_ANIM_PUSH,
 };
 use crate::game_sync::items::{find_item_component, read_canonical_prefab_name};
-use crate::protocol::CharacterSitState;
+use crate::game_sync::LocalGameEvent;
+use crate::protocol::{CharacterSitState, InjectorMode};
 use core::ffi::c_void;
 use fots_modloader_il2cpp::{Il2CppObject, Il2CppString as RawIl2CppString};
 use fots_modloader_sdk::generated::TypeMeta;
@@ -41,6 +46,82 @@ static METHOD_ITEM_MELEE_WEAPON_ANIMATE: CachedRvaMethod = CachedRvaMethod::new(
 #[inline]
 pub fn can_strike_remote_peer_with_melee(local_mode: i32, has_held_melee: bool) -> bool {
     local_mode == 0 && has_held_melee
+}
+
+/// Returns `true` if `cmd` is one of the Wave 2 Remote / Bio-Injector peer wheel verbs (`#448`).
+#[inline]
+pub fn is_wave2_peer_wheel_cmd(cmd: &str) -> bool {
+    matches!(
+        cmd,
+        MP_CMD_PAIR_REMOTE
+            | MP_CMD_INJECT_SEDATIVE
+            | MP_CMD_INJECT_STIMULANT
+            | MP_CMD_INJECT_APHRODISIAC
+    )
+}
+
+/// Evaluate `CanExecuteOperation` eligibility for Wave 2 Remote / Bio-Injector peer wheel verbs.
+///
+/// # Safety
+/// Must be called on the Unity main thread with a valid `local_char`.
+pub unsafe fn can_execute_wave2_peer_op(
+    cmd: &str,
+    local_mode: i32,
+    local_char: *mut Il2CppObject,
+) -> bool {
+    if local_mode != 0 {
+        return false;
+    }
+    match cmd {
+        MP_CMD_PAIR_REMOTE => find_held_remote_controller(local_char).is_some(),
+        MP_CMD_INJECT_SEDATIVE | MP_CMD_INJECT_STIMULANT | MP_CMD_INJECT_APHRODISIAC => {
+            find_held_bio_injector(local_char).is_some()
+        }
+        _ => false,
+    }
+}
+
+/// Execute a Wave 2 Remote / Bio-Injector peer wheel verb, emitting the corresponding `LocalGameEvent`.
+///
+/// # Safety
+/// Must be called on the Unity main thread with live `local_char` and `target_char`.
+pub unsafe fn execute_wave2_peer_op(
+    cmd: &str,
+    local_char: *mut Il2CppObject,
+    target_char: *mut Il2CppObject,
+) -> bool {
+    match cmd {
+        MP_CMD_PAIR_REMOTE => {
+            if find_held_remote_controller(local_char).is_none() {
+                return false;
+            }
+            push_local_event(LocalGameEvent::RemotePaired {
+                target_char_ptr: target_char as usize,
+            });
+            true
+        }
+        MP_CMD_INJECT_SEDATIVE | MP_CMD_INJECT_STIMULANT | MP_CMD_INJECT_APHRODISIAC => {
+            if find_held_bio_injector(local_char).is_none() {
+                return false;
+            }
+            let mode = match cmd {
+                MP_CMD_INJECT_SEDATIVE => InjectorMode::Sedative,
+                MP_CMD_INJECT_STIMULANT => InjectorMode::Stimulant,
+                _ => InjectorMode::Aphrodisiac,
+            };
+            play_local_operation_anim(
+                local_char,
+                ANIM_LAYER_SUFFIX_UPPER_BODY,
+                PEER_ACTION_ANIM_HELP_UP,
+            );
+            push_local_event(LocalGameEvent::InjectPeer {
+                target_char_ptr: target_char as usize,
+                mode,
+            });
+            true
+        }
+        _ => false,
+    }
 }
 
 /// Returns `true` when two `Option<CharacterSitState>` samples differ meaningfully (handling

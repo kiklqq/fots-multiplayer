@@ -17,6 +17,7 @@ pub mod clone;
 pub mod clone_guards;
 pub mod clone_traits;
 pub mod crop_hit;
+pub mod devices;
 pub mod equip_submenu;
 pub mod expressions;
 pub mod hair;
@@ -89,6 +90,13 @@ pub use crop_hit::{
     trigger_local_melee_weapon_animate, LABEL_MP_STRIKE_CROP, MP_CMD_STRIKE_CROP,
     OFFSET_REPOSITORY_SPANK_SOUND, PRIORITY_MP_STRIKE_CROP, RVA_ITEM_MELEE_WEAPON_ANIMATE,
     TYPE_ITEM_MELEE_WEAPON,
+};
+pub use devices::{
+    apply_local_injector_effect, apply_local_shock_command, apply_local_vibe_command,
+    clamp_vibe_pattern_index, clear_local_injector_effects, find_held_bio_injector,
+    find_held_remote_controller, is_bio_injector_prefab, is_remote_controller_prefab,
+    tick_local_injector_effects, ActiveInjectorEffects, InjectorTickOutput,
+    MP_CMD_INJECT_APHRODISIAC, MP_CMD_INJECT_SEDATIVE, MP_CMD_INJECT_STIMULANT, MP_CMD_PAIR_REMOTE,
 };
 pub use equip_submenu::{
     filter_and_dedup_wear_options, format_equip_submenu_root_label,

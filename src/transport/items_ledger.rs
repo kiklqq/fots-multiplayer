@@ -178,6 +178,11 @@ impl HostEntityLedger {
         self.entities.get(guid)
     }
 
+    #[inline]
+    pub fn records(&self) -> &HashMap<PersistentGuid, EntityLedgerRecord> {
+        &self.entities
+    }
+
     /// Record a dynamically spawned entity in the Host ledger.
     pub fn record_spawn(&mut self, data: SpawnEntityData) {
         if data.guid.is_empty() {

@@ -12,6 +12,12 @@
 use crate::avatar::clone_guards::OFFSET_LIST_SIZE;
 use crate::avatar::clone_traits::allocate_empty_string_array;
 use crate::avatar::crop_hit::{LABEL_MP_STRIKE_CROP, MP_CMD_STRIKE_CROP, PRIORITY_MP_STRIKE_CROP};
+use crate::avatar::devices::{
+    LABEL_MP_INJECT_APHRODISIAC, LABEL_MP_INJECT_SEDATIVE, LABEL_MP_INJECT_STIMULANT,
+    LABEL_MP_PAIR_REMOTE, MP_CMD_INJECT_APHRODISIAC, MP_CMD_INJECT_SEDATIVE,
+    MP_CMD_INJECT_STIMULANT, MP_CMD_PAIR_REMOTE, PRIORITY_MP_INJECT_APHRODISIAC,
+    PRIORITY_MP_INJECT_SEDATIVE, PRIORITY_MP_INJECT_STIMULANT, PRIORITY_MP_PAIR_REMOTE,
+};
 use crate::avatar::equip_submenu::init_equip_submenu_pool;
 pub use crate::avatar::equip_submenu::MP_CMD_EQUIP_HELD_OPT;
 use crate::avatar::hair::clone_unity_object;
@@ -428,7 +434,7 @@ pub(crate) unsafe fn configure_cloned_operation_template(
     Ok(())
 }
 
-const CUSTOM_PEER_OP_SPECS: [(&str, &str, i32); 8] = [
+const CUSTOM_PEER_OP_SPECS: [(&str, &str, i32); 12] = [
     (
         LABEL_MP_EQUIP_HELD,
         CMD_MP_EQUIP_HELD,
@@ -438,6 +444,26 @@ const CUSTOM_PEER_OP_SPECS: [(&str, &str, i32); 8] = [
         LABEL_MP_STRIKE_CROP,
         MP_CMD_STRIKE_CROP,
         PRIORITY_MP_STRIKE_CROP,
+    ),
+    (
+        LABEL_MP_PAIR_REMOTE,
+        MP_CMD_PAIR_REMOTE,
+        PRIORITY_MP_PAIR_REMOTE,
+    ),
+    (
+        LABEL_MP_INJECT_SEDATIVE,
+        MP_CMD_INJECT_SEDATIVE,
+        PRIORITY_MP_INJECT_SEDATIVE,
+    ),
+    (
+        LABEL_MP_INJECT_STIMULANT,
+        MP_CMD_INJECT_STIMULANT,
+        PRIORITY_MP_INJECT_STIMULANT,
+    ),
+    (
+        LABEL_MP_INJECT_APHRODISIAC,
+        MP_CMD_INJECT_APHRODISIAC,
+        PRIORITY_MP_INJECT_APHRODISIAC,
     ),
     (
         LABEL_MP_CARRY_PUTDOWN,
@@ -459,10 +485,14 @@ const CUSTOM_PEER_OP_SPECS: [(&str, &str, i32); 8] = [
     (LABEL_MP_PUSH, CMD_MP_PUSH, PRIORITY_MP_PUSH),
 ];
 
-const CUSTOM_PEER_CACHED_COMMANDS: [&str; 9] = [
+const CUSTOM_PEER_CACHED_COMMANDS: [&str; 13] = [
     CMD_MP_EQUIP_HELD,
     MP_CMD_EQUIP_HELD_OPT,
     MP_CMD_STRIKE_CROP,
+    MP_CMD_PAIR_REMOTE,
+    MP_CMD_INJECT_SEDATIVE,
+    MP_CMD_INJECT_STIMULANT,
+    MP_CMD_INJECT_APHRODISIAC,
     CMD_MP_CARRY_PUTDOWN,
     CMD_MP_HELP_UP,
     CMD_MP_OPEN_INV,

@@ -326,6 +326,21 @@ pub(crate) fn handle_client_command(
                 &mut st.counters,
             );
         }
+        GameToNet::SendPeerDeviceControl {
+            target_peer_id,
+            command,
+        } if st.local_peer_id != 0 => {
+            client_send_pkt(
+                client,
+                Channel::ReliableOrdered,
+                &Packet::PeerDeviceControl {
+                    actor_peer_id: st.local_peer_id,
+                    target_peer_id,
+                    command,
+                },
+                &mut st.counters,
+            );
+        }
         GameToNet::Shutdown => return true,
         _ => {}
     }

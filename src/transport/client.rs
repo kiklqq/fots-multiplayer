@@ -713,6 +713,20 @@ fn handle_client_packet(
         Packet::CharacterSitSync { peer_id, sit } => {
             let _ = from_net_tx.send(NetToGame::ApplyCharacterSitState { peer_id, sit });
         }
+        Packet::PeerDeviceControl {
+            actor_peer_id,
+            target_peer_id,
+            command,
+        } if target_peer_id == st.local_peer_id => {
+            let _ = from_net_tx.send(NetToGame::ApplyPeerDeviceControl {
+                actor_peer_id,
+                target_peer_id,
+                command,
+            });
+        }
+        Packet::TimedLockStatus { locks } => {
+            let _ = from_net_tx.send(NetToGame::TimedLockStatusUpdated { locks });
+        }
         _ => {}
     }
     false

@@ -120,7 +120,6 @@ static METHOD_OPERATION_GET_COMMAND: CachedRvaMethod = CachedRvaMethod::new(
     rvas::proto::operation::GET_COMMAND.rva,
     "Proto.Operation::GetCommand",
 );
-
 static METHOD_OPERATION_GET_ANIMATION_STATE_NAME: CachedRvaMethod = CachedRvaMethod::new(
     types::proto::OPERATION,
     b"GetAnimationStateName\0",
@@ -128,7 +127,6 @@ static METHOD_OPERATION_GET_ANIMATION_STATE_NAME: CachedRvaMethod = CachedRvaMet
     rvas::proto::operation::GET_ANIMATION_STATE_NAME.rva,
     "Proto.Operation::GetAnimationStateName",
 );
-
 static METHOD_CHAR_GET_CLIP: CachedRvaMethod = CachedRvaMethod::new(
     types::proto::CHARACTER,
     b"GetClip\0",
@@ -136,7 +134,6 @@ static METHOD_CHAR_GET_CLIP: CachedRvaMethod = CachedRvaMethod::new(
     rvas::proto::character::GET_CLIP.rva,
     "Proto.Character::GetClip",
 );
-
 static METHOD_ANIMATION_CLIP_GET_LENGTH: CachedRvaMethod = CachedRvaMethod::new(
     TYPE_UNITY_ANIMATION_CLIP,
     b"get_length\0",
@@ -144,7 +141,6 @@ static METHOD_ANIMATION_CLIP_GET_LENGTH: CachedRvaMethod = CachedRvaMethod::new(
     RVA_ANIMATION_CLIP_GET_LENGTH,
     "UnityEngine.AnimationClip::get_length",
 );
-
 static METHOD_CHAR_PLAY_ANIMATION_CORO: CachedRvaMethod = CachedRvaMethod::new(
     types::proto::CHARACTER,
     b"PlayAnimationCoro\0",
@@ -152,7 +148,6 @@ static METHOD_CHAR_PLAY_ANIMATION_CORO: CachedRvaMethod = CachedRvaMethod::new(
     rvas::proto::character::PLAY_ANIMATION_CORO.rva,
     "Proto.Character::PlayAnimationCoro",
 );
-
 static METHOD_MONO_START_COROUTINE: CachedRvaMethod = CachedRvaMethod::new(
     TYPE_UNITY_MONO_BEHAVIOUR,
     b"StartCoroutine\0",
@@ -160,7 +155,6 @@ static METHOD_MONO_START_COROUTINE: CachedRvaMethod = CachedRvaMethod::new(
     RVA_MONO_START_COROUTINE,
     "UnityEngine.MonoBehaviour::StartCoroutine(IEnumerator)",
 );
-
 static METHOD_CHAR_GET_ITEMS_ON_OPERATOR: CachedRvaMethod = CachedRvaMethod::new(
     types::proto::CHARACTER,
     b"GetItemsOnOperator\0",
@@ -168,7 +162,6 @@ static METHOD_CHAR_GET_ITEMS_ON_OPERATOR: CachedRvaMethod = CachedRvaMethod::new
     RVA_CHARACTER_GET_ITEMS_ON_OPERATOR,
     "Proto.Character::GetItemsOnOperator(Operator)",
 );
-
 static METHOD_CHAR_SET_CURRENT_CONTAINER: CachedRvaMethod = CachedRvaMethod::new(
     types::proto::CHARACTER,
     b"SetCurrentContainer\0",
@@ -811,7 +804,7 @@ fn is_mp_peer_wheel_cmd(cmd: &str) -> bool {
             | MP_CMD_CARRY_FRONT
             | MP_CMD_CARRY_PUTDOWN
             | MP_CMD_STRIKE_CROP
-    )
+    ) || crate::game_sync::sit_melee::is_wave2_peer_wheel_cmd(cmd)
 }
 
 /// `Util.Ter` enum values (`False = -1`, `Unknown = 0`, `True = 1`).
@@ -914,7 +907,9 @@ unsafe extern "C-unwind" fn detour_char_can_execute_operation(
                     local_mode,
                     find_held_melee_weapon(local_char).is_some(),
                 ),
-                _ => false,
+                other => crate::game_sync::sit_melee::can_execute_wave2_peer_op(
+                    other, local_mode, local_char,
+                ),
             };
             return if allowed {
                 UTIL_TER_TRUE
@@ -979,6 +974,15 @@ unsafe extern "C-unwind" fn detour_char_execute_operation(
                         push_local_event(LocalGameEvent::PeerInventoryOpened {
                             target_char_ptr: this as usize,
                         });
+                        OPERATION_STATE_SUCCESS
+                    } else {
+                        OPERATION_STATE_FAILURE
+                    };
+                }
+                if crate::game_sync::sit_melee::is_wave2_peer_wheel_cmd(&cmd) {
+                    return if crate::game_sync::sit_melee::execute_wave2_peer_op(
+                        &cmd, local_char, this,
+                    ) {
                         OPERATION_STATE_SUCCESS
                     } else {
                         OPERATION_STATE_FAILURE

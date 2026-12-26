@@ -138,8 +138,8 @@ use crate::avatar::RemoteAvatarRegistry;
 use crate::interpolation::InterpolatedPose;
 use crate::protocol::{
     CharacterAnimEventData, CharacterAppearance, CharacterSpeechData, CharacterVocalEvent,
-    DoorAction, ElevatorAction, ExpressionAction, NetQuat, NetVec3, PeerActionKind, PersistentGuid,
-    PlayerRagdollPoseData,
+    DoorAction, ElevatorAction, ExpressionAction, InjectorMode, NetQuat, NetVec3, PeerActionKind,
+    PersistentGuid, PlayerRagdollPoseData,
 };
 use crate::suppress::PendingDestroySet;
 use core::mem::{align_of, size_of};
@@ -305,6 +305,13 @@ pub enum LocalGameEvent {
     },
     PeerInventoryOpened {
         target_char_ptr: usize,
+    },
+    RemotePaired {
+        target_char_ptr: usize,
+    },
+    InjectPeer {
+        target_char_ptr: usize,
+        mode: InjectorMode,
     },
     CarryPutdownRequested,
 }
