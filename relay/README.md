@@ -6,6 +6,10 @@ Standalone TypeScript / **Bun** server providing:
 
 Zero `renet2` or `postcard` dependency on the server — runs on Linux, Windows, macOS, ARM64, or Docker without cross-compilation.
 
+> **Status:** Experimental prototype / proof of concept — not a production-grade server.
+>
+> **Required for Docker / remote VPS hosting:** Both **`FOTS_UDP_PORT`** (matching `-p <port>:<port>/udp`) and **`RELAY_PUBLIC_HOST`** (public IP or hostname) are **required** so remote clients can reach the UDP relay.
+
 ## Quick Start (Local)
 
 ```bash
@@ -26,8 +30,8 @@ bun test
 | `FOTS_HTTP_PORT` | `7780` | HTTP discovery API port |
 | `FOTS_UDP_HOST` | `0.0.0.0` | UDP relay bind address |
 | `RELAY_UDP_PORT_RANGE` | `30000-59999` | Random free UDP port range sampled at startup |
-| `FOTS_UDP_PORT` | *(unset)* | Optional pinned UDP port override (for strict firewalls) |
-| `RELAY_PUBLIC_HOST` | `127.0.0.1` | Public IP/hostname advertised in `/v1/health`, `/v1/rooms`, and `/join` |
+| `FOTS_UDP_PORT` | *(required in Docker/VPS)* | **Required** pinned UDP port for Docker / firewalled VPS (`-p <port>:<port>/udp`) |
+| `RELAY_PUBLIC_HOST` | *(required in Docker/VPS)* | **Required** public IP/hostname advertised in `/v1/health`, `/v1/rooms`, and `/join` (local default: `127.0.0.1`) |
 | `FOTS_MAX_ROOMS` | `512` | Max concurrent rooms |
 | `FOTS_MAX_PLAYERS` | `8` | Max players per room (`2..=8`) |
 | `FOTS_HOST_TIMEOUT_MS` | `5000` | Silence timeout before triggering Host Migration (`15000` when loading) |
