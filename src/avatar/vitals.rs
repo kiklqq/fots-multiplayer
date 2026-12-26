@@ -3,8 +3,8 @@
 
 use crate::avatar::carry::has_active_carrier_attachment;
 use crate::avatar::clone_traits::{
-    set_trait_rested_and_frozen, OFFSET_CHARACTER_MODEL_ALLOW_CHANGING_SKIN_MATERIALS,
-    OFFSET_TRAIT_VALUE,
+    OFFSET_CHARACTER_MODEL_ALLOW_CHANGING_SKIN_MATERIALS, OFFSET_TRAIT_VALUE,
+    set_trait_rested_and_frozen,
 };
 use crate::avatar::expressions::{RemoteExpressionPlayer, TYPE_FACIAL_FULL};
 use crate::avatar::leash::character_has_worn_collar;
@@ -15,17 +15,17 @@ use crate::avatar::puppet::{
 use crate::avatar::reactions::play_remote_speech_on_clone;
 use crate::plugin::log_warn_host;
 use crate::protocol::{
-    character_attitude, character_status, dequantize_signed_i8, dequantize_unit_u8,
-    quantize_signed_f32, quantize_unit_f32, CharacterSpeechData, CharacterVitalsData, PeerId,
+    CharacterSpeechData, CharacterVitalsData, PeerId, character_attitude, character_status,
+    dequantize_signed_i8, dequantize_unit_u8, quantize_signed_f32, quantize_unit_f32,
 };
 use crate::suppress::{SuppressCategory, SuppressGuard};
 use fots_modloader_il2cpp::{Il2CppObject, Il2CppString as RawIl2CppString};
-use fots_modloader_sdk::generated::{offsets, types, TypeMeta};
+use fots_modloader_sdk::generated::{TypeMeta, offsets, types};
 use fots_modloader_sdk::il2cpp::{
-    read_field, read_il2cpp_string, write_value_field, CachedRvaMethod, Il2CppArray, Il2CppList,
-    Il2CppString,
+    CachedRvaMethod, Il2CppArray, Il2CppList, Il2CppString, read_field, read_il2cpp_string,
+    write_value_field,
 };
-use fots_modloader_sdk::unity::{is_unity_object_alive, Component};
+use fots_modloader_sdk::unity::{Component, is_unity_object_alive};
 
 /// Verified `Proto.CharacterModel` offsets (`dump.cs` TypeDefIndex 2067).
 pub const OFFSET_CHARACTER_MODEL_HEALTH: usize = 0x50;
@@ -244,12 +244,15 @@ pub(crate) unsafe fn update_character_body_override_layer_weight(
     character: *mut Il2CppObject,
     mut stance: i32,
 ) {
-    if !is_unity_object_alive(character) {
-        return;
+    unsafe {
+        if !is_unity_object_alive(character) {
+            return;
+        }
+        let _guard = SuppressGuard::enter(SuppressCategory::Items);
+        let mut duration: f32 = 0.0;
+        let _ =
+            METHOD_UPDATE_BODY_OVERRIDE_LAYER_WEIGHT.call2(character, &mut stance, &mut duration);
     }
-    let _guard = SuppressGuard::enter(SuppressCategory::Items);
-    let mut duration: f32 = 0.0;
-    let _ = METHOD_UPDATE_BODY_OVERRIDE_LAYER_WEIGHT.call2(character, &mut stance, &mut duration);
 }
 
 /// Synchronously refresh `Proto.Character`'s body-override Animator layer references & weights
@@ -258,14 +261,17 @@ pub(crate) unsafe fn update_character_body_override_layer_weight(
 /// # Safety
 /// Must be called on the Unity main thread with a live `Proto.Character`.
 pub(crate) unsafe fn refresh_character_body_overrides(character: *mut Il2CppObject) {
-    if !is_unity_object_alive(character) {
-        return;
+    unsafe {
+        if !is_unity_object_alive(character) {
+            return;
+        }
+        let mut phase: i32 = 1;
+        let _ = METHOD_UPDATE_BODY_OVERRIDE_REFERENCES.call1(character, &mut phase);
+        let mut stance: i32 = read_field(character, offsets::proto::character::instance::STANCE);
+        let mut duration: f32 = 0.0;
+        let _ =
+            METHOD_UPDATE_BODY_OVERRIDE_LAYER_WEIGHT.call2(character, &mut stance, &mut duration);
     }
-    let mut phase: i32 = 1;
-    let _ = METHOD_UPDATE_BODY_OVERRIDE_REFERENCES.call1(character, &mut phase);
-    let mut stance: i32 = read_field(character, offsets::proto::character::instance::STANCE);
-    let mut duration: f32 = 0.0;
-    let _ = METHOD_UPDATE_BODY_OVERRIDE_LAYER_WEIGHT.call2(character, &mut stance, &mut duration);
 }
 static METHOD_SERIALIZE_SPLATS: CachedRvaMethod = CachedRvaMethod::new(
     types::proto::CHARACTER_MODEL,
@@ -483,37 +489,43 @@ impl RemoteVitalsState {
 
 #[inline]
 unsafe fn read_trait_unit(model: *mut Il2CppObject, field_off: usize, default: f32) -> f32 {
-    let trait_ptr: *mut Il2CppObject = read_field(model, field_off);
-    if trait_ptr.is_null() {
-        return default;
-    }
-    let val: f32 = read_field(trait_ptr, OFFSET_TRAIT_VALUE);
-    if val.is_finite() {
-        val.clamp(0.0, 1.0)
-    } else {
-        default
+    unsafe {
+        let trait_ptr: *mut Il2CppObject = read_field(model, field_off);
+        if trait_ptr.is_null() {
+            return default;
+        }
+        let val: f32 = read_field(trait_ptr, OFFSET_TRAIT_VALUE);
+        if val.is_finite() {
+            val.clamp(0.0, 1.0)
+        } else {
+            default
+        }
     }
 }
 
 #[inline]
 unsafe fn read_emotion_signed(model: *mut Il2CppObject, field_off: usize) -> f32 {
-    let emo_ptr: *mut Il2CppObject = read_field(model, field_off);
-    if emo_ptr.is_null() {
-        return 0.0;
-    }
-    let val: f32 = read_field(emo_ptr, OFFSET_EMOTION_VALUE);
-    if val.is_finite() {
-        val.clamp(-1.0, 1.0)
-    } else {
-        0.0
+    unsafe {
+        let emo_ptr: *mut Il2CppObject = read_field(model, field_off);
+        if emo_ptr.is_null() {
+            return 0.0;
+        }
+        let val: f32 = read_field(emo_ptr, OFFSET_EMOTION_VALUE);
+        if val.is_finite() {
+            val.clamp(-1.0, 1.0)
+        } else {
+            0.0
+        }
     }
 }
 
 #[inline]
 unsafe fn write_emotion_value(model: *mut Il2CppObject, field_off: usize, value: f32) {
-    let emo_ptr: *mut Il2CppObject = read_field(model, field_off);
-    if !emo_ptr.is_null() {
-        write_value_field::<f32>(emo_ptr, OFFSET_EMOTION_VALUE, value.clamp(-1.0, 1.0));
+    unsafe {
+        let emo_ptr: *mut Il2CppObject = read_field(model, field_off);
+        if !emo_ptr.is_null() {
+            write_value_field::<f32>(emo_ptr, OFFSET_EMOTION_VALUE, value.clamp(-1.0, 1.0));
+        }
     }
 }
 
@@ -527,132 +539,134 @@ pub unsafe fn read_local_character_vitals(
     peer_id: PeerId,
     seq: u16,
 ) -> Option<CharacterVitalsData> {
-    if !is_unity_object_alive(local_char) {
-        return None;
-    }
-    let model: *mut Il2CppObject =
-        read_field(local_char, offsets::proto::character::instance::MODEL);
-    if !is_unity_object_alive(model) {
-        return None;
-    }
+    unsafe {
+        if !is_unity_object_alive(local_char) {
+            return None;
+        }
+        let model: *mut Il2CppObject =
+            read_field(local_char, offsets::proto::character::instance::MODEL);
+        if !is_unity_object_alive(model) {
+            return None;
+        }
 
-    let health = read_trait_unit(model, OFFSET_CHARACTER_MODEL_HEALTH, 1.0);
-    let willpower = read_trait_unit(model, OFFSET_CHARACTER_MODEL_WILLPOWER, 1.0);
-    let comfort = read_trait_unit(model, OFFSET_CHARACTER_MODEL_COMFORT, 1.0);
-    let stamina = read_trait_unit(model, OFFSET_CHARACTER_MODEL_STAMINA, 1.0);
-    let focus = read_trait_unit(model, OFFSET_CHARACTER_MODEL_FOCUS, 1.0);
-    let desire = read_trait_unit(model, OFFSET_CHARACTER_MODEL_DESIRE, 0.0);
-    let pleasure = read_trait_unit(model, OFFSET_CHARACTER_MODEL_PLEASURE, 0.0);
-    let orgasm = read_trait_unit(model, OFFSET_CHARACTER_MODEL_ORGASM, 0.0);
-    let afterglow = read_trait_unit(model, OFFSET_CHARACTER_MODEL_AFTERGLOW, 0.0);
-    let temperature = read_trait_unit(model, OFFSET_CHARACTER_MODEL_TEMPERATURE, 0.5);
-    let balance = read_trait_unit(model, OFFSET_CHARACTER_MODEL_BALANCE, 1.0);
-    let wetness = read_trait_unit(model, OFFSET_CHARACTER_MODEL_WETNESS, 0.0);
-    let oil = read_trait_unit(model, OFFSET_CHARACTER_MODEL_OIL, 0.0);
-    let sweat = read_trait_unit(model, OFFSET_CHARACTER_MODEL_SWEAT, 0.0);
+        let health = read_trait_unit(model, OFFSET_CHARACTER_MODEL_HEALTH, 1.0);
+        let willpower = read_trait_unit(model, OFFSET_CHARACTER_MODEL_WILLPOWER, 1.0);
+        let comfort = read_trait_unit(model, OFFSET_CHARACTER_MODEL_COMFORT, 1.0);
+        let stamina = read_trait_unit(model, OFFSET_CHARACTER_MODEL_STAMINA, 1.0);
+        let focus = read_trait_unit(model, OFFSET_CHARACTER_MODEL_FOCUS, 1.0);
+        let desire = read_trait_unit(model, OFFSET_CHARACTER_MODEL_DESIRE, 0.0);
+        let pleasure = read_trait_unit(model, OFFSET_CHARACTER_MODEL_PLEASURE, 0.0);
+        let orgasm = read_trait_unit(model, OFFSET_CHARACTER_MODEL_ORGASM, 0.0);
+        let afterglow = read_trait_unit(model, OFFSET_CHARACTER_MODEL_AFTERGLOW, 0.0);
+        let temperature = read_trait_unit(model, OFFSET_CHARACTER_MODEL_TEMPERATURE, 0.5);
+        let balance = read_trait_unit(model, OFFSET_CHARACTER_MODEL_BALANCE, 1.0);
+        let wetness = read_trait_unit(model, OFFSET_CHARACTER_MODEL_WETNESS, 0.0);
+        let oil = read_trait_unit(model, OFFSET_CHARACTER_MODEL_OIL, 0.0);
+        let sweat = read_trait_unit(model, OFFSET_CHARACTER_MODEL_SWEAT, 0.0);
 
-    let contentment = read_emotion_signed(model, OFFSET_CHARACTER_MODEL_CONTENTMENT);
-    let excitation = read_emotion_signed(model, OFFSET_CHARACTER_MODEL_EXCITATION);
-    let motivation = read_emotion_signed(model, OFFSET_CHARACTER_MODEL_MOTIVATION);
+        let contentment = read_emotion_signed(model, OFFSET_CHARACTER_MODEL_CONTENTMENT);
+        let excitation = read_emotion_signed(model, OFFSET_CHARACTER_MODEL_EXCITATION);
+        let motivation = read_emotion_signed(model, OFFSET_CHARACTER_MODEL_MOTIVATION);
 
-    let mut flags = 0u16;
-    let alive = health > 0.0;
-    if alive {
-        flags |= character_status::ALIVE;
-    }
-    let mut need_alive: u8 = 1;
-    let conscious = METHOD_IS_CONSCIOUS
-        .call1_unbox::<u8, _>(local_char, &mut need_alive)
-        .map_or(alive && focus > 0.0, |v| v != 0);
-    if conscious {
-        flags |= character_status::CONSCIOUS;
-    }
-    if orgasm > 0.0 {
-        flags |= character_status::CUMMING;
-    }
-    if METHOD_IS_IN_PAIN
-        .call0_unbox::<u8>(local_char)
-        .is_ok_and(|v| v != 0)
-    {
-        flags |= character_status::IN_PAIN;
-    }
-    if METHOD_IS_GAGGED
-        .call0_unbox::<u8>(local_char)
-        .is_ok_and(|v| v != 0)
-    {
-        flags |= character_status::GAGGED;
-    }
-    if METHOD_IS_BLINDFOLDED
-        .call0_unbox::<u8>(local_char)
-        .is_ok_and(|v| v != 0)
-    {
-        flags |= character_status::BLINDFOLDED;
-    }
-    if METHOD_IS_BOUND_ARMS
-        .call0_unbox::<u8>(local_char)
-        .is_ok_and(|v| v != 0)
-    {
-        flags |= character_status::BOUND_ARMS;
-    }
-    if METHOD_IS_BOUND_LEGS
-        .call0_unbox::<u8>(local_char)
-        .is_ok_and(|v| v != 0)
-    {
-        flags |= character_status::BOUND_LEGS;
-    }
-    let control_mode: i32 = read_field(
-        local_char,
-        offsets::proto::character::instance::CONTROL_MODE,
-    );
-    if conscious && control_mode == 0 {
-        flags |= character_status::UPRIGHT;
-    }
-    if METHOD_IS_HOPPING
-        .call0_unbox::<u8>(local_char)
-        .is_ok_and(|v| v != 0)
-    {
-        flags |= character_status::HOPPING;
-    }
-    let attitude_raw: i32 = read_field(local_char, OFFSET_CHARACTER_ATTITUDE);
-    let has_sub_attachment =
-        !read_field::<*mut Il2CppObject>(local_char, OFFSET_CHARACTER_CURRENT_SUB_ATTACHMENT)
-            .is_null();
-    let attitude = resolve_effective_character_attitude(attitude_raw, has_sub_attachment);
-    if has_sub_attachment
-        || attitude == character_attitude::SUBMISSIVE
-        || METHOD_IS_SUBMISSIVE
+        let mut flags = 0u16;
+        let alive = health > 0.0;
+        if alive {
+            flags |= character_status::ALIVE;
+        }
+        let mut need_alive: u8 = 1;
+        let conscious = METHOD_IS_CONSCIOUS
+            .call1_unbox::<u8, _>(local_char, &mut need_alive)
+            .map_or(alive && focus > 0.0, |v| v != 0);
+        if conscious {
+            flags |= character_status::CONSCIOUS;
+        }
+        if orgasm > 0.0 {
+            flags |= character_status::CUMMING;
+        }
+        if METHOD_IS_IN_PAIN
             .call0_unbox::<u8>(local_char)
             .is_ok_and(|v| v != 0)
-    {
-        flags |= character_status::SUBMISSIVE;
-    }
-    if character_has_worn_collar(local_char) {
-        flags |= character_status::HAS_COLLAR;
-    }
+        {
+            flags |= character_status::IN_PAIN;
+        }
+        if METHOD_IS_GAGGED
+            .call0_unbox::<u8>(local_char)
+            .is_ok_and(|v| v != 0)
+        {
+            flags |= character_status::GAGGED;
+        }
+        if METHOD_IS_BLINDFOLDED
+            .call0_unbox::<u8>(local_char)
+            .is_ok_and(|v| v != 0)
+        {
+            flags |= character_status::BLINDFOLDED;
+        }
+        if METHOD_IS_BOUND_ARMS
+            .call0_unbox::<u8>(local_char)
+            .is_ok_and(|v| v != 0)
+        {
+            flags |= character_status::BOUND_ARMS;
+        }
+        if METHOD_IS_BOUND_LEGS
+            .call0_unbox::<u8>(local_char)
+            .is_ok_and(|v| v != 0)
+        {
+            flags |= character_status::BOUND_LEGS;
+        }
+        let control_mode: i32 = read_field(
+            local_char,
+            offsets::proto::character::instance::CONTROL_MODE,
+        );
+        if conscious && control_mode == 0 {
+            flags |= character_status::UPRIGHT;
+        }
+        if METHOD_IS_HOPPING
+            .call0_unbox::<u8>(local_char)
+            .is_ok_and(|v| v != 0)
+        {
+            flags |= character_status::HOPPING;
+        }
+        let attitude_raw: i32 = read_field(local_char, OFFSET_CHARACTER_ATTITUDE);
+        let has_sub_attachment =
+            !read_field::<*mut Il2CppObject>(local_char, OFFSET_CHARACTER_CURRENT_SUB_ATTACHMENT)
+                .is_null();
+        let attitude = resolve_effective_character_attitude(attitude_raw, has_sub_attachment);
+        if has_sub_attachment
+            || attitude == character_attitude::SUBMISSIVE
+            || METHOD_IS_SUBMISSIVE
+                .call0_unbox::<u8>(local_char)
+                .is_ok_and(|v| v != 0)
+        {
+            flags |= character_status::SUBMISSIVE;
+        }
+        if character_has_worn_collar(local_char) {
+            flags |= character_status::HAS_COLLAR;
+        }
 
-    Some(CharacterVitalsData {
-        peer_id,
-        seq,
-        status_flags: flags,
-        attitude,
-        health: quantize_unit_f32(health),
-        willpower: quantize_unit_f32(willpower),
-        comfort: quantize_unit_f32(comfort),
-        stamina: quantize_unit_f32(stamina),
-        focus: quantize_unit_f32(focus),
-        desire: quantize_unit_f32(desire),
-        pleasure: quantize_unit_f32(pleasure),
-        orgasm: quantize_unit_f32(orgasm),
-        afterglow: quantize_unit_f32(afterglow),
-        temperature: quantize_unit_f32(temperature),
-        balance: quantize_unit_f32(balance),
-        wetness: quantize_unit_f32(wetness),
-        oil: quantize_unit_f32(oil),
-        sweat: quantize_unit_f32(sweat),
-        contentment: quantize_signed_f32(contentment),
-        excitation: quantize_signed_f32(excitation),
-        motivation: quantize_signed_f32(motivation),
-    })
+        Some(CharacterVitalsData {
+            peer_id,
+            seq,
+            status_flags: flags,
+            attitude,
+            health: quantize_unit_f32(health),
+            willpower: quantize_unit_f32(willpower),
+            comfort: quantize_unit_f32(comfort),
+            stamina: quantize_unit_f32(stamina),
+            focus: quantize_unit_f32(focus),
+            desire: quantize_unit_f32(desire),
+            pleasure: quantize_unit_f32(pleasure),
+            orgasm: quantize_unit_f32(orgasm),
+            afterglow: quantize_unit_f32(afterglow),
+            temperature: quantize_unit_f32(temperature),
+            balance: quantize_unit_f32(balance),
+            wetness: quantize_unit_f32(wetness),
+            oil: quantize_unit_f32(oil),
+            sweat: quantize_unit_f32(sweat),
+            contentment: quantize_signed_f32(contentment),
+            excitation: quantize_signed_f32(excitation),
+            motivation: quantize_signed_f32(motivation),
+        })
+    }
 }
 
 /// Write all 14 synced `Proto.Trait` fields (keeping `frozen = 1`), all 3 `Proto.Emotion` fields,
@@ -668,97 +682,99 @@ pub unsafe fn apply_vitals_to_clone_model(
     local_model: *mut Il2CppObject,
     vitals: &CharacterVitalsData,
 ) -> usize {
-    if clone_model.is_null() || (!local_model.is_null() && clone_model == local_model) {
-        return 0;
-    }
-    write_value_field::<u8>(
-        clone_model,
-        OFFSET_CHARACTER_MODEL_ALLOW_CHANGING_SKIN_MATERIALS,
-        0,
-    );
-
-    let pairs: [(usize, f32); 14] = [
-        (
-            OFFSET_CHARACTER_MODEL_HEALTH,
-            dequantize_unit_u8(vitals.health),
-        ),
-        (
-            OFFSET_CHARACTER_MODEL_WILLPOWER,
-            dequantize_unit_u8(vitals.willpower),
-        ),
-        (
-            OFFSET_CHARACTER_MODEL_COMFORT,
-            dequantize_unit_u8(vitals.comfort),
-        ),
-        (
-            OFFSET_CHARACTER_MODEL_STAMINA,
-            dequantize_unit_u8(vitals.stamina),
-        ),
-        (
-            OFFSET_CHARACTER_MODEL_FOCUS,
-            dequantize_unit_u8(vitals.focus),
-        ),
-        (
-            OFFSET_CHARACTER_MODEL_DESIRE,
-            dequantize_unit_u8(vitals.desire),
-        ),
-        (
-            OFFSET_CHARACTER_MODEL_PLEASURE,
-            dequantize_unit_u8(vitals.pleasure),
-        ),
-        (
-            OFFSET_CHARACTER_MODEL_ORGASM,
-            dequantize_unit_u8(vitals.orgasm),
-        ),
-        (
-            OFFSET_CHARACTER_MODEL_AFTERGLOW,
-            dequantize_unit_u8(vitals.afterglow),
-        ),
-        (
-            OFFSET_CHARACTER_MODEL_TEMPERATURE,
-            dequantize_unit_u8(vitals.temperature),
-        ),
-        (
-            OFFSET_CHARACTER_MODEL_BALANCE,
-            dequantize_unit_u8(vitals.balance),
-        ),
-        (
-            OFFSET_CHARACTER_MODEL_WETNESS,
-            dequantize_unit_u8(vitals.wetness),
-        ),
-        (OFFSET_CHARACTER_MODEL_OIL, dequantize_unit_u8(vitals.oil)),
-        (
-            OFFSET_CHARACTER_MODEL_SWEAT,
-            dequantize_unit_u8(vitals.sweat),
-        ),
-    ];
-
-    let mut updated = 0usize;
-    for (off, val) in pairs {
-        let trait_ptr: *mut Il2CppObject = read_field(clone_model, off);
-        if !trait_ptr.is_null() {
-            set_trait_rested_and_frozen(trait_ptr, val);
-            updated += 1;
+    unsafe {
+        if clone_model.is_null() || (!local_model.is_null() && clone_model == local_model) {
+            return 0;
         }
+        write_value_field::<u8>(
+            clone_model,
+            OFFSET_CHARACTER_MODEL_ALLOW_CHANGING_SKIN_MATERIALS,
+            0,
+        );
+
+        let pairs: [(usize, f32); 14] = [
+            (
+                OFFSET_CHARACTER_MODEL_HEALTH,
+                dequantize_unit_u8(vitals.health),
+            ),
+            (
+                OFFSET_CHARACTER_MODEL_WILLPOWER,
+                dequantize_unit_u8(vitals.willpower),
+            ),
+            (
+                OFFSET_CHARACTER_MODEL_COMFORT,
+                dequantize_unit_u8(vitals.comfort),
+            ),
+            (
+                OFFSET_CHARACTER_MODEL_STAMINA,
+                dequantize_unit_u8(vitals.stamina),
+            ),
+            (
+                OFFSET_CHARACTER_MODEL_FOCUS,
+                dequantize_unit_u8(vitals.focus),
+            ),
+            (
+                OFFSET_CHARACTER_MODEL_DESIRE,
+                dequantize_unit_u8(vitals.desire),
+            ),
+            (
+                OFFSET_CHARACTER_MODEL_PLEASURE,
+                dequantize_unit_u8(vitals.pleasure),
+            ),
+            (
+                OFFSET_CHARACTER_MODEL_ORGASM,
+                dequantize_unit_u8(vitals.orgasm),
+            ),
+            (
+                OFFSET_CHARACTER_MODEL_AFTERGLOW,
+                dequantize_unit_u8(vitals.afterglow),
+            ),
+            (
+                OFFSET_CHARACTER_MODEL_TEMPERATURE,
+                dequantize_unit_u8(vitals.temperature),
+            ),
+            (
+                OFFSET_CHARACTER_MODEL_BALANCE,
+                dequantize_unit_u8(vitals.balance),
+            ),
+            (
+                OFFSET_CHARACTER_MODEL_WETNESS,
+                dequantize_unit_u8(vitals.wetness),
+            ),
+            (OFFSET_CHARACTER_MODEL_OIL, dequantize_unit_u8(vitals.oil)),
+            (
+                OFFSET_CHARACTER_MODEL_SWEAT,
+                dequantize_unit_u8(vitals.sweat),
+            ),
+        ];
+
+        let mut updated = 0usize;
+        for (off, val) in pairs {
+            let trait_ptr: *mut Il2CppObject = read_field(clone_model, off);
+            if !trait_ptr.is_null() {
+                set_trait_rested_and_frozen(trait_ptr, val);
+                updated += 1;
+            }
+        }
+
+        write_emotion_value(
+            clone_model,
+            OFFSET_CHARACTER_MODEL_CONTENTMENT,
+            dequantize_signed_i8(vitals.contentment),
+        );
+        write_emotion_value(
+            clone_model,
+            OFFSET_CHARACTER_MODEL_EXCITATION,
+            dequantize_signed_i8(vitals.excitation),
+        );
+        write_emotion_value(
+            clone_model,
+            OFFSET_CHARACTER_MODEL_MOTIVATION,
+            dequantize_signed_i8(vitals.motivation),
+        );
+
+        updated
     }
-
-    write_emotion_value(
-        clone_model,
-        OFFSET_CHARACTER_MODEL_CONTENTMENT,
-        dequantize_signed_i8(vitals.contentment),
-    );
-    write_emotion_value(
-        clone_model,
-        OFFSET_CHARACTER_MODEL_EXCITATION,
-        dequantize_signed_i8(vitals.excitation),
-    );
-    write_emotion_value(
-        clone_model,
-        OFFSET_CHARACTER_MODEL_MOTIVATION,
-        dequantize_signed_i8(vitals.motivation),
-    );
-
-    updated
 }
 
 /// Apply a received [`CharacterVitalsData`] packet directly onto `clone_char` (writing all 14
@@ -772,9 +788,11 @@ pub unsafe fn apply_remote_vitals_to_clone(
     local_char: *mut Il2CppObject,
     vitals: &CharacterVitalsData,
 ) {
-    let mut state = RemoteVitalsState::default();
-    let mut expr = RemoteExpressionPlayer::new();
-    apply_remote_vitals_with_state(clone_char, local_char, vitals, &mut state, &mut expr);
+    unsafe {
+        let mut state = RemoteVitalsState::default();
+        let mut expr = RemoteExpressionPlayer::new();
+        apply_remote_vitals_with_state(clone_char, local_char, vitals, &mut state, &mut expr);
+    }
 }
 
 pub(crate) unsafe fn apply_remote_vitals_with_state(
@@ -784,143 +802,151 @@ pub(crate) unsafe fn apply_remote_vitals_with_state(
     state: &mut RemoteVitalsState,
     expr_player: &mut RemoteExpressionPlayer,
 ) {
-    if !is_unity_object_alive(clone_char) || (!local_char.is_null() && clone_char == local_char) {
-        return;
-    }
-    let local_model: *mut Il2CppObject = if is_unity_object_alive(local_char) {
-        read_field(local_char, offsets::proto::character::instance::MODEL)
-    } else {
-        core::ptr::null_mut()
-    };
-    let clone_model: *mut Il2CppObject =
-        read_field(clone_char, offsets::proto::character::instance::MODEL);
-    if !is_unity_object_alive(clone_model) || clone_model == local_model {
-        return;
-    }
-
-    let prev = state.last_visual_applied;
-    let _ = apply_vitals_to_clone_model(clone_model, local_model, vitals);
-    state.latest = Some(*vitals);
-
-    let shine_changed = prev.is_none_or(|p| vitals.skin_shine_changed(&p, VISUAL_DELTA_THRESHOLD));
-    if shine_changed {
-        if state.skin_shine_cooldown_secs <= 0.0 {
-            invoke_clone_skin_shine(clone_char, clone_model);
-            state.skin_shine_cooldown_secs = SKIN_SHINE_MIN_INTERVAL_SECS;
-            state.skin_shine_dirty = false;
-        } else {
-            state.skin_shine_dirty = true;
+    unsafe {
+        if !is_unity_object_alive(clone_char) || (!local_char.is_null() && clone_char == local_char)
+        {
+            return;
         }
-    }
-
-    if prev.is_none_or(|p| vitals.nipples_changed(&p, VISUAL_DELTA_THRESHOLD)) {
-        let _ = METHOD_UPDATE_NIPPLES.call0(clone_char);
-    }
-
-    let prev_flags = prev.map_or(character_status::RESTED_DEFAULT, |p| p.status_flags);
-    let was_conscious = (prev_flags & character_status::CONSCIOUS) != 0;
-    let now_conscious = (vitals.status_flags & character_status::CONSCIOUS) != 0;
-    if was_conscious != now_conscious {
-        let mut weight: f32 = if now_conscious { 1.0 } else { 0.0 };
-        let mut dur: f32 = 0.25;
-        let _ = METHOD_SET_EYE_AND_HEAD_WEIGHT.call2(clone_char, &mut weight, &mut dur);
-
-        if !now_conscious {
-            expr_player.start_named(
-                clone_char,
-                TYPE_FACIAL_FULL,
-                "asleep",
-                100,
-                1.0,
-                0.25,
-                -1.0,
-                0.25,
-            );
-        } else {
-            expr_player.stop_slot(TYPE_FACIAL_FULL, 0.25);
-        }
-
-        let local_tf = Component::transform(local_char).unwrap_or(core::ptr::null_mut());
-        let local_ragdoll = read_character_ragdoll(local_char);
-        let local_pm = read_character_puppet_master(local_char);
-        let clone_ragdoll = read_character_ragdoll(clone_char);
-        if !clone_ragdoll.is_null() && clone_ragdoll != local_ragdoll {
-            let clone_pm = read_character_puppet_master(clone_char);
-            if is_puppet_master_live_and_safe(clone_pm, local_pm, local_tf) {
-                let mut upright: u8 = u8::from(now_conscious);
-                let mut force_ev: u8 = 0;
-                let _ =
-                    METHOD_RAGDOLL_SET_UPRIGHT.call2(clone_ragdoll, &mut upright, &mut force_ev);
-                if !now_conscious {
-                    let mut m_dur: f32 = 0.25;
-                    let _ = METHOD_RAGDOLL_UPDATE_MUSCLE_VALUES.call1(clone_ragdoll, &mut m_dur);
-                }
-            }
-        }
-    }
-
-    let was_cumming = (prev_flags & character_status::CUMMING) != 0;
-    let now_cumming = (vitals.status_flags & character_status::CUMMING) != 0;
-    if now_conscious && was_cumming != now_cumming {
-        if now_cumming {
-            expr_player.start_named(
-                clone_char,
-                TYPE_FACIAL_FULL,
-                "orgasm1",
-                100,
-                1.0,
-                0.15,
-                -1.0,
-                0.35,
-            );
-        } else {
-            expr_player.stop_slot(TYPE_FACIAL_FULL, 0.35);
-        }
-    }
-
-    let was_hopping = prev.is_some_and(|p| (p.status_flags & character_status::HOPPING) != 0);
-    let now_hopping = (vitals.status_flags & character_status::HOPPING) != 0;
-    let prev_att = prev.map_or(character_attitude::CASUAL, |p| {
-        normalize_character_attitude(i32::from(p.attitude))
-    });
-    let now_att = normalize_character_attitude(i32::from(vitals.attitude));
-    let attitude_needs_apply = prev.is_none()
-        || prev_att != now_att
-        || (state.attitude_null_after_set != Some(now_att)
-            && !is_clone_attitude_attachment_healthy(clone_char, now_att));
-    if was_hopping != now_hopping || attitude_needs_apply {
-        let _guard = SuppressGuard::enter(SuppressCategory::Items);
-        if was_hopping != now_hopping {
-            let mut val: u8 = u8::from(now_hopping);
-            let _ = METHOD_SET_HOP.call1(clone_char, &mut val);
-        }
-        if attitude_needs_apply {
-            let has_att = apply_clone_attitude_core(clone_char, now_att);
-            state.attitude_null_after_set = (!has_att).then_some(now_att);
-        }
-        refresh_character_body_overrides(clone_char);
-        let local_anim: *mut Il2CppObject = if is_unity_object_alive(local_char) {
-            read_field(local_char, offsets::proto::character::instance::ANIMATOR)
+        let local_model: *mut Il2CppObject = if is_unity_object_alive(local_char) {
+            read_field(local_char, offsets::proto::character::instance::MODEL)
         } else {
             core::ptr::null_mut()
         };
-        assert_clone_animated_base_layers(clone_char, local_anim);
-    }
+        let clone_model: *mut Il2CppObject =
+            read_field(clone_char, offsets::proto::character::instance::MODEL);
+        if !is_unity_object_alive(clone_model) || clone_model == local_model {
+            return;
+        }
 
-    if let Some(status_kind) = state.evaluate_status_bubble(prev, vitals) {
-        let bubble = CharacterSpeechData {
-            peer_id: vitals.peer_id,
-            speech_type: 1,
-            duration: STATUS_BUBBLE_DURATION_SECS,
-            volume: 0.7,
-            clarity: 1.0,
-            node_full_name: String::new(),
-            text: status_kind.rich_text().to_string(),
-        };
-        let _ = play_remote_speech_on_clone(clone_char, local_char, "", &bubble);
-    }
+        let prev = state.last_visual_applied;
+        let _ = apply_vitals_to_clone_model(clone_model, local_model, vitals);
+        state.latest = Some(*vitals);
 
-    state.last_visual_applied = Some(*vitals);
+        let shine_changed =
+            prev.is_none_or(|p| vitals.skin_shine_changed(&p, VISUAL_DELTA_THRESHOLD));
+        if shine_changed {
+            if state.skin_shine_cooldown_secs <= 0.0 {
+                invoke_clone_skin_shine(clone_char, clone_model);
+                state.skin_shine_cooldown_secs = SKIN_SHINE_MIN_INTERVAL_SECS;
+                state.skin_shine_dirty = false;
+            } else {
+                state.skin_shine_dirty = true;
+            }
+        }
+
+        if prev.is_none_or(|p| vitals.nipples_changed(&p, VISUAL_DELTA_THRESHOLD)) {
+            let _ = METHOD_UPDATE_NIPPLES.call0(clone_char);
+        }
+
+        let prev_flags = prev.map_or(character_status::RESTED_DEFAULT, |p| p.status_flags);
+        let was_conscious = (prev_flags & character_status::CONSCIOUS) != 0;
+        let now_conscious = (vitals.status_flags & character_status::CONSCIOUS) != 0;
+        if was_conscious != now_conscious {
+            let mut weight: f32 = if now_conscious { 1.0 } else { 0.0 };
+            let mut dur: f32 = 0.25;
+            let _ = METHOD_SET_EYE_AND_HEAD_WEIGHT.call2(clone_char, &mut weight, &mut dur);
+
+            if !now_conscious {
+                expr_player.start_named(
+                    clone_char,
+                    TYPE_FACIAL_FULL,
+                    "asleep",
+                    100,
+                    1.0,
+                    0.25,
+                    -1.0,
+                    0.25,
+                );
+            } else {
+                expr_player.stop_slot(TYPE_FACIAL_FULL, 0.25);
+            }
+
+            let local_tf = Component::transform(local_char).unwrap_or(core::ptr::null_mut());
+            let local_ragdoll = read_character_ragdoll(local_char);
+            let local_pm = read_character_puppet_master(local_char);
+            let clone_ragdoll = read_character_ragdoll(clone_char);
+            if !clone_ragdoll.is_null() && clone_ragdoll != local_ragdoll {
+                let clone_pm = read_character_puppet_master(clone_char);
+                if is_puppet_master_live_and_safe(clone_pm, local_pm, local_tf) {
+                    let mut upright: u8 = u8::from(now_conscious);
+                    let mut force_ev: u8 = 0;
+                    let _ = METHOD_RAGDOLL_SET_UPRIGHT.call2(
+                        clone_ragdoll,
+                        &mut upright,
+                        &mut force_ev,
+                    );
+                    if !now_conscious {
+                        let mut m_dur: f32 = 0.25;
+                        let _ =
+                            METHOD_RAGDOLL_UPDATE_MUSCLE_VALUES.call1(clone_ragdoll, &mut m_dur);
+                    }
+                }
+            }
+        }
+
+        let was_cumming = (prev_flags & character_status::CUMMING) != 0;
+        let now_cumming = (vitals.status_flags & character_status::CUMMING) != 0;
+        if now_conscious && was_cumming != now_cumming {
+            if now_cumming {
+                expr_player.start_named(
+                    clone_char,
+                    TYPE_FACIAL_FULL,
+                    "orgasm1",
+                    100,
+                    1.0,
+                    0.15,
+                    -1.0,
+                    0.35,
+                );
+            } else {
+                expr_player.stop_slot(TYPE_FACIAL_FULL, 0.35);
+            }
+        }
+
+        let was_hopping = prev.is_some_and(|p| (p.status_flags & character_status::HOPPING) != 0);
+        let now_hopping = (vitals.status_flags & character_status::HOPPING) != 0;
+        let prev_att = prev.map_or(character_attitude::CASUAL, |p| {
+            normalize_character_attitude(i32::from(p.attitude))
+        });
+        let now_att = normalize_character_attitude(i32::from(vitals.attitude));
+        let attitude_needs_apply = prev.is_none()
+            || prev_att != now_att
+            || (state.attitude_null_after_set != Some(now_att)
+                && !is_clone_attitude_attachment_healthy(clone_char, now_att));
+        if was_hopping != now_hopping || attitude_needs_apply {
+            let _guard = SuppressGuard::enter(SuppressCategory::Items);
+            if was_hopping != now_hopping {
+                let mut val: u8 = u8::from(now_hopping);
+                let _ = METHOD_SET_HOP.call1(clone_char, &mut val);
+            }
+            if attitude_needs_apply {
+                let has_att = apply_clone_attitude_core(clone_char, now_att);
+                state.attitude_null_after_set = (!has_att).then_some(now_att);
+            }
+            refresh_character_body_overrides(clone_char);
+            let local_anim: *mut Il2CppObject = if is_unity_object_alive(local_char) {
+                read_field(local_char, offsets::proto::character::instance::ANIMATOR)
+            } else {
+                core::ptr::null_mut()
+            };
+            assert_clone_animated_base_layers(clone_char, local_anim);
+        }
+
+        if let Some(status_kind) = state.evaluate_status_bubble(prev, vitals) {
+            let bubble = CharacterSpeechData {
+                peer_id: vitals.peer_id,
+                speech_type: 1,
+                duration: STATUS_BUBBLE_DURATION_SECS,
+                volume: 0.7,
+                clarity: 1.0,
+                node_full_name: String::new(),
+                text: status_kind.rich_text().to_string(),
+            };
+            let _ = play_remote_speech_on_clone(clone_char, local_char, "", &bubble);
+        }
+
+        state.last_visual_applied = Some(*vitals);
+    }
 }
 
 /// Returns `true` if `clone_char`'s live `attitude (+0x668)` matches `expected_att` AND its
@@ -929,39 +955,43 @@ unsafe fn is_clone_attitude_attachment_healthy(
     clone_char: *mut Il2CppObject,
     expected_att: i16,
 ) -> bool {
-    let live_att =
-        normalize_character_attitude(read_field::<i32>(clone_char, OFFSET_CHARACTER_ATTITUDE));
-    if live_att != expected_att {
-        return false;
+    unsafe {
+        let live_att =
+            normalize_character_attitude(read_field::<i32>(clone_char, OFFSET_CHARACTER_ATTITUDE));
+        if live_att != expected_att {
+            return false;
+        }
+        let att_ptr: *mut Il2CppObject =
+            read_field(clone_char, OFFSET_CHARACTER_CURRENT_ATTITUDE_ATTACHMENT);
+        if att_ptr.is_null() {
+            return false;
+        }
+        let list_ptr: *mut Il2CppObject = read_field(clone_char, OFFSET_ITEM_CONTAINED_ATTACHMENTS);
+        Il2CppList::<*mut Il2CppObject>::from_raw(list_ptr)
+            .is_some_and(|l| l.as_slice().contains(&att_ptr))
     }
-    let att_ptr: *mut Il2CppObject =
-        read_field(clone_char, OFFSET_CHARACTER_CURRENT_ATTITUDE_ATTACHMENT);
-    if att_ptr.is_null() {
-        return false;
-    }
-    let list_ptr: *mut Il2CppObject = read_field(clone_char, OFFSET_ITEM_CONTAINED_ATTACHMENTS);
-    Il2CppList::<*mut Il2CppObject>::from_raw(list_ptr)
-        .is_some_and(|l| l.as_slice().contains(&att_ptr))
 }
 
 unsafe fn apply_clone_attitude_core(clone_char: *mut Il2CppObject, target_att: i16) -> bool {
-    let mut att_i32 = i32::from(target_att);
-    if let Err(err) = METHOD_SET_ATTITUDE.call1(clone_char, &mut att_i32) {
-        log_warn_host(
-            "mp-avatar",
-            format!(
-                "Character::SetAttitude({att_i32}) failed on clone=0x{:X}: {err}",
-                clone_char as usize
-            ),
-        );
-        // Call `SetSub` BEFORE writing `OFFSET_CHARACTER_ATTITUDE` because `SetSub(true)`
-        // early-returns whenever `controlMode == 0 && attitude == 100` (`#530`/`#531`).
-        let mut sub_val: u8 = u8::from(target_att == character_attitude::SUBMISSIVE);
-        let _ = METHOD_SET_SUB.call1(clone_char, &mut sub_val);
-        write_value_field::<i32>(clone_char, OFFSET_CHARACTER_ATTITUDE, att_i32);
+    unsafe {
+        let mut att_i32 = i32::from(target_att);
+        if let Err(err) = METHOD_SET_ATTITUDE.call1(clone_char, &mut att_i32) {
+            log_warn_host(
+                "mp-avatar",
+                format!(
+                    "Character::SetAttitude({att_i32}) failed on clone=0x{:X}: {err}",
+                    clone_char as usize
+                ),
+            );
+            // Call `SetSub` BEFORE writing `OFFSET_CHARACTER_ATTITUDE` because `SetSub(true)`
+            // early-returns whenever `controlMode == 0 && attitude == 100` (`#530`/`#531`).
+            let mut sub_val: u8 = u8::from(target_att == character_attitude::SUBMISSIVE);
+            let _ = METHOD_SET_SUB.call1(clone_char, &mut sub_val);
+            write_value_field::<i32>(clone_char, OFFSET_CHARACTER_ATTITUDE, att_i32);
+        }
+        !read_field::<*mut Il2CppObject>(clone_char, OFFSET_CHARACTER_CURRENT_ATTITUDE_ATTACHMENT)
+            .is_null()
     }
-    !read_field::<*mut Il2CppObject>(clone_char, OFFSET_CHARACTER_CURRENT_ATTITUDE_ATTACHMENT)
-        .is_null()
 }
 
 /// Re-apply a peer's active `Attitude` after `apply_dummy_skin_and_appearance` swaps
@@ -974,23 +1004,26 @@ pub(crate) unsafe fn reapply_clone_attitude_after_appearance(
     local_char: *mut Il2CppObject,
     state: &mut RemoteVitalsState,
 ) {
-    if !is_unity_object_alive(clone_char) || (!local_char.is_null() && clone_char == local_char) {
-        return;
+    unsafe {
+        if !is_unity_object_alive(clone_char) || (!local_char.is_null() && clone_char == local_char)
+        {
+            return;
+        }
+        state.attitude_null_after_set = None;
+        let target_att = state.latest.map_or(character_attitude::CASUAL, |v| {
+            normalize_character_attitude(i32::from(v.attitude))
+        });
+        let _guard = SuppressGuard::enter(SuppressCategory::Items);
+        let has_att = apply_clone_attitude_core(clone_char, target_att);
+        state.attitude_null_after_set = (!has_att).then_some(target_att);
+        refresh_character_body_overrides(clone_char);
+        let local_anim: *mut Il2CppObject = if is_unity_object_alive(local_char) {
+            read_field(local_char, offsets::proto::character::instance::ANIMATOR)
+        } else {
+            core::ptr::null_mut()
+        };
+        assert_clone_animated_base_layers(clone_char, local_anim);
     }
-    state.attitude_null_after_set = None;
-    let target_att = state.latest.map_or(character_attitude::CASUAL, |v| {
-        normalize_character_attitude(i32::from(v.attitude))
-    });
-    let _guard = SuppressGuard::enter(SuppressCategory::Items);
-    let has_att = apply_clone_attitude_core(clone_char, target_att);
-    state.attitude_null_after_set = (!has_att).then_some(target_att);
-    refresh_character_body_overrides(clone_char);
-    let local_anim: *mut Il2CppObject = if is_unity_object_alive(local_char) {
-        read_field(local_char, offsets::proto::character::instance::ANIMATOR)
-    } else {
-        core::ptr::null_mut()
-    };
-    assert_clone_animated_base_layers(clone_char, local_anim);
 }
 
 /// Resolve the target `OverrideArms` Animator layer weight: when `has_active_arms_override` is
@@ -1014,11 +1047,7 @@ pub fn resolve_override_arms_layer_weight(
     } else {
         0.0
     };
-    if req > cur + 1e-3 {
-        Some(req)
-    } else {
-        None
-    }
+    if req > cur + 1e-3 { Some(req) } else { None }
 }
 
 /// Returns `true` when `clone_char` has an active Arms body-override source (carry attachment,
@@ -1029,49 +1058,51 @@ pub fn resolve_override_arms_layer_weight(
 /// # Safety
 /// Must be called on the Unity main thread with a live `Proto.Character`.
 pub(crate) unsafe fn clone_has_active_arms_override(clone_char: *mut Il2CppObject) -> bool {
-    if !is_unity_object_alive(clone_char) {
-        return false;
-    }
-    if has_active_carrier_attachment(clone_char) {
-        return true;
-    }
-    if !read_field::<*mut Il2CppObject>(clone_char, OFFSET_CHARACTER_CURRENT_SUB_ATTACHMENT)
-        .is_null()
-    {
-        return true;
-    }
-    let att_ptr: *mut Il2CppObject =
-        read_field(clone_char, OFFSET_CHARACTER_CURRENT_ATTITUDE_ATTACHMENT);
-    if !att_ptr.is_null() {
-        let att_raw: i32 = read_field(clone_char, OFFSET_CHARACTER_ATTITUDE);
-        if normalize_character_attitude(att_raw) != character_attitude::CASUAL {
+    unsafe {
+        if !is_unity_object_alive(clone_char) {
+            return false;
+        }
+        if has_active_carrier_attachment(clone_char) {
             return true;
         }
-    }
-    let overrides_ptr: *mut Il2CppObject =
-        read_field(clone_char, OFFSET_CHARACTER_BODY_OVERRIDE_ATTACHMENTS);
-    if let Some(zones) = Il2CppArray::<*mut Il2CppObject>::from_raw(overrides_ptr) {
-        if let Some(&arms_list) = zones.as_slice().get(BODY_OVERRIDE_ZONE_ARMS) {
-            if Il2CppList::<*mut Il2CppObject>::from_raw(arms_list)
-                .is_some_and(|l| !l.as_slice().is_empty())
-            {
+        if !read_field::<*mut Il2CppObject>(clone_char, OFFSET_CHARACTER_CURRENT_SUB_ATTACHMENT)
+            .is_null()
+        {
+            return true;
+        }
+        let att_ptr: *mut Il2CppObject =
+            read_field(clone_char, OFFSET_CHARACTER_CURRENT_ATTITUDE_ATTACHMENT);
+        if !att_ptr.is_null() {
+            let att_raw: i32 = read_field(clone_char, OFFSET_CHARACTER_ATTITUDE);
+            if normalize_character_attitude(att_raw) != character_attitude::CASUAL {
                 return true;
             }
         }
+        let overrides_ptr: *mut Il2CppObject =
+            read_field(clone_char, OFFSET_CHARACTER_BODY_OVERRIDE_ATTACHMENTS);
+        if let Some(zones) = Il2CppArray::<*mut Il2CppObject>::from_raw(overrides_ptr)
+            && let Some(&arms_list) = zones.as_slice().get(BODY_OVERRIDE_ZONE_ARMS)
+            && Il2CppList::<*mut Il2CppObject>::from_raw(arms_list)
+                .is_some_and(|l| !l.as_slice().is_empty())
+        {
+            return true;
+        }
+        false
     }
-    false
 }
 
 #[inline]
 unsafe fn invoke_clone_skin_shine(clone_char: *mut Il2CppObject, clone_model: *mut Il2CppObject) {
-    // Re-assert shared-PhysicMaterial protection and ensure templateSet (+0x200) is set.
-    write_value_field::<u8>(
-        clone_model,
-        OFFSET_CHARACTER_MODEL_ALLOW_CHANGING_SKIN_MATERIALS,
-        0,
-    );
-    if read_field::<u8>(clone_model, OFFSET_CHARACTER_MODEL_TEMPLATE_SET) != 0 {
-        let _ = METHOD_UPDATE_SKIN_SHINE.call0(clone_char);
+    unsafe {
+        // Re-assert shared-PhysicMaterial protection and ensure templateSet (+0x200) is set.
+        write_value_field::<u8>(
+            clone_model,
+            OFFSET_CHARACTER_MODEL_ALLOW_CHANGING_SKIN_MATERIALS,
+            0,
+        );
+        if read_field::<u8>(clone_model, OFFSET_CHARACTER_MODEL_TEMPLATE_SET) != 0 {
+            let _ = METHOD_UPDATE_SKIN_SHINE.call0(clone_char);
+        }
     }
 }
 
@@ -1082,25 +1113,27 @@ pub(crate) unsafe fn tick_remote_vitals_timers(
     state: &mut RemoteVitalsState,
     dt_secs: f32,
 ) {
-    let dt = dt_secs.clamp(0.0, 0.25);
-    state.advance_status_timers(dt);
-    if state.skin_shine_cooldown_secs > 0.0 {
-        state.skin_shine_cooldown_secs = (state.skin_shine_cooldown_secs - dt).max(0.0);
-    }
-    if state.skin_shine_dirty && state.skin_shine_cooldown_secs <= 0.0 {
-        if is_unity_object_alive(clone_model) {
-            invoke_clone_skin_shine(clone_char, clone_model);
+    unsafe {
+        let dt = dt_secs.clamp(0.0, 0.25);
+        state.advance_status_timers(dt);
+        if state.skin_shine_cooldown_secs > 0.0 {
+            state.skin_shine_cooldown_secs = (state.skin_shine_cooldown_secs - dt).max(0.0);
         }
-        state.skin_shine_cooldown_secs = SKIN_SHINE_MIN_INTERVAL_SECS;
-        state.skin_shine_dirty = false;
-    }
+        if state.skin_shine_dirty && state.skin_shine_cooldown_secs <= 0.0 {
+            if is_unity_object_alive(clone_model) {
+                invoke_clone_skin_shine(clone_char, clone_model);
+            }
+            state.skin_shine_cooldown_secs = SKIN_SHINE_MIN_INTERVAL_SECS;
+            state.skin_shine_dirty = false;
+        }
 
-    if state.has_splats {
-        state.splats_tick_secs += dt;
-        if state.splats_tick_secs >= SPLATS_TICK_INTERVAL_SECS {
-            let mut step = state.splats_tick_secs;
-            state.splats_tick_secs = 0.0;
-            let _ = METHOD_UPDATE_SPLATS.call1(clone_char, &mut step);
+        if state.has_splats {
+            state.splats_tick_secs += dt;
+            if state.splats_tick_secs >= SPLATS_TICK_INTERVAL_SECS {
+                let mut step = state.splats_tick_secs;
+                state.splats_tick_secs = 0.0;
+                let _ = METHOD_UPDATE_SPLATS.call1(clone_char, &mut step);
+            }
         }
     }
 }
@@ -1111,21 +1144,23 @@ pub(crate) unsafe fn tick_remote_vitals_timers(
 /// # Safety
 /// Must be called on the Unity main thread with a live `Proto.Character`.
 pub unsafe fn read_local_character_splats(local_char: *mut Il2CppObject) -> Option<String> {
-    if !is_unity_object_alive(local_char) {
-        return None;
+    unsafe {
+        if !is_unity_object_alive(local_char) {
+            return None;
+        }
+        let model: *mut Il2CppObject =
+            read_field(local_char, offsets::proto::character::instance::MODEL);
+        if !is_unity_object_alive(model) {
+            return None;
+        }
+        let splats_ptr: *mut Il2CppObject = read_field(model, OFFSET_CHARACTER_MODEL_SPLATS);
+        let count = Il2CppList::<*mut Il2CppObject>::from_raw(splats_ptr).map_or(0, |l| l.len());
+        if count == 0 {
+            return Some(String::new());
+        }
+        let raw = METHOD_SERIALIZE_SPLATS.call0(model).ok()?;
+        Some(read_il2cpp_string(raw as *mut RawIl2CppString).unwrap_or_default())
     }
-    let model: *mut Il2CppObject =
-        read_field(local_char, offsets::proto::character::instance::MODEL);
-    if !is_unity_object_alive(model) {
-        return None;
-    }
-    let splats_ptr: *mut Il2CppObject = read_field(model, OFFSET_CHARACTER_MODEL_SPLATS);
-    let count = Il2CppList::<*mut Il2CppObject>::from_raw(splats_ptr).map_or(0, |l| l.len());
-    if count == 0 {
-        return Some(String::new());
-    }
-    let raw = METHOD_SERIALIZE_SPLATS.call0(model).ok()?;
-    Some(read_il2cpp_string(raw as *mut RawIl2CppString).unwrap_or_default())
 }
 
 /// Apply a serialized splats snapshot onto `clone_char.model` under `SuppressCategory::Vitals`.
@@ -1134,26 +1169,28 @@ pub unsafe fn read_local_character_splats(local_char: *mut Il2CppObject) -> Opti
 /// # Safety
 /// Must be called on the Unity main thread with a live cloned `Proto.Character`.
 pub unsafe fn apply_remote_splats(clone_char: *mut Il2CppObject, serialized_splats: &str) -> bool {
-    if !is_unity_object_alive(clone_char) {
-        return false;
+    unsafe {
+        if !is_unity_object_alive(clone_char) {
+            return false;
+        }
+        let model: *mut Il2CppObject =
+            read_field(clone_char, offsets::proto::character::instance::MODEL);
+        if !is_unity_object_alive(model) {
+            return false;
+        }
+        let _guard = SuppressGuard::enter(SuppressCategory::Vitals);
+        let trimmed = serialized_splats.trim();
+        let ok = if trimmed.is_empty() {
+            METHOD_REMOVE_ALL_SPLATS.call0(model).is_ok()
+        } else if let Ok(s) = Il2CppString::new(trimmed) {
+            METHOD_DESERIALIZE_SPLATS.call1(model, s).is_ok()
+        } else {
+            false
+        };
+        if ok {
+            let mut zero_dt: f32 = 0.0;
+            let _ = METHOD_UPDATE_SPLATS.call1(clone_char, &mut zero_dt);
+        }
+        ok
     }
-    let model: *mut Il2CppObject =
-        read_field(clone_char, offsets::proto::character::instance::MODEL);
-    if !is_unity_object_alive(model) {
-        return false;
-    }
-    let _guard = SuppressGuard::enter(SuppressCategory::Vitals);
-    let trimmed = serialized_splats.trim();
-    let ok = if trimmed.is_empty() {
-        METHOD_REMOVE_ALL_SPLATS.call0(model).is_ok()
-    } else if let Ok(s) = Il2CppString::new(trimmed) {
-        METHOD_DESERIALIZE_SPLATS.call1(model, s).is_ok()
-    } else {
-        false
-    };
-    if ok {
-        let mut zero_dt: f32 = 0.0;
-        let _ = METHOD_UPDATE_SPLATS.call1(clone_char, &mut zero_dt);
-    }
-    ok
 }

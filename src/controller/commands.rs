@@ -5,21 +5,21 @@ use crate::avatar::{
     read_world_ready_flags,
 };
 use crate::chat_rp::{
-    format_outgoing_rp_chat, is_preformatted_rp_line, AutoRpInteraction, OutgoingRpChat,
-    SpeechState,
+    AutoRpInteraction, OutgoingRpChat, SpeechState, format_outgoing_rp_chat,
+    is_preformatted_rp_line,
 };
 use crate::controller::{
-    compute_manual_teleport_target, MultiplayerController, SUPPRESS_CLIENT_AI,
+    MultiplayerController, SUPPRESS_CLIENT_AI, compute_manual_teleport_target,
 };
 use crate::discovery::{CreateRoomReq, DiscoveryCommand, JoinRoomReq, PeerIdentity};
 use crate::game_sync::hooks_anim::play_local_carry_putdown_anim;
 use crate::game_sync::{
-    apply_character_appearance, parse_gravity_preset, read_local_character,
-    read_local_speech_clarity, teleport_local_player, DEFAULT_GRAVITY_CHANGE_SPEED,
+    DEFAULT_GRAVITY_CHANGE_SPEED, apply_character_appearance, parse_gravity_preset,
+    read_local_character, read_local_speech_clarity, teleport_local_player,
 };
 use crate::plugin::log_info_host;
 use crate::profile::{default_profile_path, load_world_peers, save_profile};
-use crate::protocol::{PeerActionKind, HOST_PEER_ID, PROTOCOL_VERSION};
+use crate::protocol::{HOST_PEER_ID, PROTOCOL_VERSION, PeerActionKind};
 use crate::transport::{GameToNet, NetRuntime};
 use crate::ui_state::{LogKind, MpCommand, NetMode};
 use fots_modloader_il2cpp::Il2CppApi;
@@ -269,10 +269,10 @@ impl MultiplayerController {
                 }
                 self.profile.sanitize();
                 self.local_appearance.template_name = self.profile.preset.clone();
-                if self.profile_path.is_none() {
-                    if let Ok(path) = default_profile_path() {
-                        self.profile_path = Some(path);
-                    }
+                if self.profile_path.is_none()
+                    && let Ok(path) = default_profile_path()
+                {
+                    self.profile_path = Some(path);
                 }
                 if let Some(path) = &self.profile_path {
                     match save_profile(path, &self.profile) {
@@ -468,10 +468,11 @@ impl MultiplayerController {
             }
             MpCommand::PutDownCarriedPeer => {
                 if let Some((_, style)) = self.carry_table.carrying(self.local_peer_id) {
-                    if self.in_playable_world && Il2CppApi::get().is_some() {
-                        if let Some(lc) = unsafe { read_local_character() } {
-                            unsafe { play_local_carry_putdown_anim(lc, style) };
-                        }
+                    if self.in_playable_world
+                        && Il2CppApi::get().is_some()
+                        && let Some(lc) = unsafe { read_local_character() }
+                    {
+                        unsafe { play_local_carry_putdown_anim(lc, style) };
                     }
                     let _ = self.request_local_carry_stop("UI button");
                 }
@@ -635,10 +636,8 @@ impl MultiplayerController {
         let il2cpp_ready = Il2CppApi::get().is_some();
         match *command {
             DeviceControlKind::Vibe(vibe_cmd) => {
-                if il2cpp_ready {
-                    if let Some(lc) = unsafe { read_local_character() } {
-                        let _ = unsafe { crate::avatar::apply_local_vibe_command(lc, vibe_cmd) };
-                    }
+                if il2cpp_ready && let Some(lc) = unsafe { read_local_character() } {
+                    let _ = unsafe { crate::avatar::apply_local_vibe_command(lc, vibe_cmd) };
                 }
                 self.push_log(
                     LogKind::System,
@@ -647,10 +646,8 @@ impl MultiplayerController {
                 );
             }
             DeviceControlKind::Shock(shock_cmd) => {
-                if il2cpp_ready {
-                    if let Some(lc) = unsafe { read_local_character() } {
-                        let _ = unsafe { crate::avatar::apply_local_shock_command(lc, shock_cmd) };
-                    }
+                if il2cpp_ready && let Some(lc) = unsafe { read_local_character() } {
+                    let _ = unsafe { crate::avatar::apply_local_shock_command(lc, shock_cmd) };
                 }
                 self.push_log(
                     LogKind::System,
@@ -659,10 +656,8 @@ impl MultiplayerController {
                 );
             }
             DeviceControlKind::Inject(mode) => {
-                if il2cpp_ready {
-                    if let Some(lc) = unsafe { read_local_character() } {
-                        unsafe { crate::avatar::apply_local_injector_effect(lc, mode) };
-                    }
+                if il2cpp_ready && let Some(lc) = unsafe { read_local_character() } {
+                    unsafe { crate::avatar::apply_local_injector_effect(lc, mode) };
                 }
                 self.push_log(
                     LogKind::System,

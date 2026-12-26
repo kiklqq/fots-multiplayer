@@ -122,10 +122,10 @@ impl OwnershipTable {
 
     /// Mirror an authoritative host grant on a client (ignoring stale generations).
     pub fn apply_grant(&mut self, guid: PersistentGuid, entry: OwnershipEntry) -> bool {
-        if let Some(existing) = self.entries.get(&guid) {
-            if entry.generation < existing.generation {
-                return false;
-            }
+        if let Some(existing) = self.entries.get(&guid)
+            && entry.generation < existing.generation
+        {
+            return false;
         }
         self.entries.insert(guid, entry);
         true
@@ -273,10 +273,10 @@ impl LoadingBarrier {
         if self.is_all_ready() {
             return BarrierState::AllReady;
         }
-        if let Some(start) = self.started_at {
-            if now.duration_since(start) >= self.timeout {
-                return BarrierState::TimedOut;
-            }
+        if let Some(start) = self.started_at
+            && now.duration_since(start) >= self.timeout
+        {
+            return BarrierState::TimedOut;
         }
         BarrierState::Waiting
     }

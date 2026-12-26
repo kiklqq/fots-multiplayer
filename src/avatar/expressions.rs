@@ -7,7 +7,7 @@ use core::ffi::c_void;
 use fots_modloader_il2cpp::{Il2CppApi, Il2CppObject};
 use fots_modloader_sdk::generated::{offsets, types};
 use fots_modloader_sdk::il2cpp::{
-    read_field, resolve_class, CachedMethod, CachedRvaMethod, Il2CppString,
+    CachedMethod, CachedRvaMethod, Il2CppString, read_field, resolve_class,
 };
 use fots_modloader_sdk::unity::is_unity_object_alive;
 use std::sync::atomic::{AtomicI32, Ordering};
@@ -294,21 +294,23 @@ impl RemoteExpressionPlayer {
         exec_duration: f32,
         fade_out: f32,
     ) -> bool {
-        let Some(slot) = ExpressionSlot::from_expr_type(expr_type) else {
-            return false;
-        };
-        let Some(desc) = resolve_expression_descriptor(clone_char, expr_type, name) else {
-            return false;
-        };
-        self.start_resolved(
-            slot,
-            desc,
-            priority,
-            weight,
-            fade_in,
-            exec_duration,
-            fade_out,
-        )
+        unsafe {
+            let Some(slot) = ExpressionSlot::from_expr_type(expr_type) else {
+                return false;
+            };
+            let Some(desc) = resolve_expression_descriptor(clone_char, expr_type, name) else {
+                return false;
+            };
+            self.start_resolved(
+                slot,
+                desc,
+                priority,
+                weight,
+                fade_in,
+                exec_duration,
+                fade_out,
+            )
+        }
     }
 
     /// Apply a received [`ExpressionAction`] onto `clone_char`'s expression player.
@@ -320,31 +322,33 @@ impl RemoteExpressionPlayer {
         clone_char: *mut Il2CppObject,
         action: &ExpressionAction,
     ) -> bool {
-        match action {
-            ExpressionAction::Start {
-                expr_type,
-                name,
-                priority,
-                weight,
-                fade_in,
-                exec_duration,
-                fade_out,
-            } => self.start_named(
-                clone_char,
-                *expr_type,
-                name,
-                *priority,
-                *weight,
-                *fade_in,
-                *exec_duration,
-                *fade_out,
-            ),
-            ExpressionAction::Stop {
-                expr_type,
-                fade_out,
-            } => {
-                self.stop_slot(*expr_type, *fade_out);
-                true
+        unsafe {
+            match action {
+                ExpressionAction::Start {
+                    expr_type,
+                    name,
+                    priority,
+                    weight,
+                    fade_in,
+                    exec_duration,
+                    fade_out,
+                } => self.start_named(
+                    clone_char,
+                    *expr_type,
+                    name,
+                    *priority,
+                    *weight,
+                    *fade_in,
+                    *exec_duration,
+                    *fade_out,
+                ),
+                ExpressionAction::Stop {
+                    expr_type,
+                    fade_out,
+                } => {
+                    self.stop_slot(*expr_type, *fade_out);
+                    true
+                }
             }
         }
     }
@@ -450,30 +454,33 @@ impl RemoteExpressionPlayer {
         local_anim: *mut Il2CppObject,
         dt_secs: f32,
     ) {
-        if !is_unity_object_alive(clone_char) || Il2CppApi::get().is_none() {
-            return;
-        }
-        let animator: *mut Il2CppObject =
-            read_field(clone_char, offsets::proto::character::instance::ANIMATOR);
-        if !is_unity_object_alive(animator) || (!local_anim.is_null() && animator == local_anim) {
-            return;
-        }
+        unsafe {
+            if !is_unity_object_alive(clone_char) || Il2CppApi::get().is_none() {
+                return;
+            }
+            let animator: *mut Il2CppObject =
+                read_field(clone_char, offsets::proto::character::instance::ANIMATOR);
+            if !is_unity_object_alive(animator) || (!local_anim.is_null() && animator == local_anim)
+            {
+                return;
+            }
 
-        let steps = self.step(dt_secs);
-        for item in steps {
-            if let Some(mut expr_id) = item.set_expr_id {
-                if let Some(mut hash) = read_expression_param_hash(item.slot) {
+            let steps = self.step(dt_secs);
+            for item in steps {
+                if let Some(mut expr_id) = item.set_expr_id
+                    && let Some(mut hash) = read_expression_param_hash(item.slot)
+                {
                     let _ = METHOD_ANIMATOR_SET_INTEGER_ID.call2(animator, &mut hash, &mut expr_id);
                 }
-            }
-            if let Some(mut weight) = item.layer_weight {
-                let mut layer_idx: i32 = read_field(clone_char, item.slot.layer_field_offset());
-                if layer_idx > 0 {
-                    let _ = METHOD_ANIMATOR_SET_LAYER_WEIGHT.call2(
-                        animator,
-                        &mut layer_idx,
-                        &mut weight,
-                    );
+                if let Some(mut weight) = item.layer_weight {
+                    let mut layer_idx: i32 = read_field(clone_char, item.slot.layer_field_offset());
+                    if layer_idx > 0 {
+                        let _ = METHOD_ANIMATOR_SET_LAYER_WEIGHT.call2(
+                            animator,
+                            &mut layer_idx,
+                            &mut weight,
+                        );
+                    }
                 }
             }
         }
@@ -481,24 +488,26 @@ impl RemoteExpressionPlayer {
 }
 
 unsafe fn read_expression_param_hash(slot: ExpressionSlot) -> Option<i32> {
-    let (cache, name) = slot.static_hash_meta();
-    let cached = cache.load(Ordering::Acquire);
-    if cached != 0 {
-        return Some(cached);
-    }
-    let api = Il2CppApi::get()?;
-    let klass = resolve_class(types::proto::CHARACTER).ok()?;
-    let field = (api.il2cpp_class_get_field_from_name)(klass, name.as_ptr());
-    if field.is_null() {
-        return None;
-    }
-    let mut hash: i32 = 0;
-    (api.il2cpp_field_static_get_value)(field, (&mut hash as *mut i32).cast::<c_void>());
-    if hash != 0 {
-        cache.store(hash, Ordering::Release);
-        Some(hash)
-    } else {
-        None
+    unsafe {
+        let (cache, name) = slot.static_hash_meta();
+        let cached = cache.load(Ordering::Acquire);
+        if cached != 0 {
+            return Some(cached);
+        }
+        let api = Il2CppApi::get()?;
+        let klass = resolve_class(types::proto::CHARACTER).ok()?;
+        let field = (api.il2cpp_class_get_field_from_name)(klass, name.as_ptr());
+        if field.is_null() {
+            return None;
+        }
+        let mut hash: i32 = 0;
+        (api.il2cpp_field_static_get_value)(field, (&mut hash as *mut i32).cast::<c_void>());
+        if hash != 0 {
+            cache.store(hash, Ordering::Release);
+            Some(hash)
+        } else {
+            None
+        }
     }
 }
 
@@ -511,22 +520,24 @@ pub unsafe fn resolve_expression_descriptor(
     expr_type: u8,
     name: &str,
 ) -> Option<ResolvedExpressionDesc> {
-    if !is_unity_object_alive(character) || name.trim().is_empty() {
-        return None;
+    unsafe {
+        if !is_unity_object_alive(character) || name.trim().is_empty() {
+            return None;
+        }
+        let name_str = Il2CppString::new(name.trim()).ok()?;
+        let mut ty_i32 = i32::from(expr_type);
+        let desc_ptr = METHOD_GET_BODY_EXPRESSION_DESCRIPTOR
+            .call2(character, &mut ty_i32, name_str)
+            .ok()?;
+        if desc_ptr.is_null() {
+            return None;
+        }
+        Some(ResolvedExpressionDesc {
+            id: read_field(desc_ptr, OFFSET_EXPR_DESC_ID),
+            max_weight_under_viseme: read_field(desc_ptr, OFFSET_EXPR_DESC_MAX_WEIGHT_UNDER_VISEME),
+            default_fade_in: read_field(desc_ptr, OFFSET_EXPR_DESC_FADE_IN),
+            default_exec_duration: read_field(desc_ptr, OFFSET_EXPR_DESC_EXEC_DURATION),
+            default_fade_out: read_field(desc_ptr, OFFSET_EXPR_DESC_FADE_OUT),
+        })
     }
-    let name_str = Il2CppString::new(name.trim()).ok()?;
-    let mut ty_i32 = i32::from(expr_type);
-    let desc_ptr = METHOD_GET_BODY_EXPRESSION_DESCRIPTOR
-        .call2(character, &mut ty_i32, name_str)
-        .ok()?;
-    if desc_ptr.is_null() {
-        return None;
-    }
-    Some(ResolvedExpressionDesc {
-        id: read_field(desc_ptr, OFFSET_EXPR_DESC_ID),
-        max_weight_under_viseme: read_field(desc_ptr, OFFSET_EXPR_DESC_MAX_WEIGHT_UNDER_VISEME),
-        default_fade_in: read_field(desc_ptr, OFFSET_EXPR_DESC_FADE_IN),
-        default_exec_duration: read_field(desc_ptr, OFFSET_EXPR_DESC_EXEC_DURATION),
-        default_fade_out: read_field(desc_ptr, OFFSET_EXPR_DESC_FADE_OUT),
-    })
 }

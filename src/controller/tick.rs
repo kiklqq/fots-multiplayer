@@ -11,17 +11,17 @@ use crate::avatar::{
 use crate::chat_rp::AutoRpInteraction;
 use crate::controller::MultiplayerController;
 use crate::game_sync::{
-    apply_gravity_request, drain_local_events, equip_local_starter_clothes, go_to_main_menu,
-    gravity_changed_significantly, is_game_manager_loading_game, is_local_character_teleporting,
-    load_client_game_from_disk, next_in_playable_world, read_gravity_state,
-    read_held_melee_item_name, read_local_character, read_local_player_pose,
+    LocalGameEvent, apply_gravity_request, drain_local_events, equip_local_starter_clothes,
+    go_to_main_menu, gravity_changed_significantly, is_game_manager_loading_game,
+    is_local_character_teleporting, load_client_game_from_disk, next_in_playable_world,
+    read_gravity_state, read_held_melee_item_name, read_local_character, read_local_player_pose,
     save_host_session_to_disk, set_mp_time_lock_active, set_outbound_sync_enabled, set_time_scale,
-    should_restore_collapsed_gravity, sit_state_changed, LocalGameEvent,
+    should_restore_collapsed_gravity, sit_state_changed,
 };
 use crate::profile::default_host_sync_sav_path;
 use crate::protocol::{
-    compress_world_snapshot, CarryStyle, CharacterExpressionData, CharacterSplatsData,
-    CharacterVocalData, NetVec3, PeerActionKind,
+    CarryStyle, CharacterExpressionData, CharacterSplatsData, CharacterVocalData, NetVec3,
+    PeerActionKind, compress_world_snapshot,
 };
 use crate::transport::{GameToNet, LocalTransformSample};
 use crate::ui_state::{LogKind, NetMode};
@@ -148,10 +148,8 @@ impl MultiplayerController {
             let local_char_opt = unsafe { read_local_character() };
             let local_char_alive =
                 local_char_opt.is_some_and(|c| unsafe { crate::avatar::is_unity_object_alive(c) });
-            if local_char_alive {
-                if let Some(lc) = local_char_opt {
-                    self.last_local_char_ptr = lc as usize;
-                }
+            if local_char_alive && let Some(lc) = local_char_opt {
+                self.last_local_char_ptr = lc as usize;
             }
             self.in_playable_world = next_in_playable_world(
                 self.in_playable_world,
@@ -177,23 +175,21 @@ impl MultiplayerController {
             {
                 self.handle_post_deck_load_gravity_restore();
             }
-            if world_playing_ready {
-                if let Some(lc) = local_char_opt {
-                    let _ = unsafe { tick_pending_peer_push(lc) };
-                    if local_char_alive {
-                        unsafe { tick_local_injector_effects(lc, clamped_dt) };
-                        self.holding_remote_controller =
-                            unsafe { find_held_remote_controller(lc).is_some() };
-                    } else {
-                        self.holding_remote_controller = false;
-                    }
-                    if self.mode != NetMode::Offline
-                        && local_char_alive
-                        && (lc as usize) != self.local_voice_muted_char_ptr
-                    {
-                        unsafe { sync_character_voice_audio_mute(lc, true) };
-                        self.local_voice_muted_char_ptr = lc as usize;
-                    }
+            if world_playing_ready && let Some(lc) = local_char_opt {
+                let _ = unsafe { tick_pending_peer_push(lc) };
+                if local_char_alive {
+                    unsafe { tick_local_injector_effects(lc, clamped_dt) };
+                    self.holding_remote_controller =
+                        unsafe { find_held_remote_controller(lc).is_some() };
+                } else {
+                    self.holding_remote_controller = false;
+                }
+                if self.mode != NetMode::Offline
+                    && local_char_alive
+                    && (lc as usize) != self.local_voice_muted_char_ptr
+                {
+                    unsafe { sync_character_voice_audio_mute(lc, true) };
+                    self.local_voice_muted_char_ptr = lc as usize;
                 }
             }
         }
@@ -431,7 +427,9 @@ impl MultiplayerController {
                         ) {
                             self.paired_remote_peer_id = Some(target_peer_id);
                             let target_name = self.peer_display_name(target_peer_id);
-                            let msg = format!("Remote paired to {target_name} (#{target_peer_id}) — open F9 -> Players to control");
+                            let msg = format!(
+                                "Remote paired to {target_name} (#{target_peer_id}) — open F9 -> Players to control"
+                            );
                             self.push_log(LogKind::System, None, msg.clone());
                             crate::plugin::push_chat_line_to_host(Some("System"), &msg);
                         }
@@ -475,31 +473,32 @@ impl MultiplayerController {
         if self.transform_accum_secs >= TRANSFORM_SEND_INTERVAL_SECS {
             let sample_dt = self.transform_accum_secs;
             self.transform_accum_secs = 0.0;
-            if self.runtime.is_some() && world_playing_ready && !awaiting_client_snapshot {
-                if let Some(pose) =
+            if self.runtime.is_some()
+                && world_playing_ready
+                && !awaiting_client_snapshot
+                && let Some(pose) =
                     unsafe { read_local_player_pose(self.prev_local_pos, sample_dt) }
-                {
-                    self.prev_local_pos = Some(pose.pos);
-                    self.prev_local_rot = pose.rot;
-                    if let Some(rt) = &self.runtime {
-                        let _ = rt.send(GameToNet::SendTransform(LocalTransformSample {
-                            timestamp_ms: self.now_ms(),
-                            pos: pose.pos,
-                            rot: pose.rot,
-                            vel: pose.vel,
-                            look_dir: pose.look_dir,
-                            stance: pose.stance,
-                            anim_input: pose.anim_input,
-                            anim_horiz_mag: pose.anim_horiz_mag,
-                            is_grounded: pose.is_grounded,
-                            control_mode: pose.control_mode,
-                            arms_alternate: pose.arms_alternate,
-                            arms_horizontal: pose.arms_horizontal,
-                            arms_vertical: pose.arms_vertical,
-                            guard_height: pose.guard_height,
-                            override_arms_weight: pose.override_arms_weight,
-                        }));
-                    }
+            {
+                self.prev_local_pos = Some(pose.pos);
+                self.prev_local_rot = pose.rot;
+                if let Some(rt) = &self.runtime {
+                    let _ = rt.send(GameToNet::SendTransform(LocalTransformSample {
+                        timestamp_ms: self.now_ms(),
+                        pos: pose.pos,
+                        rot: pose.rot,
+                        vel: pose.vel,
+                        look_dir: pose.look_dir,
+                        stance: pose.stance,
+                        anim_input: pose.anim_input,
+                        anim_horiz_mag: pose.anim_horiz_mag,
+                        is_grounded: pose.is_grounded,
+                        control_mode: pose.control_mode,
+                        arms_alternate: pose.arms_alternate,
+                        arms_horizontal: pose.arms_horizontal,
+                        arms_vertical: pose.arms_vertical,
+                        guard_height: pose.guard_height,
+                        override_arms_weight: pose.override_arms_weight,
+                    }));
                 }
             }
         }
@@ -543,18 +542,16 @@ impl MultiplayerController {
             self.splats_accum_secs += clamped_dt;
             if self.splats_accum_secs >= SPLATS_POLL_INTERVAL_SECS {
                 self.splats_accum_secs = 0.0;
-                if let Some(local_char) = unsafe { read_local_character() } {
-                    if let Some(serialized) = unsafe { read_local_character_splats(local_char) } {
-                        if self.last_sent_splats.as_deref() != Some(serialized.as_str()) {
-                            self.last_sent_splats = Some(serialized.clone());
-                            if let Some(rt) = &self.runtime {
-                                let _ =
-                                    rt.send(GameToNet::SendCharacterSplats(CharacterSplatsData {
-                                        peer_id: self.local_peer_id,
-                                        serialized_splats: serialized,
-                                    }));
-                            }
-                        }
+                if let Some(local_char) = unsafe { read_local_character() }
+                    && let Some(serialized) = unsafe { read_local_character_splats(local_char) }
+                    && self.last_sent_splats.as_deref() != Some(serialized.as_str())
+                {
+                    self.last_sent_splats = Some(serialized.clone());
+                    if let Some(rt) = &self.runtime {
+                        let _ = rt.send(GameToNet::SendCharacterSplats(CharacterSplatsData {
+                            peer_id: self.local_peer_id,
+                            serialized_splats: serialized,
+                        }));
                     }
                 }
             }
@@ -586,16 +583,16 @@ impl MultiplayerController {
             self.gravity_poll_accum_secs += clamped_dt;
             if self.gravity_poll_accum_secs >= GRAVITY_POLL_INTERVAL_SECS {
                 self.gravity_poll_accum_secs = 0.0;
-                if let Some(cur) = unsafe { read_gravity_state() } {
-                    if gravity_changed_significantly(self.last_broadcast_gravity, cur) {
-                        self.last_broadcast_gravity = Some(cur);
-                        if let Some(rt) = &self.runtime {
-                            let _ = rt.send(GameToNet::BroadcastGravity {
-                                gravity: cur.gravity,
-                                target_gravity: cur.target_gravity,
-                                change_speed: cur.change_speed,
-                            });
-                        }
+                if let Some(cur) = unsafe { read_gravity_state() }
+                    && gravity_changed_significantly(self.last_broadcast_gravity, cur)
+                {
+                    self.last_broadcast_gravity = Some(cur);
+                    if let Some(rt) = &self.runtime {
+                        let _ = rt.send(GameToNet::BroadcastGravity {
+                            gravity: cur.gravity,
+                            target_gravity: cur.target_gravity,
+                            change_speed: cur.change_speed,
+                        });
                     }
                 }
             }
@@ -604,14 +601,16 @@ impl MultiplayerController {
         // 7. Auto-clone independent remote dummy avatars & apply interpolated poses.
         // Update live local-carrier anchor BEFORE section 7 pose apply so `carried_clone` has
         // zero 1-frame lag behind `localChar`'s shoulder/front handle while walking (`#347`).
-        if world_playing_ready && il2cpp_ready && self.local_peer_id != 0 {
-            if let Some((carried_peer_id, style)) = self.carry_table.carrying(self.local_peer_id) {
-                let anchor = unsafe { read_local_character() }
-                    .and_then(|lc| unsafe { resolve_character_carry_anchor(lc, style) });
-                self.scene_bridge
-                    .avatars_mut()
-                    .set_peer_carry_anchor_override(carried_peer_id, anchor);
-            }
+        if world_playing_ready
+            && il2cpp_ready
+            && self.local_peer_id != 0
+            && let Some((carried_peer_id, style)) = self.carry_table.carrying(self.local_peer_id)
+        {
+            let anchor = unsafe { read_local_character() }
+                .and_then(|lc| unsafe { resolve_character_carry_anchor(lc, style) });
+            self.scene_bridge
+                .avatars_mut()
+                .set_peer_carry_anchor_override(carried_peer_id, anchor);
         }
         let avatar_bind_ready = world_playing_ready
             && !awaiting_client_snapshot
@@ -689,15 +688,14 @@ impl MultiplayerController {
                         .avatars_mut()
                         .set_peer_sit_state(peer_id, Some(sit));
                 }
-                if let Some((_, carry_style)) = self.carry_table.carrying(peer_id) {
-                    if let (Some(lc), Some(clone_ptr)) = (
+                if let Some((_, carry_style)) = self.carry_table.carrying(peer_id)
+                    && let (Some(lc), Some(clone_ptr)) = (
                         unsafe { read_local_character() },
                         self.scene_bridge.avatars().bound_raw_ptr(peer_id),
-                    ) {
-                        let _ = unsafe {
-                            set_remote_carrier_attachment(clone_ptr, lc, Some(carry_style))
-                        };
-                    }
+                    )
+                {
+                    let _ =
+                        unsafe { set_remote_carrier_attachment(clone_ptr, lc, Some(carry_style)) };
                 }
             }
             if self.snapshot_progress.is_none() && !self.awaiting_snapshot_load_finish {
@@ -755,14 +753,12 @@ impl MultiplayerController {
                 }
                 if let Some((carrier_peer_id, style)) =
                     self.carry_table.carried_by(self.local_peer_id)
-                {
-                    if let Some(carrier_clone) =
+                    && let Some(carrier_clone) =
                         self.scene_bridge.avatars().bound_raw_ptr(carrier_peer_id)
-                    {
-                        let _ = unsafe {
-                            tick_local_carried_physics(local_char, carrier_clone, style, clamped_dt)
-                        };
-                    }
+                {
+                    let _ = unsafe {
+                        tick_local_carried_physics(local_char, carrier_clone, style, clamped_dt)
+                    };
                 }
             }
         }
@@ -882,42 +878,42 @@ impl MultiplayerController {
             return;
         };
 
-        if let Some(path) = self.pending_world_load_path.as_ref() {
-            if !loading_scenes {
-                let path = path.clone();
-                self.pending_world_load_path = None;
-                set_outbound_sync_enabled(false);
-                self.last_scene_load_time_secs = self.sim_time_secs;
-                let _ = drain_local_events();
-                self.snapshot_status = "Loading Host world...".to_string();
-                self.snapshot_progress = None;
-                let started_in_world = self.in_playable_world;
-                let pre_local_char_ptr =
-                    unsafe { read_local_character() }.map_or(0, |ptr| ptr as usize);
-                match unsafe { load_client_game_from_disk(&path) } {
-                    Ok(()) => {
-                        self.awaiting_host_snapshot_load = true;
-                        self.awaiting_snapshot_load_finish = true;
-                        self.snapshot_load_started_in_world = started_in_world;
-                        self.snapshot_load_pre_local_char_ptr = pre_local_char_ptr;
-                        self.saw_loading_scenes_true = false;
-                        self.snapshot_scene_loaded_seen = false;
-                        self.snapshot_load_wait_ticks = 0;
-                        self.push_log(
-                            LogKind::System,
-                            None,
-                            format!("Loading Host world from {}", path.display()),
-                        );
-                    }
-                    Err(err) => {
-                        self.awaiting_host_snapshot_load = false;
-                        self.snapshot_status = format!("World load failed: {err}");
-                        self.push_log(
-                            LogKind::Error,
-                            None,
-                            format!("GameManager::LoadGame failed: {err}"),
-                        );
-                    }
+        if let Some(path) = self.pending_world_load_path.as_ref()
+            && !loading_scenes
+        {
+            let path = path.clone();
+            self.pending_world_load_path = None;
+            set_outbound_sync_enabled(false);
+            self.last_scene_load_time_secs = self.sim_time_secs;
+            let _ = drain_local_events();
+            self.snapshot_status = "Loading Host world...".to_string();
+            self.snapshot_progress = None;
+            let started_in_world = self.in_playable_world;
+            let pre_local_char_ptr =
+                unsafe { read_local_character() }.map_or(0, |ptr| ptr as usize);
+            match unsafe { load_client_game_from_disk(&path) } {
+                Ok(()) => {
+                    self.awaiting_host_snapshot_load = true;
+                    self.awaiting_snapshot_load_finish = true;
+                    self.snapshot_load_started_in_world = started_in_world;
+                    self.snapshot_load_pre_local_char_ptr = pre_local_char_ptr;
+                    self.saw_loading_scenes_true = false;
+                    self.snapshot_scene_loaded_seen = false;
+                    self.snapshot_load_wait_ticks = 0;
+                    self.push_log(
+                        LogKind::System,
+                        None,
+                        format!("Loading Host world from {}", path.display()),
+                    );
+                }
+                Err(err) => {
+                    self.awaiting_host_snapshot_load = false;
+                    self.snapshot_status = format!("World load failed: {err}");
+                    self.push_log(
+                        LogKind::Error,
+                        None,
+                        format!("GameManager::LoadGame failed: {err}"),
+                    );
                 }
             }
         }
@@ -1075,11 +1071,11 @@ impl MultiplayerController {
             NetMode::Host | NetMode::Offline => {
                 if let Some(restore_vec) = unsafe { read_gravity_state() }
                     .and_then(|post| should_restore_collapsed_gravity(pre_grav, post))
-                {
-                    if unsafe {
+                    && unsafe {
                         apply_gravity_request(restore_vec, pre_grav.map(|g| g.change_speed))
-                    } {
-                        self.push_log(
+                    }
+                {
+                    self.push_log(
                             LogKind::System,
                             None,
                             format!(
@@ -1087,18 +1083,17 @@ impl MultiplayerController {
                                 restore_vec.x, restore_vec.y, restore_vec.z
                             ),
                         );
-                    }
                 }
-                if self.mode == NetMode::Host {
-                    if let Some(cur) = unsafe { read_gravity_state() } {
-                        self.last_broadcast_gravity = Some(cur);
-                        if let Some(rt) = &self.runtime {
-                            let _ = rt.send(GameToNet::BroadcastGravity {
-                                gravity: cur.gravity,
-                                target_gravity: cur.target_gravity,
-                                change_speed: cur.change_speed,
-                            });
-                        }
+                if self.mode == NetMode::Host
+                    && let Some(cur) = unsafe { read_gravity_state() }
+                {
+                    self.last_broadcast_gravity = Some(cur);
+                    if let Some(rt) = &self.runtime {
+                        let _ = rt.send(GameToNet::BroadcastGravity {
+                            gravity: cur.gravity,
+                            target_gravity: cur.target_gravity,
+                            change_speed: cur.change_speed,
+                        });
                     }
                 }
             }

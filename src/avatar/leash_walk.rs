@@ -9,13 +9,13 @@
 //!   leave stale pull input stuck.
 
 use crate::avatar::clone_traits::rotate_vec_by_quat;
-use crate::avatar::leash::{compute_standing_leash_step, LeashTickResult, LEASH_SNAP_DISTANCE_M};
+use crate::avatar::leash::{LEASH_SNAP_DISTANCE_M, LeashTickResult, compute_standing_leash_step};
 use crate::protocol::{NetQuat, NetVec3};
 use fots_modloader_il2cpp::Vector3;
 use fots_modloader_sdk::generated::{offsets, rvas, types};
-use fots_modloader_sdk::il2cpp::{read_field, CachedRvaMethod};
+use fots_modloader_sdk::il2cpp::{CachedRvaMethod, read_field};
 use fots_modloader_sdk::unity::{
-    is_unity_object_alive, read_local_character, Component, Transform,
+    Component, Transform, is_unity_object_alive, read_local_character,
 };
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
@@ -254,41 +254,43 @@ pub(crate) fn clear_local_leash_move_pull() {
 /// # Safety
 /// Must be called on the Unity main thread from `detour_action_manager_get_standing_movement`.
 pub unsafe fn modify_standing_movement_for_leash(orig_move: Vector3) -> Vector3 {
-    let active = {
-        let st = LOCAL_LEASH_MOVE_PULL
-            .lock()
-            .unwrap_or_else(|e| e.into_inner());
-        st.active_at(Instant::now())
-    };
-    let Some((world_pull_dir_xz, strength)) = active else {
-        return orig_move;
-    };
+    unsafe {
+        let active = {
+            let st = LOCAL_LEASH_MOVE_PULL
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
+            st.active_at(Instant::now())
+        };
+        let Some((world_pull_dir_xz, strength)) = active else {
+            return orig_move;
+        };
 
-    let Some(local_char) = read_local_character() else {
-        return orig_move;
-    };
-    if !is_unity_object_alive(local_char) {
-        return orig_move;
+        let Some(local_char) = read_local_character() else {
+            return orig_move;
+        };
+        if !is_unity_object_alive(local_char) {
+            return orig_move;
+        }
+        let control_mode: i32 = read_field(
+            local_char,
+            offsets::proto::character::instance::CONTROL_MODE,
+        );
+        if control_mode != 0 {
+            return orig_move;
+        }
+
+        let cam_rot = METHOD_CAMERA_GET_MAIN
+            .invoke_static(&mut [])
+            .ok()
+            .filter(|&c| is_unity_object_alive(c))
+            .and_then(|c| Component::transform(c))
+            .and_then(|tf| Transform::rotation(tf))
+            .or_else(|| Component::transform(local_char).and_then(|tf| Transform::rotation(tf)))
+            .map(NetQuat::from)
+            .unwrap_or(NetQuat::IDENTITY);
+
+        project_world_pull_to_camera_move(orig_move, world_pull_dir_xz, strength, cam_rot)
     }
-    let control_mode: i32 = read_field(
-        local_char,
-        offsets::proto::character::instance::CONTROL_MODE,
-    );
-    if control_mode != 0 {
-        return orig_move;
-    }
-
-    let cam_rot = METHOD_CAMERA_GET_MAIN
-        .invoke_static(&mut [])
-        .ok()
-        .filter(|&c| is_unity_object_alive(c))
-        .and_then(|c| Component::transform(c))
-        .and_then(|tf| Transform::rotation(tf))
-        .or_else(|| Component::transform(local_char).and_then(|tf| Transform::rotation(tf)))
-        .map(NetQuat::from)
-        .unwrap_or(NetQuat::IDENTITY);
-
-    project_world_pull_to_camera_move(orig_move, world_pull_dir_xz, strength, cam_rot)
 }
 
 #[cfg(test)]
@@ -420,5 +422,75 @@ mod tests {
         );
         assert_eq!(r_snap, LeashTickResult::Snapped);
         assert!(pull_sn.is_none() && clamp_sn.is_none());
+    }
+
+    #[test]
+    #[allow(clippy::assertions_on_constants)]
+    fn leash_collar_detection_catenary_sag_and_standing_pull_math() {
+        use crate::avatar::leash::*;
+        assert_eq!(MP_CMD_LEASH, "mp_leash");
+        assert_eq!(MP_CMD_UNLEASH, "mp_unleash");
+        assert_eq!(MP_CMD_YANK_LEASH, "mp_yank_leash");
+        assert_eq!(MP_CMD_TIE_LEASH_HERE, "mp_tie_leash_here");
+        assert_eq!(MP_CMD_TAKE_LEASH, "mp_take_leash");
+        assert_eq!(TYPE_UNITY_LINE_RENDERER.typedef_index, 9829);
+        assert_eq!(RVA_LINE_RENDERER_SET_POSITION, 0x2AF3350);
+        assert_eq!(RVA_SHADER_FIND, 0x2B053D0);
+        assert_eq!(RVA_MATERIAL_CTOR_SHADER, 0x2AF6D90);
+
+        assert!(is_collar_item_name("chaincollar"));
+        assert!(is_collar_item_name("PostureCollar(Clone)"));
+        assert!(is_collar_item_name("elegancecollar"));
+        assert!(!is_collar_item_name("armbinder"));
+        assert!(!is_collar_item_name(""));
+
+        let a = NetVec3::new(0.0, 1.4, 0.0);
+        let b = NetVec3::new(1.2, 1.4, 0.0);
+        let pts_0g = compute_leash_catenary_points(a, b, 2.0, NetVec3::ZERO);
+        assert!((pts_0g[0].x - a.x).abs() < 1e-5);
+        assert!((pts_0g[LEASH_SEGMENT_POINTS - 1].x - b.x).abs() < 1e-5);
+        assert!((pts_0g[LEASH_SEGMENT_POINTS / 2].y - 1.4).abs() < 1e-5);
+
+        let pts_ship = compute_leash_catenary_points(a, b, 2.0, NetVec3::new(0.0, -5.04, 0.0));
+        assert!(pts_ship[LEASH_SEGMENT_POINTS / 2].y < 1.0);
+        let pts_taut = compute_leash_catenary_points(
+            NetVec3::new(0.0, 1.4, 0.0),
+            NetVec3::new(2.5, 1.4, 0.0),
+            2.0,
+            NetVec3::new(0.0, -5.04, 0.0),
+        );
+        assert!((pts_taut[LEASH_SEGMENT_POINTS / 2].y - 1.4).abs() < 1e-5);
+
+        let grav = NetVec3::new(0.0, -5.04, 0.0);
+        let (r_slack, p_slack) = compute_standing_leash_step(
+            NetVec3::new(1.5, 0.0, 0.0),
+            NetVec3::new(0.0, 1.0, 0.0),
+            2.0,
+            grav,
+            0.016,
+        );
+        assert_eq!(r_slack, LeashTickResult::Slack);
+        assert!(p_slack.is_none());
+
+        let (r_pull, p_pull) = compute_standing_leash_step(
+            NetVec3::new(4.0, 0.5, 0.0),
+            NetVec3::new(0.0, 1.5, 0.0),
+            2.0,
+            grav,
+            0.016,
+        );
+        assert_eq!(r_pull, LeashTickResult::Pulled);
+        let next = p_pull.unwrap();
+        assert!(next.x <= 2.0 + LEASH_HARD_CLAMP_SLACK_M + 1e-4);
+        assert!((next.y - 0.5).abs() < 1e-5);
+
+        let (r_snap, _) = compute_standing_leash_step(
+            NetVec3::new(20.0, 0.0, 0.0),
+            NetVec3::ZERO,
+            2.0,
+            grav,
+            0.016,
+        );
+        assert_eq!(r_snap, LeashTickResult::Snapped);
     }
 }

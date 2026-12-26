@@ -19,7 +19,7 @@ use super::methods::{
     METHOD_RIGIDBODY_GET_VELOCITY, METHOD_RIGIDBODY_SET_IS_KINEMATIC, METHOD_SESSION_SAVE_TO_DISK,
 };
 use super::*;
-use fots_modloader_sdk::generated::{offsets, rvas, MethodRva};
+use fots_modloader_sdk::generated::{MethodRva, offsets, rvas};
 
 #[test]
 #[allow(clippy::assertions_on_constants)]
@@ -160,9 +160,11 @@ fn all_targeted_rvas_and_offsets_are_non_icf_and_verified() {
         0x82B300
     );
     assert!(!rvas::proto::action_manager::GET_STANDING_MOVEMENT.icf_shared);
-    assert!(targets
-        .iter()
-        .all(|(_, rva, _, _)| !rva.icf_shared && rva.rva != rvas::proto::actor::GET_NAME.rva));
+    assert!(
+        targets
+            .iter()
+            .all(|(_, rva, _, _)| !rva.icf_shared && rva.rva != rvas::proto::actor::GET_NAME.rva)
+    );
     assert_eq!(RVA_PLAYER_MANAGER_SET_FAST_FORWARD.rva, 0x85A520);
     assert!(!RVA_PLAYER_MANAGER_SET_FAST_FORWARD.icf_shared);
     assert_eq!(OFFSET_CHARACTER_EYE_AND_HEAD_ANIMATOR, 0x880);

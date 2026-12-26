@@ -3,8 +3,8 @@ use super::*;
 use crate::transport::relay_socket::{CTRL_PING, CTRL_PONG, RELAY_HEADER_LEN};
 use std::io::{Read, Write};
 use std::net::{TcpListener, UdpSocket};
-use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::thread;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 

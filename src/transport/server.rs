@@ -4,20 +4,19 @@ use crate::controller::leash_table::LeashTable;
 use crate::controller::shadow_ledger::PromotedHostState;
 use crate::ownership::{BarrierState, LoadingBarrier, OwnershipTable};
 use crate::protocol::{
-    decode_packet, encode_packet, Channel, CharacterAppearance, CharacterSitState,
-    CharacterSplatsData, CharacterVitalsData, NetVec3, Packet, PeerInfo, HOST_PEER_ID,
-    RENET_PROTOCOL_ID,
+    Channel, CharacterAppearance, CharacterSitState, CharacterSplatsData, CharacterVitalsData,
+    HOST_PEER_ID, NetVec3, Packet, PeerInfo, RENET_PROTOCOL_ID, decode_packet, encode_packet,
 };
 use crate::transport::items_ledger::HostEntityLedger;
 use crate::transport::relay_socket::{
-    bind_random_free_udp_port, virtual_peer_addr, RelayControlEvent, RelaySocketConfig,
-    RelaySocketHandle, RelayUdpSocket, DEFAULT_FREE_PORT_MAX, DEFAULT_FREE_PORT_MIN,
+    DEFAULT_FREE_PORT_MAX, DEFAULT_FREE_PORT_MIN, RelayControlEvent, RelaySocketConfig,
+    RelaySocketHandle, RelayUdpSocket, bind_random_free_udp_port, virtual_peer_addr,
 };
-use crate::transport::server_commands::{handle_host_command, HostCommandContext};
+use crate::transport::server_commands::{HostCommandContext, handle_host_command};
 use crate::transport::server_packets::handle_host_packet;
 use crate::transport::{
-    build_connection_config, unix_now, CarryTable, Ch0SequenceFilter, GameToNet, NetToGame,
-    ReadyBindInfo, RelayHostStartParams, MAX_CLIENTS, NET_TICK_PERIOD, STATS_INTERVAL,
+    CarryTable, Ch0SequenceFilter, GameToNet, MAX_CLIENTS, NET_TICK_PERIOD, NetToGame,
+    ReadyBindInfo, RelayHostStartParams, STATS_INTERVAL, build_connection_config, unix_now,
 };
 use crate::ui_state::{NetMode, PacketCounters};
 use crossbeam_channel::{Receiver, Sender};
@@ -27,8 +26,8 @@ use renet2_netcode::{
 };
 use std::collections::{HashMap, HashSet};
 use std::net::{SocketAddr, UdpSocket};
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread;
 use std::time::Instant;
 
@@ -314,17 +313,17 @@ fn run_host_loop(
                     departed_host_peer_id,
                     host_ready,
                 } = ev
+                    && new_host_epoch > host_epoch
+                    && u32::from(new_host_peer_id) != host_peer_id
                 {
-                    if new_host_epoch > host_epoch && u32::from(new_host_peer_id) != host_peer_id {
-                        let _ = from_net_tx.send(NetToGame::RelayHostMigrate {
-                            new_host_peer_id: u32::from(new_host_peer_id),
-                            new_host_epoch,
-                            departed_host_peer_id: u32::from(departed_host_peer_id),
-                            host_ready,
-                        });
-                        role_revoked = true;
-                        break;
-                    }
+                    let _ = from_net_tx.send(NetToGame::RelayHostMigrate {
+                        new_host_peer_id: u32::from(new_host_peer_id),
+                        new_host_epoch,
+                        departed_host_peer_id: u32::from(departed_host_peer_id),
+                        host_ready,
+                    });
+                    role_revoked = true;
+                    break;
                 }
             }
             if role_revoked {

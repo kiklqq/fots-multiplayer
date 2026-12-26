@@ -218,10 +218,10 @@ impl InterpolationBuffer {
         snap.rot = snap.rot.normalized();
         snap.look_dir = snap.look_dir.normalized();
 
-        if let Some(last) = self.snapshots.back() {
-            if snap.remote_time_secs <= last.remote_time_secs {
-                return;
-            }
+        if let Some(last) = self.snapshots.back()
+            && snap.remote_time_secs <= last.remote_time_secs
+        {
+            return;
         }
         if let Some(snap_override) = self.hard_snap {
             if snap.remote_time_secs > snap_override.remote_time_secs {
@@ -246,10 +246,10 @@ impl InterpolationBuffer {
         pos: NetVec3,
         rot: NetQuat,
     ) -> bool {
-        if let Some(prev) = self.last_teleport_seq {
-            if seq <= prev {
-                return false;
-            }
+        if let Some(prev) = self.last_teleport_seq
+            && seq <= prev
+        {
+            return false;
         }
         self.last_teleport_seq = Some(seq);
         self.snapshots.clear();

@@ -26,12 +26,12 @@ use crate::game_sync::{
     load_client_game_from_disk, read_local_character, teleport_local_player,
 };
 use crate::plugin::{get_host_shared_flag, log_info_host, log_warn_host, set_host_shared_flag};
-use crate::protocol::{CharacterSpeechData, NetVec3, PeerActionKind, PersistentGuid, HOST_PEER_ID};
+use crate::protocol::{CharacterSpeechData, HOST_PEER_ID, NetVec3, PeerActionKind, PersistentGuid};
 use crate::transport::GameToNet;
 use crate::ui_state::{LogKind, MpCommand, NetMode};
 use fots_modloader_sdk::generated::offsets;
 use fots_modloader_sdk::il2cpp::read_field;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use std::fs::{self, OpenOptions};
 use std::io::Write;
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
@@ -539,25 +539,21 @@ impl MultiplayerController {
                 if !ready {
                     return;
                 }
-                if drv.cfg.role == AutotestRole::Client && !drv.client_framed_in_room {
-                    if let Some(host_peer) = self.peers.get(&HOST_PEER_ID) {
-                        if host_peer.last_pos != NetVec3::ZERO
-                            && !unsafe { is_local_character_teleporting() }
-                        {
-                            let (target_pos, target_rot) =
-                                compute_client_framing_pose(host_peer.last_pos);
-                            if let Err(err) =
-                                unsafe { teleport_local_player(target_pos, target_rot) }
-                            {
-                                log_warn_host(
-                                    "mp-autotest",
-                                    format!("Client framing teleport failed: {err}"),
-                                );
-                            }
-                            drv.client_framed_in_room = true;
-                            return;
-                        }
+                if drv.cfg.role == AutotestRole::Client
+                    && !drv.client_framed_in_room
+                    && let Some(host_peer) = self.peers.get(&HOST_PEER_ID)
+                    && host_peer.last_pos != NetVec3::ZERO
+                    && !unsafe { is_local_character_teleporting() }
+                {
+                    let (target_pos, target_rot) = compute_client_framing_pose(host_peer.last_pos);
+                    if let Err(err) = unsafe { teleport_local_player(target_pos, target_rot) } {
+                        log_warn_host(
+                            "mp-autotest",
+                            format!("Client framing teleport failed: {err}"),
+                        );
                     }
+                    drv.client_framed_in_room = true;
+                    return;
                 }
                 if unsafe { is_local_character_teleporting() } {
                     return;
@@ -670,12 +666,11 @@ impl MultiplayerController {
                     return;
                 }
                 if !drv.stage3_lock_applied {
-                    if let Some(cuffs_guid) = drv.stage3_cuffs_guid {
-                        if let Some(g) =
+                    if let Some(cuffs_guid) = drv.stage3_cuffs_guid
+                        && let Some(g) =
                             unsafe { self.autotest_host_attach_cuffs_to_client(cuffs_guid) }
-                        {
-                            drv.stage3_cuffs_guid = Some(g);
-                        }
+                    {
+                        drv.stage3_cuffs_guid = Some(g);
                     }
                     drv.stage3_lock_applied = true;
                     drv.phase_entered_at = now;
@@ -876,12 +871,13 @@ impl MultiplayerController {
                         (m == 0, "remote_control_mode", m)
                     }
                 };
-                if drv.cfg.role == AutotestRole::Host && mode_ok {
-                    if let Some(lc) = local_char {
-                        drv.stage4_shift_arms_active = true;
-                        unsafe {
-                            let _ = drive_shift_arms_state(lc, true);
-                        }
+                if drv.cfg.role == AutotestRole::Host
+                    && mode_ok
+                    && let Some(lc) = local_char
+                {
+                    drv.stage4_shift_arms_active = true;
+                    unsafe {
+                        let _ = drive_shift_arms_state(lc, true);
                     }
                 }
                 let local_override_arms_weight = local_char
@@ -1159,13 +1155,13 @@ impl MultiplayerController {
                 }
             },
             AutotestPhase::Stage5RestoreAndFinish => {
-                if drv.cfg.role == AutotestRole::Host {
-                    if let Some(local_char) = unsafe { read_local_character() } {
-                        use offsets::proto::character_model::instance as cm;
-                        unsafe {
-                            set_character_trait_value(local_char, cm::STAMINA, 1.0, false);
-                            set_character_trait_value(local_char, cm::SWEAT, 0.0, false);
-                        }
+                if drv.cfg.role == AutotestRole::Host
+                    && let Some(local_char) = unsafe { read_local_character() }
+                {
+                    use offsets::proto::character_model::instance as cm;
+                    unsafe {
+                        set_character_trait_value(local_char, cm::STAMINA, 1.0, false);
+                        set_character_trait_value(local_char, cm::SWEAT, 0.0, false);
                     }
                 }
                 drv.enter_phase(AutotestPhase::Finish, now);

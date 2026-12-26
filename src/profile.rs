@@ -336,15 +336,14 @@ pub fn default_join_session_sav_path() -> Result<PathBuf, String> {
 
 /// Load `profile.json` from `path`, or create and persist a fresh default profile if absent.
 pub fn load_or_create_profile(path: &Path) -> Result<PlayerProfile, String> {
-    if path.exists() {
-        if let Ok(raw) = fs::read_to_string(path) {
-            if let Ok(mut profile) = serde_json::from_str::<PlayerProfile>(&raw) {
-                if profile.sanitize() {
-                    let _ = save_profile(path, &profile);
-                }
-                return Ok(profile);
-            }
+    if path.exists()
+        && let Ok(raw) = fs::read_to_string(path)
+        && let Ok(mut profile) = serde_json::from_str::<PlayerProfile>(&raw)
+    {
+        if profile.sanitize() {
+            let _ = save_profile(path, &profile);
         }
+        return Ok(profile);
     }
     let profile = PlayerProfile::default();
     save_profile(path, &profile)?;

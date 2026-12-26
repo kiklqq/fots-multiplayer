@@ -1,9 +1,9 @@
 //! World snapshot zlib compression, chunking, and reassembly for join-from-Main-Menu sync.
 
-use crate::protocol::{Packet, PersistentGuid, TargetRef, HOST_PEER_ID};
+use crate::protocol::{HOST_PEER_ID, Packet, PersistentGuid, TargetRef};
+use flate2::Compression;
 use flate2::read::ZlibDecoder;
 use flate2::write::ZlibEncoder;
-use flate2::Compression;
 use std::collections::HashSet;
 use std::io::{Read, Write};
 
@@ -261,10 +261,10 @@ fn extract_quoted_field<'a>(line: &'a str, key: &str) -> Option<&'a str> {
         } else {
             None
         };
-        if let Some(rest) = tail {
-            if let Some(end) = rest.find('"') {
-                return Some(&rest[..end]);
-            }
+        if let Some(rest) = tail
+            && let Some(end) = rest.find('"')
+        {
+            return Some(&rest[..end]);
         }
     }
     None
@@ -460,12 +460,11 @@ pub fn extract_and_sanitize_client_snapshot(
             let Some(owner) = extract_quoted_field(line, "owner") else {
                 continue;
             };
-            if host_owned_guids.contains(&owner.to_ascii_lowercase()) {
-                if let Some(item_guid) = extract_quoted_field(line, "guid") {
-                    if host_owned_guids.insert(item_guid.to_ascii_lowercase()) {
-                        added = true;
-                    }
-                }
+            if host_owned_guids.contains(&owner.to_ascii_lowercase())
+                && let Some(item_guid) = extract_quoted_field(line, "guid")
+                && host_owned_guids.insert(item_guid.to_ascii_lowercase())
+            {
+                added = true;
             }
         }
         if !added {
@@ -479,14 +478,14 @@ pub fn extract_and_sanitize_client_snapshot(
 
     for &line in content_lines {
         if is_item_line(line) {
-            if let Some(owner) = extract_quoted_field(line, "owner") {
-                if owner.eq_ignore_ascii_case(&player_guid) {
-                    if let Some(worn) = parse_host_worn_item_line(line) {
-                        host_worn_items.push(worn);
-                    }
-                    out_lines.push(detach_host_item_line(line));
-                    continue;
+            if let Some(owner) = extract_quoted_field(line, "owner")
+                && owner.eq_ignore_ascii_case(&player_guid)
+            {
+                if let Some(worn) = parse_host_worn_item_line(line) {
+                    host_worn_items.push(worn);
                 }
+                out_lines.push(detach_host_item_line(line));
+                continue;
             }
             out_lines.push(line.to_string());
         } else if is_tether_line(line) {

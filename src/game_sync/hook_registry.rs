@@ -2,7 +2,7 @@
 //! `fots-loader` host [`HookApi`] modes).
 
 use crate::game_sync::hooks::{
-    gameplay_hook_targets, set_mp_time_lock_active, set_outbound_sync_enabled, GameplayHookTarget,
+    GameplayHookTarget, gameplay_hook_targets, set_mp_time_lock_active, set_outbound_sync_enabled,
 };
 use crate::game_sync::hooks_anim::action_anim_hook_targets;
 use crate::game_sync::hooks_items::phase2_hook_targets;
@@ -66,13 +66,13 @@ impl ActiveHook {
 
 impl Drop for ActiveHook {
     fn drop(&mut self) {
-        if let Self::Host { api, handle } = self {
-            if *handle != 0 {
-                let h = *handle;
-                *handle = 0;
-                unsafe {
-                    let _ = (api.remove)(h);
-                }
+        if let Self::Host { api, handle } = self
+            && *handle != 0
+        {
+            let h = *handle;
+            *handle = 0;
+            unsafe {
+                let _ = (api.remove)(h);
             }
         }
     }
@@ -91,31 +91,33 @@ impl GameplayHooks {
     /// Must be called after `Il2CppApi::init` has succeeded. Do not call when running as a
     /// `Mods/multiplayer.dll` plugin; use [`Self::install_via_host`] instead.
     pub unsafe fn install() -> Result<Self, String> {
-        let api = Il2CppApi::get().ok_or_else(|| "Il2CppApi not initialized".to_string())?;
-        let targets = all_gameplay_hook_targets();
-        let mut hooks = Self {
-            guards: Vec::with_capacity(targets.len()),
-            enabled: false,
-        };
-        for (label, rva, detour, slot) in targets {
-            let mut guard = HookGuard::create_rva(api, rva, detour)
-                .map_err(|e| format!("failed to create hook {label}: {e}"))?;
-            slot.store(guard.original_ptr() as usize, Ordering::Release);
-            guard
-                .enable()
-                .map_err(|e| format!("failed to enable hook {label}: {e}"))?;
-            hooks.guards.push(ActiveHook::Local(guard));
-        }
-        hooks.enabled = true;
+        unsafe {
+            let api = Il2CppApi::get().ok_or_else(|| "Il2CppApi not initialized".to_string())?;
+            let targets = all_gameplay_hook_targets();
+            let mut hooks = Self {
+                guards: Vec::with_capacity(targets.len()),
+                enabled: false,
+            };
+            for (label, rva, detour, slot) in targets {
+                let mut guard = HookGuard::create_rva(api, rva, detour)
+                    .map_err(|e| format!("failed to create hook {label}: {e}"))?;
+                slot.store(guard.original_ptr() as usize, Ordering::Release);
+                guard
+                    .enable()
+                    .map_err(|e| format!("failed to enable hook {label}: {e}"))?;
+                hooks.guards.push(ActiveHook::Local(guard));
+            }
+            hooks.enabled = true;
 
-        log_info_host(
-            "mp-sync",
-            format!(
-                "installed {} co-op gameplay hooks (local)",
-                hooks.guards.len()
-            ),
-        );
-        Ok(hooks)
+            log_info_host(
+                "mp-sync",
+                format!(
+                    "installed {} co-op gameplay hooks (local)",
+                    hooks.guards.len()
+                ),
+            );
+            Ok(hooks)
+        }
     }
 
     /// Install (and enable) all non-ICF gameplay hooks via `fots-loader`'s central [`HookApi`].
@@ -124,37 +126,39 @@ impl GameplayHooks {
     /// `hook_api` must contain valid `fots-loader` function pointers and `GameAssembly.dll`
     /// must already be loaded and SHA256-verified.
     pub unsafe fn install_via_host(hook_api: HookApi) -> Result<Self, String> {
-        let targets = all_gameplay_hook_targets();
-        let mut hooks = Self {
-            guards: Vec::with_capacity(targets.len()),
-            enabled: false,
-        };
-        for (label, rva, detour, slot) in targets {
-            let mut orig: *mut c_void = core::ptr::null_mut();
-            let handle =
-                (hook_api.create_rva)(rva.rva, u8::from(rva.icf_shared), detour, &mut orig);
-            if handle == 0 {
-                return Err(format!("host create_rva failed for {label}"));
+        unsafe {
+            let targets = all_gameplay_hook_targets();
+            let mut hooks = Self {
+                guards: Vec::with_capacity(targets.len()),
+                enabled: false,
+            };
+            for (label, rva, detour, slot) in targets {
+                let mut orig: *mut c_void = core::ptr::null_mut();
+                let handle =
+                    (hook_api.create_rva)(rva.rva, u8::from(rva.icf_shared), detour, &mut orig);
+                if handle == 0 {
+                    return Err(format!("host create_rva failed for {label}"));
+                }
+                slot.store(orig as usize, Ordering::Release);
+                hooks.guards.push(ActiveHook::Host {
+                    api: hook_api,
+                    handle,
+                });
+                if (hook_api.enable)(handle) == 0 {
+                    return Err(format!("host enable failed for {label} (handle={handle})"));
+                }
             }
-            slot.store(orig as usize, Ordering::Release);
-            hooks.guards.push(ActiveHook::Host {
-                api: hook_api,
-                handle,
-            });
-            if (hook_api.enable)(handle) == 0 {
-                return Err(format!("host enable failed for {label} (handle={handle})"));
-            }
-        }
-        hooks.enabled = true;
+            hooks.enabled = true;
 
-        log_info_host(
-            "mp-sync",
-            format!(
-                "installed {} co-op gameplay hooks (host)",
-                hooks.guards.len()
-            ),
-        );
-        Ok(hooks)
+            log_info_host(
+                "mp-sync",
+                format!(
+                    "installed {} co-op gameplay hooks (host)",
+                    hooks.guards.len()
+                ),
+            );
+            Ok(hooks)
+        }
     }
 
     /// Number of installed gameplay hooks.

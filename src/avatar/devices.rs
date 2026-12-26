@@ -12,9 +12,9 @@
 
 use crate::avatar::clone_traits::{OFFSET_TRAIT_VALUE, RVA_BEHAVIOUR_GET_IS_ACTIVE_AND_ENABLED};
 use crate::avatar::reactions::{
-    next_sound_clip_index, play_clip_on_audio_source, OFFSET_CHARACTER_AUDIO_SOURCE_BODY,
-    OFFSET_SOUND_TEMPLATE_CLIPS, OFFSET_SOUND_TEMPLATE_PITCH_RANGE,
-    OFFSET_SOUND_TEMPLATE_VOLUME_RANGE,
+    OFFSET_CHARACTER_AUDIO_SOURCE_BODY, OFFSET_SOUND_TEMPLATE_CLIPS,
+    OFFSET_SOUND_TEMPLATE_PITCH_RANGE, OFFSET_SOUND_TEMPLATE_VOLUME_RANGE, next_sound_clip_index,
+    play_clip_on_audio_source,
 };
 use crate::avatar::skin::strip_clone_suffix;
 use crate::avatar::vitals::{
@@ -30,14 +30,14 @@ use crate::protocol::{DeviceControlKind, InjectorMode, ShockCommand, VibeCommand
 use crate::suppress::{SuppressCategory, SuppressGuard};
 use core::ffi::c_void;
 use fots_modloader_il2cpp::Il2CppObject;
-use fots_modloader_sdk::generated::{offsets, types, TypeMeta};
+use fots_modloader_sdk::generated::{TypeMeta, offsets, types};
 use fots_modloader_sdk::il2cpp::{
-    read_field, read_string_field, resolve_class, write_value_field, CachedRvaMethod, Il2CppArray,
-    Il2CppList,
+    CachedRvaMethod, Il2CppArray, Il2CppList, read_field, read_string_field, resolve_class,
+    write_value_field,
 };
 use fots_modloader_sdk::il2cpp_args;
 use fots_modloader_sdk::unity::{
-    is_unity_object_alive, read_unity_object_name, Component, GameObject,
+    Component, GameObject, is_unity_object_alive, read_unity_object_name,
 };
 use std::collections::{HashMap, HashSet};
 use std::sync::{Mutex, OnceLock};
@@ -305,42 +305,46 @@ unsafe fn find_held_item_matching<F: Fn(&str) -> bool>(
     local_char: *mut Il2CppObject,
     predicate: F,
 ) -> Option<*mut Il2CppObject> {
-    if !is_unity_object_alive(local_char) {
-        return None;
-    }
-    for op_offset in [
-        OFFSET_CHARACTER_OP_RIGHT_HAND,
-        OFFSET_CHARACTER_OP_LEFT_HAND,
-    ] {
-        let op_ptr: *mut Il2CppObject = read_field(local_char, op_offset);
-        if !is_unity_object_alive(op_ptr) {
-            continue;
+    unsafe {
+        if !is_unity_object_alive(local_char) {
+            return None;
         }
-        let mut params: [*mut c_void; 1] = [op_ptr as *mut c_void];
-        let Ok(list_ptr) =
-            METHOD_CHAR_GET_ITEMS_ON_OPERATOR_DEV.invoke_instance(local_char, &mut params)
-        else {
-            continue;
-        };
-        if let Some(list) = Il2CppList::<*mut Il2CppObject>::from_raw(list_ptr) {
-            for &item in list.as_slice() {
-                if !is_unity_object_alive(item)
-                    || read_field::<u8>(item, offsets::proto::actor::instance::MARKED_FOR_DESTROY)
-                        != 0
-                {
-                    continue;
-                }
-                let prefab =
-                    read_string_field(item, offsets::proto::persistent::instance::PREFAB_NAME)
-                        .unwrap_or_default();
-                let obj_name = read_unity_object_name(item).unwrap_or_default();
-                if predicate(&prefab) || predicate(&obj_name) {
-                    return Some(item);
+        for op_offset in [
+            OFFSET_CHARACTER_OP_RIGHT_HAND,
+            OFFSET_CHARACTER_OP_LEFT_HAND,
+        ] {
+            let op_ptr: *mut Il2CppObject = read_field(local_char, op_offset);
+            if !is_unity_object_alive(op_ptr) {
+                continue;
+            }
+            let mut params: [*mut c_void; 1] = [op_ptr as *mut c_void];
+            let Ok(list_ptr) =
+                METHOD_CHAR_GET_ITEMS_ON_OPERATOR_DEV.invoke_instance(local_char, &mut params)
+            else {
+                continue;
+            };
+            if let Some(list) = Il2CppList::<*mut Il2CppObject>::from_raw(list_ptr) {
+                for &item in list.as_slice() {
+                    if !is_unity_object_alive(item)
+                        || read_field::<u8>(
+                            item,
+                            offsets::proto::actor::instance::MARKED_FOR_DESTROY,
+                        ) != 0
+                    {
+                        continue;
+                    }
+                    let prefab =
+                        read_string_field(item, offsets::proto::persistent::instance::PREFAB_NAME)
+                            .unwrap_or_default();
+                    let obj_name = read_unity_object_name(item).unwrap_or_default();
+                    if predicate(&prefab) || predicate(&obj_name) {
+                        return Some(item);
+                    }
                 }
             }
         }
+        None
     }
-    None
 }
 
 /// Find a scripted Remote Controller (`dru_larus_1` / `tape_player_robert_on_sirens`) held in
@@ -351,7 +355,7 @@ unsafe fn find_held_item_matching<F: Fn(&str) -> bool>(
 pub unsafe fn find_held_remote_controller(
     local_char: *mut Il2CppObject,
 ) -> Option<*mut Il2CppObject> {
-    find_held_item_matching(local_char, is_remote_controller_prefab)
+    unsafe { find_held_item_matching(local_char, is_remote_controller_prefab) }
 }
 
 /// Find a scripted Bio-Injector (`Sci-Fi Handlight` / `drive_spinning_orbit`) held in
@@ -360,109 +364,116 @@ pub unsafe fn find_held_remote_controller(
 /// # Safety
 /// Unity main thread only.
 pub unsafe fn find_held_bio_injector(local_char: *mut Il2CppObject) -> Option<*mut Il2CppObject> {
-    find_held_item_matching(local_char, is_bio_injector_prefab)
+    unsafe { find_held_item_matching(local_char, is_bio_injector_prefab) }
 }
 
 unsafe fn collect_worn_item_extensions(
     local_char: *mut Il2CppObject,
     ext_meta: TypeMeta,
 ) -> Vec<*mut Il2CppObject> {
-    if !is_unity_object_alive(local_char) {
-        return Vec::new();
-    }
-    let mut recursive: u8 = 1;
-    let Ok(list_ptr) = METHOD_ITEM_GET_CONTENTS.call1(local_char, &mut recursive) else {
-        return Vec::new();
-    };
-    let Some(list) = Il2CppList::<*mut Il2CppObject>::from_raw(list_ptr) else {
-        return Vec::new();
-    };
-    let target_cls = resolve_class(ext_meta).ok();
-    let mut seen: HashSet<usize> = HashSet::new();
-    let mut found = Vec::new();
-    for &item in list.as_slice() {
-        if !is_unity_object_alive(item) {
-            continue;
+    unsafe {
+        if !is_unity_object_alive(local_char) {
+            return Vec::new();
         }
-        // Scan `Item.extensions (+0x438)` directly in case attachment forms were reparented (`#547`).
-        if let Some(cls) = target_cls {
-            let exts_ptr: *mut Il2CppObject = read_field(item, OFFSET_ITEM_EXTENSIONS);
-            if let Some(exts) = Il2CppList::<*mut Il2CppObject>::from_raw(exts_ptr) {
-                for &ext in exts.as_slice() {
-                    if is_unity_object_alive(ext)
-                        && (*ext).klass == cls
-                        && seen.insert(ext as usize)
-                    {
-                        found.push(ext);
+        let mut recursive: u8 = 1;
+        let Ok(list_ptr) = METHOD_ITEM_GET_CONTENTS.call1(local_char, &mut recursive) else {
+            return Vec::new();
+        };
+        let Some(list) = Il2CppList::<*mut Il2CppObject>::from_raw(list_ptr) else {
+            return Vec::new();
+        };
+        let target_cls = resolve_class(ext_meta).ok();
+        let mut seen: HashSet<usize> = HashSet::new();
+        let mut found = Vec::new();
+        for &item in list.as_slice() {
+            if !is_unity_object_alive(item) {
+                continue;
+            }
+            // Scan `Item.extensions (+0x438)` directly in case attachment forms were reparented (`#547`).
+            if let Some(cls) = target_cls {
+                let exts_ptr: *mut Il2CppObject = read_field(item, OFFSET_ITEM_EXTENSIONS);
+                if let Some(exts) = Il2CppList::<*mut Il2CppObject>::from_raw(exts_ptr) {
+                    for &ext in exts.as_slice() {
+                        if is_unity_object_alive(ext)
+                            && (*ext).klass == cls
+                            && seen.insert(ext as usize)
+                        {
+                            found.push(ext);
+                        }
+                    }
+                }
+            }
+            if let Some(item_go) = Component::game_object(item) {
+                for comp in GameObject::get_components_in_children(item_go, ext_meta, true) {
+                    if is_unity_object_alive(comp) && seen.insert(comp as usize) {
+                        found.push(comp);
                     }
                 }
             }
         }
-        if let Some(item_go) = Component::game_object(item) {
-            for comp in GameObject::get_components_in_children(item_go, ext_meta, true) {
-                if is_unity_object_alive(comp) && seen.insert(comp as usize) {
-                    found.push(comp);
-                }
-            }
-        }
+        found
     }
-    found
 }
 
 unsafe fn get_or_update_egg_baseline(
     egg: *mut Il2CppObject,
     new_mult: Option<f32>,
 ) -> (f32, f32, f32) {
-    let key = egg as usize;
-    let mut map = egg_stim_baselines()
-        .lock()
-        .unwrap_or_else(|e| e.into_inner());
-    let entry = map.entry(key).or_insert_with(|| {
-        let orig_inf: f32 = read_field(egg, OFFSET_ITEM_EGG_STIM_INFLATED);
-        let orig_def: f32 = read_field(egg, OFFSET_ITEM_EGG_STIM_DEFLATED);
-        (orig_inf, orig_def, DEFAULT_VIBE_STIM_MULTIPLIER)
-    });
-    if let Some(m) = new_mult {
-        entry.2 = if m.is_finite() {
-            m.clamp(MIN_VIBE_STIM_MULTIPLIER, MAX_VIBE_STIM_MULTIPLIER)
-        } else {
-            DEFAULT_VIBE_STIM_MULTIPLIER
-        };
+    unsafe {
+        let key = egg as usize;
+        let mut map = egg_stim_baselines()
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        let entry = map.entry(key).or_insert_with(|| {
+            let orig_inf: f32 = read_field(egg, OFFSET_ITEM_EGG_STIM_INFLATED);
+            let orig_def: f32 = read_field(egg, OFFSET_ITEM_EGG_STIM_DEFLATED);
+            (orig_inf, orig_def, DEFAULT_VIBE_STIM_MULTIPLIER)
+        });
+        if let Some(m) = new_mult {
+            entry.2 = if m.is_finite() {
+                m.clamp(MIN_VIBE_STIM_MULTIPLIER, MAX_VIBE_STIM_MULTIPLIER)
+            } else {
+                DEFAULT_VIBE_STIM_MULTIPLIER
+            };
+        }
+        *entry
     }
-    *entry
 }
 
 unsafe fn ensure_egg_active_stimulation_fields(egg: *mut Il2CppObject, mult_override: Option<f32>) {
-    let (orig_inf, orig_def, mult) = get_or_update_egg_baseline(egg, mult_override);
-    let (new_inf, new_def, pitch_safe_strength) = compute_vibe_egg_params(orig_inf, orig_def, mult);
+    unsafe {
+        let (orig_inf, orig_def, mult) = get_or_update_egg_baseline(egg, mult_override);
+        let (new_inf, new_def, pitch_safe_strength) =
+            compute_vibe_egg_params(orig_inf, orig_def, mult);
 
-    write_value_field::<f32>(egg, OFFSET_ITEM_EGG_STIM_INFLATED, new_inf);
-    write_value_field::<f32>(egg, OFFSET_ITEM_EGG_STIM_DEFLATED, new_def);
-    write_value_field::<f32>(egg, OFFSET_ITEM_EGG_VIBRATE_TIME, 0.0);
+        write_value_field::<f32>(egg, OFFSET_ITEM_EGG_STIM_INFLATED, new_inf);
+        write_value_field::<f32>(egg, OFFSET_ITEM_EGG_STIM_DEFLATED, new_def);
+        write_value_field::<f32>(egg, OFFSET_ITEM_EGG_VIBRATE_TIME, 0.0);
 
-    let cur_master: f32 = read_field(egg, OFFSET_ITEM_EGG_VIBRATE_MASTER_FACTOR);
-    if !cur_master.is_finite() || cur_master < 0.99 {
-        write_value_field::<f32>(egg, OFFSET_ITEM_EGG_VIBRATE_MASTER_FACTOR, 1.0);
-    }
-    let cur_max_pleasure: f32 = read_field(egg, OFFSET_ITEM_EGG_MAX_PLEASURE);
-    if !cur_max_pleasure.is_finite() || cur_max_pleasure < 10.0 {
-        write_value_field::<f32>(egg, OFFSET_ITEM_EGG_MAX_PLEASURE, 10.0);
-    }
-    if mult_override.is_some() {
-        write_value_field::<f32>(
-            egg,
-            OFFSET_ITEM_EGG_VIBRATE_SPEED_FACTOR,
-            pitch_safe_strength,
-        );
-        write_value_field::<f32>(
-            egg,
-            OFFSET_ITEM_EGG_VIBRATE_STRENGTH_FACTOR,
-            pitch_safe_strength,
-        );
-    } else {
-        let cur_strength: f32 = read_field(egg, OFFSET_ITEM_EGG_VIBRATE_STRENGTH_FACTOR);
-        if !cur_strength.is_finite() || cur_strength < 0.99 {
-            write_value_field::<f32>(egg, OFFSET_ITEM_EGG_VIBRATE_STRENGTH_FACTOR, 1.0);
+        let cur_master: f32 = read_field(egg, OFFSET_ITEM_EGG_VIBRATE_MASTER_FACTOR);
+        if !cur_master.is_finite() || cur_master < 0.99 {
+            write_value_field::<f32>(egg, OFFSET_ITEM_EGG_VIBRATE_MASTER_FACTOR, 1.0);
+        }
+        let cur_max_pleasure: f32 = read_field(egg, OFFSET_ITEM_EGG_MAX_PLEASURE);
+        if !cur_max_pleasure.is_finite() || cur_max_pleasure < 10.0 {
+            write_value_field::<f32>(egg, OFFSET_ITEM_EGG_MAX_PLEASURE, 10.0);
+        }
+        if mult_override.is_some() {
+            write_value_field::<f32>(
+                egg,
+                OFFSET_ITEM_EGG_VIBRATE_SPEED_FACTOR,
+                pitch_safe_strength,
+            );
+            write_value_field::<f32>(
+                egg,
+                OFFSET_ITEM_EGG_VIBRATE_STRENGTH_FACTOR,
+                pitch_safe_strength,
+            );
+        } else {
+            let cur_strength: f32 = read_field(egg, OFFSET_ITEM_EGG_VIBRATE_STRENGTH_FACTOR);
+            if !cur_strength.is_finite() || cur_strength < 0.99 {
+                write_value_field::<f32>(egg, OFFSET_ITEM_EGG_VIBRATE_STRENGTH_FACTOR, 1.0);
+            }
         }
     }
 }
@@ -472,125 +483,129 @@ unsafe fn ensure_egg_active_stimulation_fields(egg: *mut Il2CppObject, mult_over
 /// # Safety
 /// Unity main thread only.
 pub unsafe fn apply_local_vibe_command(local_char: *mut Il2CppObject, cmd: VibeCommand) -> bool {
-    let eggs = collect_worn_item_extensions(local_char, TYPE_ITEM_EGG);
-    if eggs.is_empty() {
-        return false;
-    }
-    let mut applied = false;
-    for egg in eggs {
-        match cmd {
-            VibeCommand::Pattern(idx) => {
-                let patterns_ptr: *mut Il2CppObject = read_field(egg, OFFSET_ITEM_EGG_PATTERNS);
-                let count =
-                    Il2CppArray::<*mut Il2CppObject>::from_raw(patterns_ptr).map_or(0, |a| a.len());
-                let mut clamped = clamp_vibe_pattern_index(idx, count);
-                if METHOD_ITEM_EGG_SET_VIBRATION_PATTERN
-                    .call1(egg, &mut clamped)
-                    .is_ok()
-                {
-                    if clamped >= 0 {
-                        ensure_egg_active_stimulation_fields(egg, None);
+    unsafe {
+        let eggs = collect_worn_item_extensions(local_char, TYPE_ITEM_EGG);
+        if eggs.is_empty() {
+            return false;
+        }
+        let mut applied = false;
+        for egg in eggs {
+            match cmd {
+                VibeCommand::Pattern(idx) => {
+                    let patterns_ptr: *mut Il2CppObject = read_field(egg, OFFSET_ITEM_EGG_PATTERNS);
+                    let count = Il2CppArray::<*mut Il2CppObject>::from_raw(patterns_ptr)
+                        .map_or(0, |a| a.len());
+                    let mut clamped = clamp_vibe_pattern_index(idx, count);
+                    if METHOD_ITEM_EGG_SET_VIBRATION_PATTERN
+                        .call1(egg, &mut clamped)
+                        .is_ok()
+                    {
+                        if clamped >= 0 {
+                            ensure_egg_active_stimulation_fields(egg, None);
+                        }
+                        applied = true;
                     }
+                }
+                VibeCommand::Inflate(inflate) => {
+                    let mut infl_flag: u8 = u8::from(inflate);
+                    let mut real_flag: u8 = 1;
+                    if METHOD_ITEM_EGG_INFLATE
+                        .call2(egg, &mut infl_flag, &mut real_flag)
+                        .is_ok()
+                    {
+                        applied = true;
+                    }
+                }
+                VibeCommand::Strength(factor) => {
+                    ensure_egg_active_stimulation_fields(egg, Some(factor));
                     applied = true;
                 }
-            }
-            VibeCommand::Inflate(inflate) => {
-                let mut infl_flag: u8 = u8::from(inflate);
-                let mut real_flag: u8 = 1;
-                if METHOD_ITEM_EGG_INFLATE
-                    .call2(egg, &mut infl_flag, &mut real_flag)
-                    .is_ok()
-                {
-                    applied = true;
-                }
-            }
-            VibeCommand::Strength(factor) => {
-                ensure_egg_active_stimulation_fields(egg, Some(factor));
-                applied = true;
             }
         }
+        if applied {
+            log_info_host(
+                "mp-avatar",
+                format!(
+                    "applied remote VibeCommand::{cmd:?} on char=0x{:X}",
+                    local_char as usize
+                ),
+            );
+        }
+        applied
     }
-    if applied {
-        log_info_host(
-            "mp-avatar",
-            format!(
-                "applied remote VibeCommand::{cmd:?} on char=0x{:X}",
-                local_char as usize
-            ),
-        );
-    }
-    applied
 }
 
 unsafe fn extract_zapper_audio_clip(
     zapper: *mut Il2CppObject,
     power: f32,
 ) -> Option<(*mut Il2CppObject, f32, f32)> {
-    let mut best_sound: *mut Il2CppObject = core::ptr::null_mut();
-    let mut best_min_power: f32 = -1.0;
-    let mut fallback_sound: *mut Il2CppObject = core::ptr::null_mut();
+    unsafe {
+        let mut best_sound: *mut Il2CppObject = core::ptr::null_mut();
+        let mut best_min_power: f32 = -1.0;
+        let mut fallback_sound: *mut Il2CppObject = core::ptr::null_mut();
 
-    for list_off in [
-        OFFSET_ITEM_ZAPPER_SHORT_EFFECTS,
-        OFFSET_ITEM_ZAPPER_LONG_EFFECTS,
-    ] {
-        let list_ptr: *mut Il2CppObject = read_field(zapper, list_off);
-        let Some(list) = Il2CppList::<*mut Il2CppObject>::from_raw(list_ptr) else {
-            continue;
-        };
-        for &effect in list.as_slice() {
-            if effect.is_null() {
+        for list_off in [
+            OFFSET_ITEM_ZAPPER_SHORT_EFFECTS,
+            OFFSET_ITEM_ZAPPER_LONG_EFFECTS,
+        ] {
+            let list_ptr: *mut Il2CppObject = read_field(zapper, list_off);
+            let Some(list) = Il2CppList::<*mut Il2CppObject>::from_raw(list_ptr) else {
                 continue;
-            }
-            let sound: *mut Il2CppObject = read_field(effect, OFFSET_ZAP_EFFECT_SOUND);
-            if !is_unity_object_alive(sound) {
-                continue;
-            }
-            if fallback_sound.is_null() {
-                fallback_sound = sound;
-            }
-            let min_p: f32 = read_field(effect, OFFSET_ZAP_EFFECT_MIN_POWER);
-            if min_p.is_finite() && min_p <= power + 1e-4 && min_p >= best_min_power {
-                best_min_power = min_p;
-                best_sound = sound;
+            };
+            for &effect in list.as_slice() {
+                if effect.is_null() {
+                    continue;
+                }
+                let sound: *mut Il2CppObject = read_field(effect, OFFSET_ZAP_EFFECT_SOUND);
+                if !is_unity_object_alive(sound) {
+                    continue;
+                }
+                if fallback_sound.is_null() {
+                    fallback_sound = sound;
+                }
+                let min_p: f32 = read_field(effect, OFFSET_ZAP_EFFECT_MIN_POWER);
+                if min_p.is_finite() && min_p <= power + 1e-4 && min_p >= best_min_power {
+                    best_min_power = min_p;
+                    best_sound = sound;
+                }
             }
         }
-    }
-    let sound = if is_unity_object_alive(best_sound) {
-        best_sound
-    } else if is_unity_object_alive(fallback_sound) {
-        fallback_sound
-    } else {
-        return None;
-    };
+        let sound = if is_unity_object_alive(best_sound) {
+            best_sound
+        } else if is_unity_object_alive(fallback_sound) {
+            fallback_sound
+        } else {
+            return None;
+        };
 
-    let clips_ptr: *mut Il2CppObject = read_field(sound, OFFSET_SOUND_TEMPLATE_CLIPS);
-    let clips = Il2CppList::<*mut Il2CppObject>::from_raw(clips_ptr)?;
-    let live_clips: Vec<*mut Il2CppObject> = clips
-        .as_slice()
-        .iter()
-        .copied()
-        .filter(|&c| is_unity_object_alive(c))
-        .collect();
-    if live_clips.is_empty() {
-        return None;
+        let clips_ptr: *mut Il2CppObject = read_field(sound, OFFSET_SOUND_TEMPLATE_CLIPS);
+        let clips = Il2CppList::<*mut Il2CppObject>::from_raw(clips_ptr)?;
+        let live_clips: Vec<*mut Il2CppObject> = clips
+            .as_slice()
+            .iter()
+            .copied()
+            .filter(|&c| is_unity_object_alive(c))
+            .collect();
+        if live_clips.is_empty() {
+            return None;
+        }
+        let clip = live_clips[next_sound_clip_index(live_clips.len())];
+        let pitch_min: f32 = read_field(sound, OFFSET_SOUND_TEMPLATE_PITCH_RANGE);
+        let pitch_max: f32 = read_field(sound, OFFSET_SOUND_TEMPLATE_PITCH_RANGE + 4);
+        let vol_min: f32 = read_field(sound, OFFSET_SOUND_TEMPLATE_VOLUME_RANGE);
+        let vol_max: f32 = read_field(sound, OFFSET_SOUND_TEMPLATE_VOLUME_RANGE + 4);
+        let pitch = if pitch_min.is_finite() && pitch_max.is_finite() && pitch_max > 0.0 {
+            (pitch_min + pitch_max) * 0.5
+        } else {
+            1.0
+        };
+        let vol = if vol_min.is_finite() && vol_max.is_finite() && vol_max > 0.0 {
+            ((vol_min + vol_max) * 0.5 * power.clamp(0.35, 1.0)).clamp(0.25, 1.0)
+        } else {
+            power.clamp(0.4, 1.0)
+        };
+        Some((clip, vol, pitch))
     }
-    let clip = live_clips[next_sound_clip_index(live_clips.len())];
-    let pitch_min: f32 = read_field(sound, OFFSET_SOUND_TEMPLATE_PITCH_RANGE);
-    let pitch_max: f32 = read_field(sound, OFFSET_SOUND_TEMPLATE_PITCH_RANGE + 4);
-    let vol_min: f32 = read_field(sound, OFFSET_SOUND_TEMPLATE_VOLUME_RANGE);
-    let vol_max: f32 = read_field(sound, OFFSET_SOUND_TEMPLATE_VOLUME_RANGE + 4);
-    let pitch = if pitch_min.is_finite() && pitch_max.is_finite() && pitch_max > 0.0 {
-        (pitch_min + pitch_max) * 0.5
-    } else {
-        1.0
-    };
-    let vol = if vol_min.is_finite() && vol_max.is_finite() && vol_max > 0.0 {
-        ((vol_min + vol_max) * 0.5 * power.clamp(0.35, 1.0)).clamp(0.25, 1.0)
-    } else {
-        power.clamp(0.4, 1.0)
-    };
-    Some((clip, vol, pitch))
 }
 
 unsafe fn play_zapper_sfx_on_character(
@@ -599,19 +614,22 @@ unsafe fn play_zapper_sfx_on_character(
     zapper: *mut Il2CppObject,
     power: f32,
 ) -> bool {
-    let Some((clip, vol, pitch)) = extract_zapper_audio_clip(zapper, power) else {
-        return false;
-    };
-    let target_src: *mut Il2CppObject = read_field(target_char, OFFSET_CHARACTER_AUDIO_SOURCE_BODY);
-    let alias_src: *mut Il2CppObject = if is_unity_object_alive(local_char_for_alias_guard) {
-        read_field(
-            local_char_for_alias_guard,
-            OFFSET_CHARACTER_AUDIO_SOURCE_BODY,
-        )
-    } else {
-        core::ptr::null_mut()
-    };
-    play_clip_on_audio_source(target_src, alias_src, clip, vol, pitch)
+    unsafe {
+        let Some((clip, vol, pitch)) = extract_zapper_audio_clip(zapper, power) else {
+            return false;
+        };
+        let target_src: *mut Il2CppObject =
+            read_field(target_char, OFFSET_CHARACTER_AUDIO_SOURCE_BODY);
+        let alias_src: *mut Il2CppObject = if is_unity_object_alive(local_char_for_alias_guard) {
+            read_field(
+                local_char_for_alias_guard,
+                OFFSET_CHARACTER_AUDIO_SOURCE_BODY,
+            )
+        } else {
+            core::ptr::null_mut()
+        };
+        play_clip_on_audio_source(target_src, alias_src, clip, vol, pitch)
+    }
 }
 
 /// Execute a remote [`ShockCommand`] on every worn `Proto.ItemZapper` (`zapper` /
@@ -620,82 +638,89 @@ unsafe fn play_zapper_sfx_on_character(
 /// # Safety
 /// Unity main thread only.
 pub unsafe fn apply_local_shock_command(local_char: *mut Il2CppObject, cmd: ShockCommand) -> bool {
-    let zappers = collect_worn_item_extensions(local_char, TYPE_ITEM_ZAPPER);
-    if zappers.is_empty() {
-        log_warn_host(
-            "mp-avatar",
-            format!(
-                "apply_local_shock_command: no worn ItemZapper found on char=0x{:X} for {cmd:?}",
-                local_char as usize
-            ),
-        );
-        return false;
-    }
-    let mut applied = false;
-    for zapper in zappers {
-        match cmd {
-            ShockCommand::Zap { power, duration } => {
-                let mut p = if power.is_finite() {
-                    power.clamp(0.1, 1.0)
-                } else {
-                    0.5
-                };
-                let active_and_enabled = METHOD_BEHAVIOUR_IS_ACTIVE_AND_ENABLED_DEV
-                    .call0_unbox::<u8>(zapper)
-                    .is_ok_and(|v| v != 0);
-                let long_ptr: *mut Il2CppObject =
-                    read_field(zapper, OFFSET_ITEM_ZAPPER_LONG_EFFECTS);
-                let has_long_effects = Il2CppList::<*mut Il2CppObject>::from_raw(long_ptr)
-                    .is_some_and(|l| !l.as_slice().is_empty());
-                let mut d = resolve_zapper_effective_duration(
-                    duration,
-                    active_and_enabled,
-                    has_long_effects,
-                );
-                match METHOD_ITEM_ZAPPER_ZAP.call2(zapper, &mut p, &mut d) {
+    unsafe {
+        let zappers = collect_worn_item_extensions(local_char, TYPE_ITEM_ZAPPER);
+        if zappers.is_empty() {
+            log_warn_host(
+                "mp-avatar",
+                format!(
+                    "apply_local_shock_command: no worn ItemZapper found on char=0x{:X} for {cmd:?}",
+                    local_char as usize
+                ),
+            );
+            return false;
+        }
+        let mut applied = false;
+        for zapper in zappers {
+            match cmd {
+                ShockCommand::Zap { power, duration } => {
+                    let mut p = if power.is_finite() {
+                        power.clamp(0.1, 1.0)
+                    } else {
+                        0.5
+                    };
+                    let active_and_enabled = METHOD_BEHAVIOUR_IS_ACTIVE_AND_ENABLED_DEV
+                        .call0_unbox::<u8>(zapper)
+                        .is_ok_and(|v| v != 0);
+                    let long_ptr: *mut Il2CppObject =
+                        read_field(zapper, OFFSET_ITEM_ZAPPER_LONG_EFFECTS);
+                    let has_long_effects = Il2CppList::<*mut Il2CppObject>::from_raw(long_ptr)
+                        .is_some_and(|l| !l.as_slice().is_empty());
+                    let mut d = resolve_zapper_effective_duration(
+                        duration,
+                        active_and_enabled,
+                        has_long_effects,
+                    );
+                    match METHOD_ITEM_ZAPPER_ZAP.call2(zapper, &mut p, &mut d) {
+                        Ok(_) => applied = true,
+                        Err(err) => log_warn_host(
+                            "mp-avatar",
+                            format!(
+                                "ItemZapper::Zap(p={p:.2}, d={d:.2}) failed on char=0x{:X}: {err}",
+                                local_char as usize
+                            ),
+                        ),
+                    }
+                    let zap_src: *mut Il2CppObject =
+                        read_field(zapper, OFFSET_ITEM_ZAPPER_AUDIO_SOURCE);
+                    let zap_src_active = is_unity_object_alive(zap_src)
+                        && METHOD_BEHAVIOUR_IS_ACTIVE_AND_ENABLED_DEV
+                            .call0_unbox::<u8>(zap_src)
+                            .is_ok_and(|v| v != 0);
+                    if !zap_src_active
+                        && play_zapper_sfx_on_character(
+                            local_char,
+                            core::ptr::null_mut(),
+                            zapper,
+                            p,
+                        )
+                    {
+                        applied = true;
+                    }
+                }
+                ShockCommand::Stop => match METHOD_ITEM_ZAPPER_STOP_ZAP.call0(zapper) {
                     Ok(_) => applied = true,
                     Err(err) => log_warn_host(
                         "mp-avatar",
                         format!(
-                            "ItemZapper::Zap(p={p:.2}, d={d:.2}) failed on char=0x{:X}: {err}",
+                            "ItemZapper::StopZap failed on char=0x{:X}: {err}",
                             local_char as usize
                         ),
                     ),
-                }
-                let zap_src: *mut Il2CppObject =
-                    read_field(zapper, OFFSET_ITEM_ZAPPER_AUDIO_SOURCE);
-                let zap_src_active = is_unity_object_alive(zap_src)
-                    && METHOD_BEHAVIOUR_IS_ACTIVE_AND_ENABLED_DEV
-                        .call0_unbox::<u8>(zap_src)
-                        .is_ok_and(|v| v != 0);
-                if !zap_src_active
-                    && play_zapper_sfx_on_character(local_char, core::ptr::null_mut(), zapper, p)
-                {
-                    applied = true;
-                }
+                },
             }
-            ShockCommand::Stop => match METHOD_ITEM_ZAPPER_STOP_ZAP.call0(zapper) {
-                Ok(_) => applied = true,
-                Err(err) => log_warn_host(
-                    "mp-avatar",
-                    format!(
-                        "ItemZapper::StopZap failed on char=0x{:X}: {err}",
-                        local_char as usize
-                    ),
-                ),
-            },
         }
+        if applied {
+            log_info_host(
+                "mp-avatar",
+                format!(
+                    "applied remote ShockCommand::{cmd:?} on localChar=0x{:X}",
+                    local_char as usize
+                ),
+            );
+        }
+        applied
     }
-    if applied {
-        log_info_host(
-            "mp-avatar",
-            format!(
-                "applied remote ShockCommand::{cmd:?} on localChar=0x{:X}",
-                local_char as usize
-            ),
-        );
-    }
-    applied
 }
 
 /// Mirror a Vibe or Shock [`DeviceControlKind`] onto a remote peer's cloned dummy `clone_char`
@@ -710,30 +735,33 @@ pub unsafe fn apply_remote_device_command_on_clone(
     local_char: *mut Il2CppObject,
     cmd: &DeviceControlKind,
 ) -> bool {
-    if !is_unity_object_alive(clone_char) || (!local_char.is_null() && clone_char == local_char) {
-        return false;
-    }
-    let _items_guard = SuppressGuard::enter(SuppressCategory::Items);
-    let _speech_guard = SuppressGuard::enter(SuppressCategory::Speech);
-    match cmd {
-        DeviceControlKind::Vibe(vibe_cmd) => apply_local_vibe_command(clone_char, *vibe_cmd),
-        DeviceControlKind::Shock(ShockCommand::Zap { power, .. }) => {
-            let zappers = collect_worn_item_extensions(clone_char, TYPE_ITEM_ZAPPER);
-            let p = if power.is_finite() {
-                power.clamp(0.1, 1.0)
-            } else {
-                0.5
-            };
-            let mut played = false;
-            for zapper in zappers {
-                if play_zapper_sfx_on_character(clone_char, local_char, zapper, p) {
-                    played = true;
-                }
-            }
-            played
+    unsafe {
+        if !is_unity_object_alive(clone_char) || (!local_char.is_null() && clone_char == local_char)
+        {
+            return false;
         }
-        DeviceControlKind::Shock(ShockCommand::Stop) => true,
-        _ => false,
+        let _items_guard = SuppressGuard::enter(SuppressCategory::Items);
+        let _speech_guard = SuppressGuard::enter(SuppressCategory::Speech);
+        match cmd {
+            DeviceControlKind::Vibe(vibe_cmd) => apply_local_vibe_command(clone_char, *vibe_cmd),
+            DeviceControlKind::Shock(ShockCommand::Zap { power, .. }) => {
+                let zappers = collect_worn_item_extensions(clone_char, TYPE_ITEM_ZAPPER);
+                let p = if power.is_finite() {
+                    power.clamp(0.1, 1.0)
+                } else {
+                    0.5
+                };
+                let mut played = false;
+                for zapper in zappers {
+                    if play_zapper_sfx_on_character(clone_char, local_char, zapper, p) {
+                        played = true;
+                    }
+                }
+                played
+            }
+            DeviceControlKind::Shock(ShockCommand::Stop) => true,
+            _ => false,
+        }
     }
 }
 
@@ -831,19 +859,23 @@ pub fn clear_local_injector_effects() {
 }
 
 unsafe fn invoke_trait_modify(trait_ptr: *mut Il2CppObject, mut amount: f32, mut limit: f32) {
-    if trait_ptr.is_null() {
-        return;
+    unsafe {
+        if trait_ptr.is_null() {
+            return;
+        }
+        let _ = METHOD_TRAIT_MODIFY
+            .invoke_managed_instance(trait_ptr, &mut il2cpp_args![&mut amount, &mut limit]);
     }
-    let _ = METHOD_TRAIT_MODIFY
-        .invoke_managed_instance(trait_ptr, &mut il2cpp_args![&mut amount, &mut limit]);
 }
 
 unsafe fn invoke_trait_set_value(trait_ptr: *mut Il2CppObject, mut value: f32) {
-    if trait_ptr.is_null() {
-        return;
+    unsafe {
+        if trait_ptr.is_null() {
+            return;
+        }
+        let _ = METHOD_TRAIT_SET_VALUE
+            .invoke_managed_instance(trait_ptr, &mut il2cpp_args![&mut value]);
     }
-    let _ =
-        METHOD_TRAIT_SET_VALUE.invoke_managed_instance(trait_ptr, &mut il2cpp_args![&mut value]);
 }
 
 /// Apply an incoming Bio-Injector mode onto `local_char` (`#447`):
@@ -858,41 +890,43 @@ pub unsafe fn apply_local_injector_effect(
     local_char: *mut Il2CppObject,
     mode: InjectorMode,
 ) -> bool {
-    if !is_unity_object_alive(local_char) {
-        return false;
-    }
-    {
-        let mut st = ACTIVE_INJECTOR_EFFECTS
-            .lock()
-            .unwrap_or_else(|e| e.into_inner());
-        st.trigger(mode);
-    }
-
-    if mode == InjectorMode::Stimulant {
-        let model: *mut Il2CppObject =
-            read_field(local_char, offsets::proto::character::instance::MODEL);
-        if is_unity_object_alive(model) {
-            let focus: *mut Il2CppObject = read_field(model, OFFSET_CHARACTER_MODEL_FOCUS);
-            if !focus.is_null() {
-                let cur: f32 = read_field(focus, OFFSET_TRAIT_VALUE);
-                let target = if cur.is_finite() { cur.max(0.80) } else { 0.80 };
-                invoke_trait_set_value(focus, target);
-            }
-            let stamina: *mut Il2CppObject = read_field(model, OFFSET_CHARACTER_MODEL_STAMINA);
-            invoke_trait_set_value(stamina, 1.0);
-            let comfort: *mut Il2CppObject = read_field(model, OFFSET_CHARACTER_MODEL_COMFORT);
-            invoke_trait_set_value(comfort, 1.0);
+    unsafe {
+        if !is_unity_object_alive(local_char) {
+            return false;
         }
-    }
+        {
+            let mut st = ACTIVE_INJECTOR_EFFECTS
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
+            st.trigger(mode);
+        }
 
-    log_info_host(
-        "mp-avatar",
-        format!(
-            "applied Bio-Injector mode={mode:?} on localChar=0x{:X}",
-            local_char as usize
-        ),
-    );
-    true
+        if mode == InjectorMode::Stimulant {
+            let model: *mut Il2CppObject =
+                read_field(local_char, offsets::proto::character::instance::MODEL);
+            if is_unity_object_alive(model) {
+                let focus: *mut Il2CppObject = read_field(model, OFFSET_CHARACTER_MODEL_FOCUS);
+                if !focus.is_null() {
+                    let cur: f32 = read_field(focus, OFFSET_TRAIT_VALUE);
+                    let target = if cur.is_finite() { cur.max(0.80) } else { 0.80 };
+                    invoke_trait_set_value(focus, target);
+                }
+                let stamina: *mut Il2CppObject = read_field(model, OFFSET_CHARACTER_MODEL_STAMINA);
+                invoke_trait_set_value(stamina, 1.0);
+                let comfort: *mut Il2CppObject = read_field(model, OFFSET_CHARACTER_MODEL_COMFORT);
+                invoke_trait_set_value(comfort, 1.0);
+            }
+        }
+
+        log_info_host(
+            "mp-avatar",
+            format!(
+                "applied Bio-Injector mode={mode:?} on localChar=0x{:X}",
+                local_char as usize
+            ),
+        );
+        true
+    }
 }
 
 /// Tick any active Sedative / Aphrodisiac Bio-Injector ramps on `local_char` once per Unity frame.
@@ -900,45 +934,47 @@ pub unsafe fn apply_local_injector_effect(
 /// # Safety
 /// Unity main thread only.
 pub unsafe fn tick_local_injector_effects(local_char: *mut Il2CppObject, dt_secs: f32) -> bool {
-    let out = {
-        let mut st = ACTIVE_INJECTOR_EFFECTS
-            .lock()
-            .unwrap_or_else(|e| e.into_inner());
-        if !st.is_active() {
+    unsafe {
+        let out = {
+            let mut st = ACTIVE_INJECTOR_EFFECTS
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
+            if !st.is_active() {
+                return false;
+            }
+            st.step(dt_secs)
+        };
+        if !is_unity_object_alive(local_char) {
             return false;
         }
-        st.step(dt_secs)
-    };
-    if !is_unity_object_alive(local_char) {
-        return false;
-    }
-    let model: *mut Il2CppObject =
-        read_field(local_char, offsets::proto::character::instance::MODEL);
-    if !is_unity_object_alive(model) {
-        return false;
-    }
+        let model: *mut Il2CppObject =
+            read_field(local_char, offsets::proto::character::instance::MODEL);
+        if !is_unity_object_alive(model) {
+            return false;
+        }
 
-    if out.stamina_delta != 0.0 {
-        let stamina: *mut Il2CppObject = read_field(model, OFFSET_CHARACTER_MODEL_STAMINA);
-        invoke_trait_modify(stamina, out.stamina_delta, 0.0);
+        if out.stamina_delta != 0.0 {
+            let stamina: *mut Il2CppObject = read_field(model, OFFSET_CHARACTER_MODEL_STAMINA);
+            invoke_trait_modify(stamina, out.stamina_delta, 0.0);
+        }
+        if out.focus_delta != 0.0 {
+            let focus: *mut Il2CppObject = read_field(model, OFFSET_CHARACTER_MODEL_FOCUS);
+            invoke_trait_modify(focus, out.focus_delta, SEDATIVE_FOCUS_LIMIT);
+        }
+        if out.stimulate_amount > 0.0 {
+            let mut amt = out.stimulate_amount;
+            let mut max_p = APHRODISIAC_MAX_PLEASURE;
+            let _ = METHOD_MODEL_STIMULATE.call2(model, &mut amt, &mut max_p);
+        }
+        if out.sweat_delta > 0.0 {
+            let sweat: *mut Il2CppObject = read_field(model, OFFSET_CHARACTER_MODEL_SWEAT);
+            invoke_trait_modify(sweat, out.sweat_delta, APHRODISIAC_SWEAT_LIMIT);
+        }
+        if out.update_skin_shine {
+            let _ = METHOD_CHAR_UPDATE_SKIN_SHINE_DEV.call0(local_char);
+        }
+        true
     }
-    if out.focus_delta != 0.0 {
-        let focus: *mut Il2CppObject = read_field(model, OFFSET_CHARACTER_MODEL_FOCUS);
-        invoke_trait_modify(focus, out.focus_delta, SEDATIVE_FOCUS_LIMIT);
-    }
-    if out.stimulate_amount > 0.0 {
-        let mut amt = out.stimulate_amount;
-        let mut max_p = APHRODISIAC_MAX_PLEASURE;
-        let _ = METHOD_MODEL_STIMULATE.call2(model, &mut amt, &mut max_p);
-    }
-    if out.sweat_delta > 0.0 {
-        let sweat: *mut Il2CppObject = read_field(model, OFFSET_CHARACTER_MODEL_SWEAT);
-        invoke_trait_modify(sweat, out.sweat_delta, APHRODISIAC_SWEAT_LIMIT);
-    }
-    if out.update_skin_shine {
-        let _ = METHOD_CHAR_UPDATE_SKIN_SHINE_DEV.call0(local_char);
-    }
-    true
 }
 
 #[cfg(test)]

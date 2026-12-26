@@ -1,8 +1,8 @@
 //! Outbound `GameToNet` command handler for the UDP Client (`renet2`).
 
-use crate::protocol::{Channel, Packet, PROTOCOL_VERSION};
+use crate::protocol::{Channel, PROTOCOL_VERSION, Packet};
 use crate::transport::client::ClientLoopState;
-use crate::transport::{client_send_pkt, GameToNet, LocalTransformSample};
+use crate::transport::{GameToNet, LocalTransformSample, client_send_pkt};
 use renet2::RenetClient;
 
 /// Handle a single `GameToNet` command on the Client loop thread.

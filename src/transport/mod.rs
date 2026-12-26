@@ -26,21 +26,21 @@ pub use items_ledger::{
     EntityLedgerRecord, HostEntityLedger, ItemOwnerArbitration, LooseItemSequenceFilter,
 };
 pub use relay_socket::{
-    bind_random_free_udp_port, decode_relay_token_hex, measure_udp_ping_ms,
-    peer_id_from_virtual_addr, virtual_peer_addr, RelayControlEvent, RelayHeader,
-    RelaySocketConfig, RelaySocketHandle, RelayUdpSocket, DEFAULT_FREE_PORT_MAX,
-    DEFAULT_FREE_PORT_MIN,
+    DEFAULT_FREE_PORT_MAX, DEFAULT_FREE_PORT_MIN, RelayControlEvent, RelayHeader,
+    RelaySocketConfig, RelaySocketHandle, RelayUdpSocket, bind_random_free_udp_port,
+    decode_relay_token_hex, measure_udp_ping_ms, peer_id_from_virtual_addr, virtual_peer_addr,
 };
 
 use crate::controller::shadow_ledger::PromotedHostState;
-use crate::profile::{generate_player_uid, DEFAULT_PRESET};
+use crate::profile::{DEFAULT_PRESET, generate_player_uid};
 use crate::protocol::{
-    seq_more_recent, CarryStyle, Channel, CharacterAnimEventData, CharacterAppearance,
-    CharacterExpressionData, CharacterSitState, CharacterSpeechData, CharacterSplatsData,
-    CharacterVitalsData, CharacterVocalData, DeviceControlKind, DoorAction, ElevatorAction,
-    ItemLockSyncData, ItemOwnerSyncData, ItemQuantitySyncData, ItemSecuritySyncData, LeashEntry,
+    CarryStyle, Channel, CharacterAnimEventData, CharacterAppearance, CharacterExpressionData,
+    CharacterSitState, CharacterSpeechData, CharacterSplatsData, CharacterVitalsData,
+    CharacterVocalData, DeviceControlKind, DoorAction, ElevatorAction, ItemLockSyncData,
+    ItemOwnerSyncData, ItemQuantitySyncData, ItemSecuritySyncData, LeashEntry,
     LooseItemTransformData, NetQuat, NetVec3, OwnershipKind, Packet, PeerActionKind, PeerInfo,
-    PersistentGuid, PlayerRagdollPoseData, SpawnEntityData, TetherSyncData, RENET_PROTOCOL_ID,
+    PersistentGuid, PlayerRagdollPoseData, RENET_PROTOCOL_ID, SpawnEntityData, TetherSyncData,
+    seq_more_recent,
 };
 use crate::ui_state::{NetMode, PacketCounters};
 pub(crate) use client::client_send_pkt;
@@ -50,8 +50,8 @@ use renet2_netcode::{ConnectToken, NETCODE_KEY_BYTES};
 pub(crate) use server::{server_broadcast_pkt, server_send_pkt};
 use std::collections::HashMap;
 use std::net::{SocketAddr, UdpSocket};
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -267,10 +267,10 @@ impl CarryTable {
                 self.active.insert(carrier, (carried, s));
             }
             None => {
-                if let Some(&(cur_carried, _)) = self.active.get(&carrier) {
-                    if carried == 0 || cur_carried == carried {
-                        self.active.remove(&carrier);
-                    }
+                if let Some(&(cur_carried, _)) = self.active.get(&carrier)
+                    && (carried == 0 || cur_carried == carried)
+                {
+                    self.active.remove(&carrier);
                 }
                 if carried != 0 {
                     self.active.retain(|_, &mut (t, _)| t != carried);

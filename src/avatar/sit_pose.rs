@@ -14,8 +14,8 @@ use crate::game_sync::METHOD_ANIMATOR_SET_FLOAT_ID;
 use crate::protocol::CharacterSitState;
 use core::ffi::c_void;
 use fots_modloader_il2cpp::{Il2CppApi, Il2CppObject};
-use fots_modloader_sdk::generated::{types, TypeMeta};
-use fots_modloader_sdk::il2cpp::{read_field, resolve_class, CachedRvaMethod, Il2CppArray};
+use fots_modloader_sdk::generated::{TypeMeta, types};
+use fots_modloader_sdk::il2cpp::{CachedRvaMethod, Il2CppArray, read_field, resolve_class};
 use fots_modloader_sdk::il2cpp_args;
 use fots_modloader_sdk::unity::{create_il2cpp_string, is_unity_object_alive};
 use std::sync::{Mutex, OnceLock};
@@ -110,96 +110,100 @@ unsafe fn read_sittable_static_i32(
     klass: *mut fots_modloader_il2cpp::Il2CppClass,
     name: &core::ffi::CStr,
 ) -> i32 {
-    let field = (api.il2cpp_class_get_field_from_name)(klass, name.as_ptr());
-    if field.is_null() {
-        return 0;
+    unsafe {
+        let field = (api.il2cpp_class_get_field_from_name)(klass, name.as_ptr());
+        if field.is_null() {
+            return 0;
+        }
+        let mut val: i32 = 0;
+        (api.il2cpp_field_static_get_value)(field, (&mut val as *mut i32).cast::<c_void>());
+        val
     }
-    let mut val: i32 = 0;
-    (api.il2cpp_field_static_get_value)(field, (&mut val as *mut i32).cast::<c_void>());
-    val
 }
 
 unsafe fn read_sittable_animator_hashes() -> Option<SittableAnimatorHashes> {
-    if let Some(&cached) = CACHED_SIT_HASHES.get() {
-        return Some(cached);
-    }
-    let api = Il2CppApi::get()?;
-    let klass = resolve_class(TYPE_PROTO_SITTABLE).ok()?;
-    let trigger = read_sittable_static_i32(api, klass, c"HashSittingTrigger");
-    let id = read_sittable_static_i32(api, klass, c"HashSittingId");
-    let speed = read_sittable_static_i32(api, klass, c"HashSittingSpeed");
-    let mirror = read_sittable_static_i32(api, klass, c"HashSittingMirror");
-    if id == 0 {
-        return None;
-    }
-
-    let mut vars = [0i32; 3];
-    let vars_field = (api.il2cpp_class_get_field_from_name)(klass, c"HashSittingVars".as_ptr());
-    if !vars_field.is_null() {
-        let mut arr_ptr: *mut Il2CppObject = core::ptr::null_mut();
-        (api.il2cpp_field_static_get_value)(
-            vars_field,
-            (&mut arr_ptr as *mut *mut Il2CppObject).cast::<c_void>(),
-        );
-        if let Some(arr) = Il2CppArray::<i32>::from_raw(arr_ptr) {
-            for (slot, &h) in vars.iter_mut().zip(arr.as_slice().iter()) {
-                *slot = h;
-            }
+    unsafe {
+        if let Some(&cached) = CACHED_SIT_HASHES.get() {
+            return Some(cached);
         }
-    }
-
-    let hashes = SittableAnimatorHashes {
-        trigger,
-        id,
-        speed,
-        mirror,
-        vars,
-    };
-    let _ = CACHED_SIT_HASHES.set(hashes);
-    Some(hashes)
-}
-
-unsafe fn cached_sit_layer_index(animator: *mut Il2CppObject) -> i32 {
-    if !is_unity_object_alive(animator) {
-        return -1;
-    }
-    let key = animator as usize;
-    {
-        let cache = SIT_LAYER_INDEX_CACHE
-            .lock()
-            .unwrap_or_else(|e| e.into_inner());
-        for &(ptr, idx) in cache.iter() {
-            if ptr == key {
-                return idx;
-            }
+        let api = Il2CppApi::get()?;
+        let klass = resolve_class(TYPE_PROTO_SITTABLE).ok()?;
+        let trigger = read_sittable_static_i32(api, klass, c"HashSittingTrigger");
+        let id = read_sittable_static_i32(api, klass, c"HashSittingId");
+        let speed = read_sittable_static_i32(api, klass, c"HashSittingSpeed");
+        let mirror = read_sittable_static_i32(api, klass, c"HashSittingMirror");
+        if id == 0 {
+            return None;
         }
-    }
 
-    let mut idx = -1i32;
-    for candidate in ["Sit", "Sitting"] {
-        if let Ok(name_str) = create_il2cpp_string(candidate) {
-            if let Ok(boxed) = METHOD_ANIMATOR_GET_LAYER_INDEX_SIT
-                .invoke_instance(animator, &mut il2cpp_args![name_str])
-            {
-                if !boxed.is_null() {
-                    let found = read_field::<i32>(boxed, core::mem::size_of::<Il2CppObject>());
-                    if found >= 0 {
-                        idx = found;
-                        break;
-                    }
+        let mut vars = [0i32; 3];
+        let vars_field = (api.il2cpp_class_get_field_from_name)(klass, c"HashSittingVars".as_ptr());
+        if !vars_field.is_null() {
+            let mut arr_ptr: *mut Il2CppObject = core::ptr::null_mut();
+            (api.il2cpp_field_static_get_value)(
+                vars_field,
+                (&mut arr_ptr as *mut *mut Il2CppObject).cast::<c_void>(),
+            );
+            if let Some(arr) = Il2CppArray::<i32>::from_raw(arr_ptr) {
+                for (slot, &h) in vars.iter_mut().zip(arr.as_slice().iter()) {
+                    *slot = h;
                 }
             }
         }
-    }
 
-    if idx >= 0 {
-        let mut cache = SIT_LAYER_INDEX_CACHE
-            .lock()
-            .unwrap_or_else(|e| e.into_inner());
-        let slot = cache.iter().position(|&(p, _)| p == 0).unwrap_or(0);
-        cache[slot] = (key, idx);
+        let hashes = SittableAnimatorHashes {
+            trigger,
+            id,
+            speed,
+            mirror,
+            vars,
+        };
+        let _ = CACHED_SIT_HASHES.set(hashes);
+        Some(hashes)
     }
-    idx
+}
+
+unsafe fn cached_sit_layer_index(animator: *mut Il2CppObject) -> i32 {
+    unsafe {
+        if !is_unity_object_alive(animator) {
+            return -1;
+        }
+        let key = animator as usize;
+        {
+            let cache = SIT_LAYER_INDEX_CACHE
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
+            for &(ptr, idx) in cache.iter() {
+                if ptr == key {
+                    return idx;
+                }
+            }
+        }
+
+        let mut idx = -1i32;
+        for candidate in ["Sit", "Sitting"] {
+            if let Ok(name_str) = create_il2cpp_string(candidate)
+                && let Ok(boxed) = METHOD_ANIMATOR_GET_LAYER_INDEX_SIT
+                    .invoke_instance(animator, &mut il2cpp_args![name_str])
+                && !boxed.is_null()
+            {
+                let found = read_field::<i32>(boxed, core::mem::size_of::<Il2CppObject>());
+                if found >= 0 {
+                    idx = found;
+                    break;
+                }
+            }
+        }
+
+        if idx >= 0 {
+            let mut cache = SIT_LAYER_INDEX_CACHE
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
+            let slot = cache.iter().position(|&(p, _)| p == 0).unwrap_or(0);
+            cache[slot] = (key, idx);
+        }
+        idx
+    }
 }
 
 /// Sample `local_char`'s active bed/chair `Proto.Sittable` posture state (`sittingOn +0xCF0` ->
@@ -211,74 +215,76 @@ unsafe fn cached_sit_layer_index(animator: *mut Il2CppObject) -> i32 {
 pub unsafe fn read_local_character_sit_state(
     local_char: *mut Il2CppObject,
 ) -> Option<CharacterSitState> {
-    if !is_unity_object_alive(local_char) {
-        return None;
-    }
-    let sitting_on: *mut Il2CppObject = read_field(local_char, OFFSET_CHARACTER_SITTING_ON);
-    if !is_unity_object_alive(sitting_on) {
-        return None;
-    }
-
-    let config = METHOD_SITTABLE_GET_CURRENT_CONFIG
-        .call0(sitting_on)
-        .ok()
-        .filter(|p| !p.is_null());
-
-    let tmpl = config
-        .map(|cfg| read_field::<*mut Il2CppObject>(cfg, OFFSET_SITTABLE_CONFIG_TEMPLATE))
-        .filter(|&t| is_unity_object_alive(t))
-        .or_else(|| {
-            METHOD_SITTABLE_GET_CURRENT_TEMPLATE
-                .call0(sitting_on)
-                .ok()
-                .filter(|&t| is_unity_object_alive(t))
-        })?;
-
-    let sitting_id: i32 = read_field(tmpl, OFFSET_SIT_TEMPLATE_SITTING_ID);
-    if sitting_id == 0 {
-        return None;
-    }
-
-    let (mirror, cfg_speed) = match config {
-        Some(cfg) => {
-            let m = read_field::<u8>(cfg, OFFSET_SITTABLE_CONFIG_MIRROR) != 0;
-            let s = read_field::<f32>(cfg, OFFSET_SITTABLE_CONFIG_SPEED);
-            (m, s)
+    unsafe {
+        if !is_unity_object_alive(local_char) {
+            return None;
         }
-        None => (false, 1.0),
-    };
-    let speed_factor: f32 = read_field(sitting_on, OFFSET_SITTABLE_SPEED_FACTOR);
-    let raw_speed = if cfg_speed.is_finite() && cfg_speed > 0.0 {
-        cfg_speed
-    } else {
-        1.0
-    } * if speed_factor.is_finite() && speed_factor > 0.0 {
-        speed_factor
-    } else {
-        1.0
-    };
-    let speed = if raw_speed.is_finite() && raw_speed > 0.0 {
-        raw_speed.clamp(0.05, 8.0)
-    } else {
-        1.0
-    };
+        let sitting_on: *mut Il2CppObject = read_field(local_char, OFFSET_CHARACTER_SITTING_ON);
+        if !is_unity_object_alive(sitting_on) {
+            return None;
+        }
 
-    let mut variations = [0.0f32; 3];
-    let vars_ptr: *mut Il2CppObject = read_field(sitting_on, OFFSET_SITTABLE_VARIATIONS);
-    if let Some(arr) = Il2CppArray::<f32>::from_raw(vars_ptr) {
-        for (slot, &v) in variations.iter_mut().zip(arr.as_slice().iter()) {
-            if v.is_finite() {
-                *slot = v;
+        let config = METHOD_SITTABLE_GET_CURRENT_CONFIG
+            .call0(sitting_on)
+            .ok()
+            .filter(|p| !p.is_null());
+
+        let tmpl = config
+            .map(|cfg| read_field::<*mut Il2CppObject>(cfg, OFFSET_SITTABLE_CONFIG_TEMPLATE))
+            .filter(|&t| is_unity_object_alive(t))
+            .or_else(|| {
+                METHOD_SITTABLE_GET_CURRENT_TEMPLATE
+                    .call0(sitting_on)
+                    .ok()
+                    .filter(|&t| is_unity_object_alive(t))
+            })?;
+
+        let sitting_id: i32 = read_field(tmpl, OFFSET_SIT_TEMPLATE_SITTING_ID);
+        if sitting_id == 0 {
+            return None;
+        }
+
+        let (mirror, cfg_speed) = match config {
+            Some(cfg) => {
+                let m = read_field::<u8>(cfg, OFFSET_SITTABLE_CONFIG_MIRROR) != 0;
+                let s = read_field::<f32>(cfg, OFFSET_SITTABLE_CONFIG_SPEED);
+                (m, s)
+            }
+            None => (false, 1.0),
+        };
+        let speed_factor: f32 = read_field(sitting_on, OFFSET_SITTABLE_SPEED_FACTOR);
+        let raw_speed = if cfg_speed.is_finite() && cfg_speed > 0.0 {
+            cfg_speed
+        } else {
+            1.0
+        } * if speed_factor.is_finite() && speed_factor > 0.0 {
+            speed_factor
+        } else {
+            1.0
+        };
+        let speed = if raw_speed.is_finite() && raw_speed > 0.0 {
+            raw_speed.clamp(0.05, 8.0)
+        } else {
+            1.0
+        };
+
+        let mut variations = [0.0f32; 3];
+        let vars_ptr: *mut Il2CppObject = read_field(sitting_on, OFFSET_SITTABLE_VARIATIONS);
+        if let Some(arr) = Il2CppArray::<f32>::from_raw(vars_ptr) {
+            for (slot, &v) in variations.iter_mut().zip(arr.as_slice().iter()) {
+                if v.is_finite() {
+                    *slot = v;
+                }
             }
         }
-    }
 
-    Some(CharacterSitState {
-        sitting_id,
-        speed,
-        mirror,
-        variations,
-    })
+        Some(CharacterSitState {
+            sitting_id,
+            speed,
+            mirror,
+            variations,
+        })
+    }
 }
 
 /// Per-peer sustained furniture `"Sit"` Animator layer state stored in `RemoteAvatarRegistry`.
@@ -307,41 +313,40 @@ pub fn compute_sit_layer_step(
     control_mode: u8,
     last_applied_sitting_id: i32,
 ) -> SitLayerStep {
-    if control_mode == 0 {
-        if let Some(sit) = target {
-            if sit.sitting_id != 0 {
-                let speed = if sit.speed.is_finite() && sit.speed > 0.0 {
-                    sit.speed.clamp(0.05, 8.0)
-                } else {
-                    1.0
-                };
-                let variations = [
-                    if sit.variations[0].is_finite() {
-                        sit.variations[0]
-                    } else {
-                        0.0
-                    },
-                    if sit.variations[1].is_finite() {
-                        sit.variations[1]
-                    } else {
-                        0.0
-                    },
-                    if sit.variations[2].is_finite() {
-                        sit.variations[2]
-                    } else {
-                        0.0
-                    },
-                ];
-                return SitLayerStep {
-                    layer_weight: 1.0,
-                    sitting_id: sit.sitting_id,
-                    fire_trigger: sit.sitting_id != last_applied_sitting_id,
-                    speed,
-                    mirror: sit.mirror,
-                    variations,
-                };
-            }
-        }
+    if control_mode == 0
+        && let Some(sit) = target
+        && sit.sitting_id != 0
+    {
+        let speed = if sit.speed.is_finite() && sit.speed > 0.0 {
+            sit.speed.clamp(0.05, 8.0)
+        } else {
+            1.0
+        };
+        let variations = [
+            if sit.variations[0].is_finite() {
+                sit.variations[0]
+            } else {
+                0.0
+            },
+            if sit.variations[1].is_finite() {
+                sit.variations[1]
+            } else {
+                0.0
+            },
+            if sit.variations[2].is_finite() {
+                sit.variations[2]
+            } else {
+                0.0
+            },
+        ];
+        return SitLayerStep {
+            layer_weight: 1.0,
+            sitting_id: sit.sitting_id,
+            fire_trigger: sit.sitting_id != last_applied_sitting_id,
+            speed,
+            mirror: sit.mirror,
+            variations,
+        };
     }
     SitLayerStep {
         layer_weight: 0.0,
@@ -363,55 +368,59 @@ pub(crate) unsafe fn drive_clone_sit_pose(
     control_mode: u8,
     state: &mut RemoteSitPoseState,
 ) {
-    let step = compute_sit_layer_step(state.target, control_mode, state.last_applied_sitting_id);
-    if !state.sit_layer_active && step.sitting_id == 0 {
-        state.last_applied_sitting_id = 0;
-        return;
-    }
-    if !is_unity_object_alive(animator) {
-        return;
-    }
+    unsafe {
+        let step =
+            compute_sit_layer_step(state.target, control_mode, state.last_applied_sitting_id);
+        if !state.sit_layer_active && step.sitting_id == 0 {
+            state.last_applied_sitting_id = 0;
+            return;
+        }
+        if !is_unity_object_alive(animator) {
+            return;
+        }
 
-    let mut sit_layer = cached_sit_layer_index(animator);
-    if sit_layer >= 0 {
-        let mut weight = step.layer_weight;
-        let _ = METHOD_ANIMATOR_SET_LAYER_WEIGHT_SIT.call2(animator, &mut sit_layer, &mut weight);
-    }
+        let mut sit_layer = cached_sit_layer_index(animator);
+        if sit_layer >= 0 {
+            let mut weight = step.layer_weight;
+            let _ =
+                METHOD_ANIMATOR_SET_LAYER_WEIGHT_SIT.call2(animator, &mut sit_layer, &mut weight);
+        }
 
-    if let Some(hashes) = read_sittable_animator_hashes() {
-        let mut h_id = hashes.id;
-        let mut sit_id = step.sitting_id;
-        let _ = METHOD_ANIMATOR_SET_INTEGER_ID_SIT.call2(animator, &mut h_id, &mut sit_id);
+        if let Some(hashes) = read_sittable_animator_hashes() {
+            let mut h_id = hashes.id;
+            let mut sit_id = step.sitting_id;
+            let _ = METHOD_ANIMATOR_SET_INTEGER_ID_SIT.call2(animator, &mut h_id, &mut sit_id);
 
-        if step.sitting_id != 0 {
-            if hashes.speed != 0 {
-                let mut h_spd = hashes.speed;
-                let mut spd = step.speed;
-                let _ = METHOD_ANIMATOR_SET_FLOAT_ID
-                    .invoke_instance(animator, &mut il2cpp_args![&mut h_spd, &mut spd]);
-            }
-            if hashes.mirror != 0 {
-                let mut h_mir = hashes.mirror;
-                let mut mir = u8::from(step.mirror);
-                let _ = METHOD_ANIMATOR_SET_BOOL_ID_SIT.call2(animator, &mut h_mir, &mut mir);
-            }
-            for (i, &h_var) in hashes.vars.iter().enumerate() {
-                if h_var != 0 {
-                    let mut hv = h_var;
-                    let mut val = step.variations[i];
+            if step.sitting_id != 0 {
+                if hashes.speed != 0 {
+                    let mut h_spd = hashes.speed;
+                    let mut spd = step.speed;
                     let _ = METHOD_ANIMATOR_SET_FLOAT_ID
-                        .invoke_instance(animator, &mut il2cpp_args![&mut hv, &mut val]);
+                        .invoke_instance(animator, &mut il2cpp_args![&mut h_spd, &mut spd]);
+                }
+                if hashes.mirror != 0 {
+                    let mut h_mir = hashes.mirror;
+                    let mut mir = u8::from(step.mirror);
+                    let _ = METHOD_ANIMATOR_SET_BOOL_ID_SIT.call2(animator, &mut h_mir, &mut mir);
+                }
+                for (i, &h_var) in hashes.vars.iter().enumerate() {
+                    if h_var != 0 {
+                        let mut hv = h_var;
+                        let mut val = step.variations[i];
+                        let _ = METHOD_ANIMATOR_SET_FLOAT_ID
+                            .invoke_instance(animator, &mut il2cpp_args![&mut hv, &mut val]);
+                    }
+                }
+                if step.fire_trigger && hashes.trigger != 0 {
+                    let mut h_trig = hashes.trigger;
+                    let _ = METHOD_ANIMATOR_SET_TRIGGER_ID_SIT.call1(animator, &mut h_trig);
                 }
             }
-            if step.fire_trigger && hashes.trigger != 0 {
-                let mut h_trig = hashes.trigger;
-                let _ = METHOD_ANIMATOR_SET_TRIGGER_ID_SIT.call1(animator, &mut h_trig);
-            }
         }
-    }
 
-    state.last_applied_sitting_id = step.sitting_id;
-    state.sit_layer_active = step.layer_weight > 0.0;
+        state.last_applied_sitting_id = step.sitting_id;
+        state.sit_layer_active = step.layer_weight > 0.0;
+    }
 }
 
 #[cfg(test)]

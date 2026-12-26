@@ -10,7 +10,7 @@ use crate::game_sync::set_outbound_sync_enabled;
 use crate::plugin::{log_info_host, log_warn_host};
 use crate::protocol::Packet;
 use crate::transport::{
-    decode_relay_token_hex, NetRuntime, RelayClientStartParams, RelayHostStartParams,
+    NetRuntime, RelayClientStartParams, RelayHostStartParams, decode_relay_token_hex,
 };
 use crate::ui_state::{LogKind, NetMode};
 use std::net::SocketAddr;
@@ -63,18 +63,17 @@ impl MultiplayerController {
     /// Gracefully leave any active `fots-relay` room and clear migration state.
     pub(crate) fn leave_active_relay_room(&mut self) {
         self.pending_migration = None;
-        if let Some(relay) = self.active_relay.take() {
-            if self.local_peer_id != 0 {
-                if let Some(worker) = &self.discovery {
-                    let _ = worker.send(DiscoveryCommand::LeaveRoom {
-                        room_id: relay.room_id,
-                        req: LeaveRoomReq {
-                            peer_id: self.local_peer_id,
-                            relay_token: relay.relay_token_hex,
-                        },
-                    });
-                }
-            }
+        if let Some(relay) = self.active_relay.take()
+            && self.local_peer_id != 0
+            && let Some(worker) = &self.discovery
+        {
+            let _ = worker.send(DiscoveryCommand::LeaveRoom {
+                room_id: relay.room_id,
+                req: LeaveRoomReq {
+                    peer_id: self.local_peer_id,
+                    relay_token: relay.relay_token_hex,
+                },
+            });
         }
     }
 
@@ -102,13 +101,13 @@ impl MultiplayerController {
         };
 
         let mut send_hb = None;
-        if let Some(relay) = self.active_relay.as_mut() {
-            if self.local_peer_id != 0 {
-                relay.heartbeat_accum_secs += clamped_dt;
-                if relay.heartbeat_accum_secs >= hb_interval {
-                    relay.heartbeat_accum_secs = 0.0;
-                    send_hb = Some((relay.room_id, relay.relay_token_hex.clone()));
-                }
+        if let Some(relay) = self.active_relay.as_mut()
+            && self.local_peer_id != 0
+        {
+            relay.heartbeat_accum_secs += clamped_dt;
+            if relay.heartbeat_accum_secs >= hb_interval {
+                relay.heartbeat_accum_secs = 0.0;
+                send_hb = Some((relay.room_id, relay.relay_token_hex.clone()));
             }
         }
         if let Some((room_id, relay_token)) = send_hb {
@@ -131,17 +130,17 @@ impl MultiplayerController {
             }
         }
 
-        if let Some(mig) = &self.pending_migration {
-            if (self.sim_time_secs - mig.started_at_secs) >= MIGRATION_TIMEOUT_SECS {
-                let epoch = mig.new_host_epoch;
-                self.pending_migration = None;
-                self.push_log(
-                    LogKind::Error,
-                    None,
-                    format!("Host migration (Epoch #{epoch}) timed out — disconnecting"),
-                );
-                self.disconnect_internal("host migration timed out", true);
-            }
+        if let Some(mig) = &self.pending_migration
+            && (self.sim_time_secs - mig.started_at_secs) >= MIGRATION_TIMEOUT_SECS
+        {
+            let epoch = mig.new_host_epoch;
+            self.pending_migration = None;
+            self.push_log(
+                LogKind::Error,
+                None,
+                format!("Host migration (Epoch #{epoch}) timed out — disconnecting"),
+            );
+            self.disconnect_internal("host migration timed out", true);
         }
     }
 

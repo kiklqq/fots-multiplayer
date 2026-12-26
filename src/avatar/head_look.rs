@@ -21,12 +21,12 @@ use crate::avatar::ragdoll_pose::{
 use crate::protocol::{NetQuat, NetVec3};
 use crate::suppress::{SuppressCategory, SuppressGuard};
 use fots_modloader_il2cpp::{Il2CppObject, Vector3};
-use fots_modloader_sdk::generated::{offsets, types, TypeMeta};
+use fots_modloader_sdk::generated::{TypeMeta, offsets, types};
 use fots_modloader_sdk::il2cpp::{
-    read_field, unbox_value, write_ref_field, write_value_field, CachedRvaMethod, Il2CppArray,
+    CachedRvaMethod, Il2CppArray, read_field, unbox_value, write_ref_field, write_value_field,
 };
 use fots_modloader_sdk::unity::{
-    is_unity_object_alive, read_local_character, Behaviour, Component, GameObject, Transform,
+    Behaviour, Component, GameObject, Transform, is_unity_object_alive, read_local_character,
 };
 use std::collections::{HashMap, HashSet};
 use std::sync::{OnceLock, RwLock};
@@ -157,11 +157,14 @@ pub(crate) unsafe fn set_clone_animator_normal_update_mode(
     clone_anim: *mut Il2CppObject,
     local_anim: *mut Il2CppObject,
 ) {
-    if !is_unity_object_alive(clone_anim) || (!local_anim.is_null() && clone_anim == local_anim) {
-        return;
+    unsafe {
+        if !is_unity_object_alive(clone_anim) || (!local_anim.is_null() && clone_anim == local_anim)
+        {
+            return;
+        }
+        let mut mode: i32 = ANIMATOR_UPDATE_MODE_NORMAL;
+        let _ = METHOD_ANIMATOR_SET_UPDATE_MODE.call1(clone_anim, &mut mode);
     }
-    let mut mode: i32 = ANIMATOR_UPDATE_MODE_NORMAL;
-    let _ = METHOD_ANIMATOR_SET_UPDATE_MODE.call1(clone_anim, &mut mode);
 }
 
 /// Returns `true` iff `clone_anim` was ALREADY in `AnimatorUpdateMode::Normal (0)` on this frame.
@@ -171,19 +174,22 @@ pub(crate) unsafe fn ensure_clone_animator_normal_update_mode(
     clone_anim: *mut Il2CppObject,
     local_anim: *mut Il2CppObject,
 ) -> bool {
-    if !is_unity_object_alive(clone_anim) || (!local_anim.is_null() && clone_anim == local_anim) {
-        return false;
+    unsafe {
+        if !is_unity_object_alive(clone_anim) || (!local_anim.is_null() && clone_anim == local_anim)
+        {
+            return false;
+        }
+        let cur_mode = METHOD_ANIMATOR_GET_UPDATE_MODE
+            .call0(clone_anim)
+            .ok()
+            .and_then(|b| unbox_value::<i32>(b));
+        if cur_mode == Some(ANIMATOR_UPDATE_MODE_NORMAL) {
+            return true;
+        }
+        let mut mode: i32 = ANIMATOR_UPDATE_MODE_NORMAL;
+        let _ = METHOD_ANIMATOR_SET_UPDATE_MODE.call1(clone_anim, &mut mode);
+        false
     }
-    let cur_mode = METHOD_ANIMATOR_GET_UPDATE_MODE
-        .call0(clone_anim)
-        .ok()
-        .and_then(|b| unbox_value::<i32>(b));
-    if cur_mode == Some(ANIMATOR_UPDATE_MODE_NORMAL) {
-        return true;
-    }
-    let mut mode: i32 = ANIMATOR_UPDATE_MODE_NORMAL;
-    let _ = METHOD_ANIMATOR_SET_UPDATE_MODE.call1(clone_anim, &mut mode);
-    false
 }
 
 #[derive(Debug, Clone, Copy, Default)]
@@ -445,28 +451,30 @@ pub fn resolve_head_angle_limit(char_limit: f32, fallback: f32) -> f32 {
 /// # Safety
 /// Must be called on the Unity main thread with a live `Proto.Character`.
 pub unsafe fn read_character_head_look_dir(character: *mut Il2CppObject) -> Option<NetVec3> {
-    if !is_unity_object_alive(character) {
-        return None;
+    unsafe {
+        if !is_unity_object_alive(character) {
+            return None;
+        }
+        let eha: *mut Il2CppObject = read_field(character, OFFSET_CHARACTER_EYE_AND_HEAD_ANIMATOR);
+        if !is_unity_object_alive(eha) {
+            return None;
+        }
+        let head_comp: *mut Il2CppObject = read_field(eha, OFFSET_EHA_HEAD_COMPONENT);
+        if head_comp.is_null() {
+            return None;
+        }
+        let boxed = METHOD_EHA_GET_HEAD_DIRECTION.call0(eha).ok()?;
+        let v = unbox_value::<Vector3>(boxed)?;
+        if !v.x.is_finite() || !v.y.is_finite() || !v.z.is_finite() {
+            return None;
+        }
+        let len_sq = v.x * v.x + v.y * v.y + v.z * v.z;
+        if len_sq < 1e-6 {
+            return None;
+        }
+        let inv_len = 1.0 / len_sq.sqrt();
+        Some(NetVec3::new(v.x * inv_len, v.y * inv_len, v.z * inv_len))
     }
-    let eha: *mut Il2CppObject = read_field(character, OFFSET_CHARACTER_EYE_AND_HEAD_ANIMATOR);
-    if !is_unity_object_alive(eha) {
-        return None;
-    }
-    let head_comp: *mut Il2CppObject = read_field(eha, OFFSET_EHA_HEAD_COMPONENT);
-    if head_comp.is_null() {
-        return None;
-    }
-    let boxed = METHOD_EHA_GET_HEAD_DIRECTION.call0(eha).ok()?;
-    let v = unbox_value::<Vector3>(boxed)?;
-    if !v.x.is_finite() || !v.y.is_finite() || !v.z.is_finite() {
-        return None;
-    }
-    let len_sq = v.x * v.x + v.y * v.y + v.z * v.z;
-    if len_sq < 1e-6 {
-        return None;
-    }
-    let inv_len = 1.0 / len_sq.sqrt();
-    Some(NetVec3::new(v.x * inv_len, v.y * inv_len, v.z * inv_len))
 }
 
 /// Disable all 3 competing head-look subsystems on `clone_char` (`EyeAndHeadAnimator`,
@@ -479,58 +487,63 @@ pub(crate) unsafe fn configure_cloned_head_look(
     local_char: *mut Il2CppObject,
     clone_char: *mut Il2CppObject,
 ) {
-    if !is_unity_object_alive(clone_char) || (!local_char.is_null() && clone_char == local_char) {
-        return;
-    }
+    unsafe {
+        if !is_unity_object_alive(clone_char) || (!local_char.is_null() && clone_char == local_char)
+        {
+            return;
+        }
 
-    write_value_field::<u8>(clone_char, OFFSET_CHARACTER_CAN_LOOK_IDLY, 0);
-    write_value_field::<u8>(clone_char, OFFSET_CHARACTER_CAN_LOOK_AROUND, 0);
-    let _ = write_ref_field(
-        clone_char,
-        OFFSET_CHARACTER_LOOK_AT_OVERRIDE,
-        core::ptr::null_mut(),
-    );
-    let _ = write_ref_field(
-        clone_char,
-        OFFSET_CHARACTER_CURRENT_LOOK_TARGET,
-        core::ptr::null_mut(),
-    );
-    let _ = write_ref_field(
-        clone_char,
-        OFFSET_CHARACTER_CONVERSATION_LOOK_TARGET,
-        core::ptr::null_mut(),
-    );
+        write_value_field::<u8>(clone_char, OFFSET_CHARACTER_CAN_LOOK_IDLY, 0);
+        write_value_field::<u8>(clone_char, OFFSET_CHARACTER_CAN_LOOK_AROUND, 0);
+        let _ = write_ref_field(
+            clone_char,
+            OFFSET_CHARACTER_LOOK_AT_OVERRIDE,
+            core::ptr::null_mut(),
+        );
+        let _ = write_ref_field(
+            clone_char,
+            OFFSET_CHARACTER_CURRENT_LOOK_TARGET,
+            core::ptr::null_mut(),
+        );
+        let _ = write_ref_field(
+            clone_char,
+            OFFSET_CHARACTER_CONVERSATION_LOOK_TARGET,
+            core::ptr::null_mut(),
+        );
 
-    for comp_off in [
-        OFFSET_CHARACTER_LOOK_TARGET_CONTROLLER,
-        OFFSET_CHARACTER_EYE_AND_HEAD_ANIMATOR,
-        OFFSET_CHARACTER_LOOK_AT_IK,
-        OFFSET_CHARACTER_FULL_BODY_BIPED_IK,
-        OFFSET_CHARACTER_GROUNDER,
-        OFFSET_CHARACTER_AIM_IK_PRIMARY,
-        OFFSET_CHARACTER_AIM_IK_SECONDARY,
-    ] {
-        let local_comp: *mut Il2CppObject = if is_unity_object_alive(local_char) {
-            read_field(local_char, comp_off)
-        } else {
-            core::ptr::null_mut()
-        };
-        let clone_comp: *mut Il2CppObject = read_field(clone_char, comp_off);
-        if is_unity_object_alive(clone_comp) && (local_comp.is_null() || clone_comp != local_comp) {
-            if comp_off == OFFSET_CHARACTER_EYE_AND_HEAD_ANIMATOR {
-                let _ = write_ref_field(
-                    clone_comp,
-                    OFFSET_EHA_ON_CANNOT_GET_TARGET_INTO_VIEW,
-                    core::ptr::null_mut(),
-                );
-                let _ = write_ref_field(
-                    clone_comp,
-                    OFFSET_EHA_ON_TARGET_DESTROYED,
-                    core::ptr::null_mut(),
-                );
-                write_value_field::<u8>(clone_comp, OFFSET_EHA_USE_HEAD_JITTER, 0);
+        for comp_off in [
+            OFFSET_CHARACTER_LOOK_TARGET_CONTROLLER,
+            OFFSET_CHARACTER_EYE_AND_HEAD_ANIMATOR,
+            OFFSET_CHARACTER_LOOK_AT_IK,
+            OFFSET_CHARACTER_FULL_BODY_BIPED_IK,
+            OFFSET_CHARACTER_GROUNDER,
+            OFFSET_CHARACTER_AIM_IK_PRIMARY,
+            OFFSET_CHARACTER_AIM_IK_SECONDARY,
+        ] {
+            let local_comp: *mut Il2CppObject = if is_unity_object_alive(local_char) {
+                read_field(local_char, comp_off)
+            } else {
+                core::ptr::null_mut()
+            };
+            let clone_comp: *mut Il2CppObject = read_field(clone_char, comp_off);
+            if is_unity_object_alive(clone_comp)
+                && (local_comp.is_null() || clone_comp != local_comp)
+            {
+                if comp_off == OFFSET_CHARACTER_EYE_AND_HEAD_ANIMATOR {
+                    let _ = write_ref_field(
+                        clone_comp,
+                        OFFSET_EHA_ON_CANNOT_GET_TARGET_INTO_VIEW,
+                        core::ptr::null_mut(),
+                    );
+                    let _ = write_ref_field(
+                        clone_comp,
+                        OFFSET_EHA_ON_TARGET_DESTROYED,
+                        core::ptr::null_mut(),
+                    );
+                    write_value_field::<u8>(clone_comp, OFFSET_EHA_USE_HEAD_JITTER, 0);
+                }
+                let _ = Behaviour::set_enabled(clone_comp, false);
             }
-            let _ = Behaviour::set_enabled(clone_comp, false);
         }
     }
 }
@@ -546,66 +559,70 @@ pub(crate) unsafe fn disable_competing_clone_ik_and_posture(
     clone_root_go: *mut Il2CppObject,
     clone_char: *mut Il2CppObject,
 ) {
-    if !is_unity_object_alive(clone_char) || (!local_char.is_null() && clone_char == local_char) {
-        return;
-    }
+    unsafe {
+        if !is_unity_object_alive(clone_char) || (!local_char.is_null() && clone_char == local_char)
+        {
+            return;
+        }
 
-    // 1. Configure `PostureCorrecter (+0x848)` for flicker-free footwear/restraint posture under
-    //    `AnimatorUpdateMode::Normal (0)` (`#390` / `#392`): clear `puppetMaster (+0x18) = null`
-    //    so `HavePuppetMaster()` is ALWAYS `false` (running `Apply` deterministically once per
-    //    render frame in `LateUpdate`, never via 50 Hz `PuppetMaster` FixedUpdate), and keep
-    //    `active (+0x20) = 1` + `enabled = true` while standing (`control_mode == 0`).
-    let local_posture: *mut Il2CppObject = if is_unity_object_alive(local_char) {
-        read_field(
-            local_char,
+        // 1. Configure `PostureCorrecter (+0x848)` for flicker-free footwear/restraint posture under
+        //    `AnimatorUpdateMode::Normal (0)` (`#390` / `#392`): clear `puppetMaster (+0x18) = null`
+        //    so `HavePuppetMaster()` is ALWAYS `false` (running `Apply` deterministically once per
+        //    render frame in `LateUpdate`, never via 50 Hz `PuppetMaster` FixedUpdate), and keep
+        //    `active (+0x20) = 1` + `enabled = true` while standing (`control_mode == 0`).
+        let local_posture: *mut Il2CppObject = if is_unity_object_alive(local_char) {
+            read_field(
+                local_char,
+                offsets::proto::character::instance::POSTURE_CORRECTER,
+            )
+        } else {
+            core::ptr::null_mut()
+        };
+        let clone_posture: *mut Il2CppObject = read_field(
+            clone_char,
             offsets::proto::character::instance::POSTURE_CORRECTER,
-        )
-    } else {
-        core::ptr::null_mut()
-    };
-    let clone_posture: *mut Il2CppObject = read_field(
-        clone_char,
-        offsets::proto::character::instance::POSTURE_CORRECTER,
-    );
-    if is_unity_object_alive(clone_posture)
-        && (local_posture.is_null() || clone_posture != local_posture)
-    {
-        let _ = write_ref_field(
-            clone_posture,
-            OFFSET_POSTURE_CORRECTER_PUPPET_MASTER,
-            core::ptr::null_mut(),
         );
-        write_value_field::<u8>(clone_posture, OFFSET_POSTURE_CORRECTER_ACTIVE, 1);
-        let _ = Behaviour::set_enabled(clone_posture, true);
-    }
+        if is_unity_object_alive(clone_posture)
+            && (local_posture.is_null() || clone_posture != local_posture)
+        {
+            let _ = write_ref_field(
+                clone_posture,
+                OFFSET_POSTURE_CORRECTER_PUPPET_MASTER,
+                core::ptr::null_mut(),
+            );
+            write_value_field::<u8>(clone_posture, OFFSET_POSTURE_CORRECTER_ACTIVE, 1);
+            let _ = Behaviour::set_enabled(clone_posture, true);
+        }
 
-    // 2. Disable every `IK` in `clone_char.IKComponents (+0x9A8)` not aliased with `local_char`.
-    let mut local_iks: HashSet<usize> = HashSet::new();
-    if is_unity_object_alive(local_char) {
-        let arr_ptr: *mut Il2CppObject = read_field(local_char, OFFSET_CHARACTER_IK_COMPONENTS);
-        if let Some(arr) = Il2CppArray::<*mut Il2CppObject>::from_raw(arr_ptr) {
-            for &ik in arr.as_slice() {
-                if !ik.is_null() {
-                    local_iks.insert(ik as usize);
+        // 2. Disable every `IK` in `clone_char.IKComponents (+0x9A8)` not aliased with `local_char`.
+        let mut local_iks: HashSet<usize> = HashSet::new();
+        if is_unity_object_alive(local_char) {
+            let arr_ptr: *mut Il2CppObject = read_field(local_char, OFFSET_CHARACTER_IK_COMPONENTS);
+            if let Some(arr) = Il2CppArray::<*mut Il2CppObject>::from_raw(arr_ptr) {
+                for &ik in arr.as_slice() {
+                    if !ik.is_null() {
+                        local_iks.insert(ik as usize);
+                    }
                 }
             }
         }
-    }
-    let clone_iks_ptr: *mut Il2CppObject = read_field(clone_char, OFFSET_CHARACTER_IK_COMPONENTS);
-    if let Some(arr) = Il2CppArray::<*mut Il2CppObject>::from_raw(clone_iks_ptr) {
-        for &ik in arr.as_slice() {
-            if is_unity_object_alive(ik) && !local_iks.contains(&(ik as usize)) {
-                let _ = Behaviour::set_enabled(ik, false);
+        let clone_iks_ptr: *mut Il2CppObject =
+            read_field(clone_char, OFFSET_CHARACTER_IK_COMPONENTS);
+        if let Some(arr) = Il2CppArray::<*mut Il2CppObject>::from_raw(clone_iks_ptr) {
+            for &ik in arr.as_slice() {
+                if is_unity_object_alive(ik) && !local_iks.contains(&(ik as usize)) {
+                    let _ = Behaviour::set_enabled(ik, false);
+                }
             }
         }
-    }
 
-    // 3. Disable every `RootMotion.FinalIK.IKExecutionOrder` (`TypeDefIndex: 7711`) under
-    //    `clone_root_go` (skipping any aliased with `local_char`'s hierarchy).
-    if is_unity_object_alive(clone_root_go) {
-        let mut local_orders: HashSet<usize> = HashSet::new();
-        if is_unity_object_alive(local_char) {
-            if let Some(local_go) = Component::game_object(local_char) {
+        // 3. Disable every `RootMotion.FinalIK.IKExecutionOrder` (`TypeDefIndex: 7711`) under
+        //    `clone_root_go` (skipping any aliased with `local_char`'s hierarchy).
+        if is_unity_object_alive(clone_root_go) {
+            let mut local_orders: HashSet<usize> = HashSet::new();
+            if is_unity_object_alive(local_char)
+                && let Some(local_go) = Component::game_object(local_char)
+            {
                 for ord in
                     GameObject::get_components_in_children(local_go, TYPE_IK_EXECUTION_ORDER, true)
                 {
@@ -614,12 +631,12 @@ pub(crate) unsafe fn disable_competing_clone_ik_and_posture(
                     }
                 }
             }
-        }
-        for ord in
-            GameObject::get_components_in_children(clone_root_go, TYPE_IK_EXECUTION_ORDER, true)
-        {
-            if is_unity_object_alive(ord) && !local_orders.contains(&(ord as usize)) {
-                let _ = Behaviour::set_enabled(ord, false);
+            for ord in
+                GameObject::get_components_in_children(clone_root_go, TYPE_IK_EXECUTION_ORDER, true)
+            {
+                if is_unity_object_alive(ord) && !local_orders.contains(&(ord as usize)) {
+                    let _ = Behaviour::set_enabled(ord, false);
+                }
             }
         }
     }
@@ -639,24 +656,27 @@ pub(crate) unsafe fn drive_clone_head_look(
     state: &mut RemoteHeadLookState,
     dt_secs: f32,
 ) {
-    if !is_unity_object_alive(clone_char) || (!local_char.is_null() && clone_char == local_char) {
-        return;
+    unsafe {
+        if !is_unity_object_alive(clone_char) || (!local_char.is_null() && clone_char == local_char)
+        {
+            return;
+        }
+
+        let Some((yaw_rad, pitch_rad)) = state.step_yaw_pitch(look_dir, body_rot, dt_secs) else {
+            deactivate_clone_head_look(clone_char);
+            return;
+        };
+
+        let key = clone_char as usize;
+        let mut map = head_look_late_targets()
+            .write()
+            .unwrap_or_else(|e| e.into_inner());
+        let entry = map.entry(key).or_default();
+        entry.active = true;
+        entry.body_rot = body_rot.normalized();
+        entry.yaw_rad = yaw_rad;
+        entry.pitch_rad = pitch_rad;
     }
-
-    let Some((yaw_rad, pitch_rad)) = state.step_yaw_pitch(look_dir, body_rot, dt_secs) else {
-        deactivate_clone_head_look(clone_char);
-        return;
-    };
-
-    let key = clone_char as usize;
-    let mut map = head_look_late_targets()
-        .write()
-        .unwrap_or_else(|e| e.into_inner());
-    let entry = map.entry(key).or_default();
-    entry.active = true;
-    entry.body_rot = body_rot.normalized();
-    entry.yaw_rad = yaw_rad;
-    entry.pitch_rad = pitch_rad;
 }
 
 /// Apply 35% `BONE_NECK (9)` + 65% `BONE_HEAD (10)` world-frame additive head rotation to a
@@ -667,94 +687,96 @@ pub(crate) unsafe fn drive_clone_head_look(
 /// Must be called on the Unity main thread from `detour_character_late_update` for a protected
 /// remote `clone_char`.
 pub unsafe fn apply_clone_head_look_late_update(clone_char: *mut Il2CppObject) {
-    if !is_unity_object_alive(clone_char) {
-        return;
-    }
-    let local_char = read_local_character().unwrap_or(core::ptr::null_mut());
-    if !local_char.is_null() && clone_char == local_char {
-        return;
-    }
-
-    let key = clone_char as usize;
-    let mut entry = {
-        let map = head_look_late_targets()
-            .read()
-            .unwrap_or_else(|e| e.into_inner());
-        let Some(&e) = map.get(&key) else {
+    unsafe {
+        if !is_unity_object_alive(clone_char) {
             return;
-        };
-        e
-    };
-    if !entry.active || (entry.yaw_rad.abs() < 1e-4 && entry.pitch_rad.abs() < 1e-4) {
-        return;
-    }
-
-    let clone_anim: *mut Il2CppObject =
-        read_field(clone_char, offsets::proto::character::instance::ANIMATOR);
-    if !is_unity_object_alive(clone_anim) {
-        return;
-    }
-    let local_anim: *mut Il2CppObject = if is_unity_object_alive(local_char) {
-        read_field(local_char, offsets::proto::character::instance::ANIMATOR)
-    } else {
-        core::ptr::null_mut()
-    };
-    if !local_anim.is_null() && clone_anim == local_anim {
-        return;
-    }
-
-    // Belt-and-suspenders anti-accumulation guard (`#376`): only multiply additive bone deltas
-    // when `clone_anim` was ALREADY in `AnimatorUpdateMode::Normal (0)` on this frame so Unity's
-    // Animator freshly evaluated Neck/Head right before `LateUpdate`.
-    if !ensure_clone_animator_normal_update_mode(clone_anim, local_anim) {
-        return;
-    }
-
-    let anim_addr = clone_anim as usize;
-    if entry.cached_animator != anim_addr
-        || !is_unity_object_alive(entry.neck_bone as *mut Il2CppObject)
-        || !is_unity_object_alive(entry.head_bone as *mut Il2CppObject)
-    {
-        let mut neck_id = BONE_NECK;
-        let mut head_id = BONE_HEAD;
-        let neck = METHOD_ANIMATOR_GET_BONE_HEAD_LOOK
-            .call1(clone_anim, &mut neck_id)
-            .ok()
-            .filter(|&t| is_unity_object_alive(t))
-            .map_or(0, |t| t as usize);
-        let head = METHOD_ANIMATOR_GET_BONE_HEAD_LOOK
-            .call1(clone_anim, &mut head_id)
-            .ok()
-            .filter(|&t| is_unity_object_alive(t))
-            .map_or(0, |t| t as usize);
-        entry.cached_animator = anim_addr;
-        entry.neck_bone = neck;
-        entry.head_bone = head;
-        if let Some(slot) = head_look_late_targets()
-            .write()
-            .unwrap_or_else(|e| e.into_inner())
-            .get_mut(&key)
-        {
-            slot.cached_animator = anim_addr;
-            slot.neck_bone = neck;
-            slot.head_bone = head;
         }
-    }
+        let local_char = read_local_character().unwrap_or(core::ptr::null_mut());
+        if !local_char.is_null() && clone_char == local_char {
+            return;
+        }
 
-    let (q_neck_delta, q_head_delta) =
-        compute_neck_and_head_delta_quats(entry.body_rot, entry.yaw_rad, entry.pitch_rad);
+        let key = clone_char as usize;
+        let mut entry = {
+            let map = head_look_late_targets()
+                .read()
+                .unwrap_or_else(|e| e.into_inner());
+            let Some(&e) = map.get(&key) else {
+                return;
+            };
+            e
+        };
+        if !entry.active || (entry.yaw_rad.abs() < 1e-4 && entry.pitch_rad.abs() < 1e-4) {
+            return;
+        }
 
-    let _guard = SuppressGuard::enter(SuppressCategory::Transforms);
-    let neck_tf = entry.neck_bone as *mut Il2CppObject;
-    if is_unity_object_alive(neck_tf) {
-        if let Some(cur_rot) = Transform::rotation(neck_tf).map(NetQuat::from) {
+        let clone_anim: *mut Il2CppObject =
+            read_field(clone_char, offsets::proto::character::instance::ANIMATOR);
+        if !is_unity_object_alive(clone_anim) {
+            return;
+        }
+        let local_anim: *mut Il2CppObject = if is_unity_object_alive(local_char) {
+            read_field(local_char, offsets::proto::character::instance::ANIMATOR)
+        } else {
+            core::ptr::null_mut()
+        };
+        if !local_anim.is_null() && clone_anim == local_anim {
+            return;
+        }
+
+        // Belt-and-suspenders anti-accumulation guard (`#376`): only multiply additive bone deltas
+        // when `clone_anim` was ALREADY in `AnimatorUpdateMode::Normal (0)` on this frame so Unity's
+        // Animator freshly evaluated Neck/Head right before `LateUpdate`.
+        if !ensure_clone_animator_normal_update_mode(clone_anim, local_anim) {
+            return;
+        }
+
+        let anim_addr = clone_anim as usize;
+        if entry.cached_animator != anim_addr
+            || !is_unity_object_alive(entry.neck_bone as *mut Il2CppObject)
+            || !is_unity_object_alive(entry.head_bone as *mut Il2CppObject)
+        {
+            let mut neck_id = BONE_NECK;
+            let mut head_id = BONE_HEAD;
+            let neck = METHOD_ANIMATOR_GET_BONE_HEAD_LOOK
+                .call1(clone_anim, &mut neck_id)
+                .ok()
+                .filter(|&t| is_unity_object_alive(t))
+                .map_or(0, |t| t as usize);
+            let head = METHOD_ANIMATOR_GET_BONE_HEAD_LOOK
+                .call1(clone_anim, &mut head_id)
+                .ok()
+                .filter(|&t| is_unity_object_alive(t))
+                .map_or(0, |t| t as usize);
+            entry.cached_animator = anim_addr;
+            entry.neck_bone = neck;
+            entry.head_bone = head;
+            if let Some(slot) = head_look_late_targets()
+                .write()
+                .unwrap_or_else(|e| e.into_inner())
+                .get_mut(&key)
+            {
+                slot.cached_animator = anim_addr;
+                slot.neck_bone = neck;
+                slot.head_bone = head;
+            }
+        }
+
+        let (q_neck_delta, q_head_delta) =
+            compute_neck_and_head_delta_quats(entry.body_rot, entry.yaw_rad, entry.pitch_rad);
+
+        let _guard = SuppressGuard::enter(SuppressCategory::Transforms);
+        let neck_tf = entry.neck_bone as *mut Il2CppObject;
+        if is_unity_object_alive(neck_tf)
+            && let Some(cur_rot) = Transform::rotation(neck_tf).map(NetQuat::from)
+        {
             let next_rot = quat_mul(q_neck_delta, cur_rot);
             let _ = Transform::set_rotation(neck_tf, next_rot.into());
         }
-    }
-    let head_tf = entry.head_bone as *mut Il2CppObject;
-    if is_unity_object_alive(head_tf) {
-        if let Some(cur_rot) = Transform::rotation(head_tf).map(NetQuat::from) {
+        let head_tf = entry.head_bone as *mut Il2CppObject;
+        if is_unity_object_alive(head_tf)
+            && let Some(cur_rot) = Transform::rotation(head_tf).map(NetQuat::from)
+        {
             let next_rot = quat_mul(q_head_delta, cur_rot);
             let _ = Transform::set_rotation(head_tf, next_rot.into());
         }

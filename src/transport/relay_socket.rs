@@ -245,10 +245,9 @@ pub fn measure_udp_ping_ms(relay_addr: SocketAddr, timeout: Duration) -> Option<
             Ok((n, _from)) => {
                 if let Some(RelayControlEvent::Pong { nonce: echoed }) =
                     parse_control_frame(&recv_buf[..n])
+                    && echoed == nonce
                 {
-                    if echoed == nonce {
-                        return Some(started.elapsed().as_secs_f32() * 1000.0);
-                    }
+                    return Some(started.elapsed().as_secs_f32() * 1000.0);
                 }
             }
             Err(ref e) if e.kind() == io::ErrorKind::ConnectionReset => continue,
@@ -739,11 +738,12 @@ mod tests {
 
         let t = thread::spawn(move || {
             let mut buf = [0u8; 64];
-            if let Ok((n, from)) = srv.recv_from(&mut buf) {
-                if n >= RELAY_HEADER_LEN + 9 && buf[RELAY_HEADER_LEN] == CTRL_PING {
-                    buf[RELAY_HEADER_LEN] = CTRL_PONG;
-                    let _ = srv.send_to(&buf[..n], from);
-                }
+            if let Ok((n, from)) = srv.recv_from(&mut buf)
+                && n >= RELAY_HEADER_LEN + 9
+                && buf[RELAY_HEADER_LEN] == CTRL_PING
+            {
+                buf[RELAY_HEADER_LEN] = CTRL_PONG;
+                let _ = srv.send_to(&buf[..n], from);
             }
         });
 
@@ -794,12 +794,12 @@ mod tests {
         let mut scratch = [0u8; 256];
         let mut regs = 0usize;
         for _ in 0..20 {
-            if let Ok((n, _from)) = relay.recv_from(&mut scratch) {
-                if let Some(h) = RelayHeader::decode(&scratch[..n]) {
-                    if (h.flags & FLAG_CONTROL) != 0 && scratch[RELAY_HEADER_LEN] == CTRL_REGISTER {
-                        regs += 1;
-                    }
-                }
+            if let Ok((n, _from)) = relay.recv_from(&mut scratch)
+                && let Some(h) = RelayHeader::decode(&scratch[..n])
+                && (h.flags & FLAG_CONTROL) != 0
+                && scratch[RELAY_HEADER_LEN] == CTRL_REGISTER
+            {
+                regs += 1;
             }
             if regs >= 2 {
                 break;

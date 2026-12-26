@@ -10,8 +10,8 @@ use core::mem::size_of;
 use fots_modloader_il2cpp::{
     Il2CppApi, Il2CppException, Il2CppObject, Il2CppString as RawIl2CppString, MethodInfo,
 };
-use fots_modloader_sdk::generated::{types, TypeMeta};
-use fots_modloader_sdk::il2cpp::{read_field, resolve_class, Il2CppString};
+use fots_modloader_sdk::generated::{TypeMeta, types};
+use fots_modloader_sdk::il2cpp::{Il2CppString, read_field, resolve_class};
 use std::sync::atomic::{AtomicPtr, Ordering};
 
 /// `UnityEngine.Material` metadata for `il2cpp_array_new` material padding.
@@ -77,47 +77,50 @@ fn log_warn_both(tag: &str, msg: &str) {
 }
 
 unsafe fn format_il2cpp_exception(api: &Il2CppApi, exc: *mut Il2CppException) -> String {
-    if exc.is_null() {
-        return "UnknownException".to_string();
-    }
-    let exc_cls = (api.il2cpp_object_get_class)(exc as *const Il2CppObject);
-    let cls_name = if !exc_cls.is_null() {
-        let raw = (api.il2cpp_class_get_name)(exc_cls);
-        if !raw.is_null() {
-            core::ffi::CStr::from_ptr(raw)
-                .to_string_lossy()
-                .into_owned()
+    unsafe {
+        if exc.is_null() {
+            return "UnknownException".to_string();
+        }
+        let exc_cls = (api.il2cpp_object_get_class)(exc as *const Il2CppObject);
+        let cls_name = if !exc_cls.is_null() {
+            let raw = (api.il2cpp_class_get_name)(exc_cls);
+            if !raw.is_null() {
+                core::ffi::CStr::from_ptr(raw)
+                    .to_string_lossy()
+                    .into_owned()
+            } else {
+                "Exception".to_string()
+            }
         } else {
             "Exception".to_string()
-        }
-    } else {
-        "Exception".to_string()
-    };
-    let mut msg_text = String::new();
-    let mut stack_text = String::new();
-    if !exc_cls.is_null() {
-        let f = (api.il2cpp_class_get_field_from_name)(exc_cls, c"_message".as_ptr());
-        if !f.is_null() {
-            let off = (api.il2cpp_field_get_offset)(f);
-            if off >= size_of::<Il2CppObject>() {
-                let s_ptr: *mut RawIl2CppString = read_field(exc as *const Il2CppObject, off);
-                if let Some(s) = Il2CppString::from_raw(s_ptr) {
-                    msg_text = s.to_rust_string();
+        };
+        let mut msg_text = String::new();
+        let mut stack_text = String::new();
+        if !exc_cls.is_null() {
+            let f = (api.il2cpp_class_get_field_from_name)(exc_cls, c"_message".as_ptr());
+            if !f.is_null() {
+                let off = (api.il2cpp_field_get_offset)(f);
+                if off >= size_of::<Il2CppObject>() {
+                    let s_ptr: *mut RawIl2CppString = read_field(exc as *const Il2CppObject, off);
+                    if let Some(s) = Il2CppString::from_raw(s_ptr) {
+                        msg_text = s.to_rust_string();
+                    }
                 }
             }
-        }
-        let get_st =
-            (api.il2cpp_class_get_method_from_name)(exc_cls, c"get_StackTrace".as_ptr(), 0);
-        if !get_st.is_null() {
-            let mut inner_exc: *mut Il2CppException = core::ptr::null_mut();
-            let st_obj = (api.il2cpp_runtime_invoke)(
-                get_st,
-                exc as *mut c_void,
-                core::ptr::null_mut(),
-                &mut inner_exc,
-            );
-            if inner_exc.is_null() && !st_obj.is_null() {
-                if let Some(s) = Il2CppString::from_raw(st_obj as *mut RawIl2CppString) {
+            let get_st =
+                (api.il2cpp_class_get_method_from_name)(exc_cls, c"get_StackTrace".as_ptr(), 0);
+            if !get_st.is_null() {
+                let mut inner_exc: *mut Il2CppException = core::ptr::null_mut();
+                let st_obj = (api.il2cpp_runtime_invoke)(
+                    get_st,
+                    exc as *mut c_void,
+                    core::ptr::null_mut(),
+                    &mut inner_exc,
+                );
+                if inner_exc.is_null()
+                    && !st_obj.is_null()
+                    && let Some(s) = Il2CppString::from_raw(st_obj as *mut RawIl2CppString)
+                {
                     stack_text = s
                         .to_rust_string()
                         .lines()
@@ -128,12 +131,12 @@ unsafe fn format_il2cpp_exception(api: &Il2CppApi, exc: *mut Il2CppException) ->
                 }
             }
         }
-    }
-    match (msg_text.is_empty(), stack_text.is_empty()) {
-        (true, true) => cls_name,
-        (false, true) => format!("{cls_name}: {msg_text}"),
-        (true, false) => format!("{cls_name} [{stack_text}]"),
-        (false, false) => format!("{cls_name}: {msg_text} [{stack_text}]"),
+        match (msg_text.is_empty(), stack_text.is_empty()) {
+            (true, true) => cls_name,
+            (false, true) => format!("{cls_name}: {msg_text}"),
+            (true, false) => format!("{cls_name} [{stack_text}]"),
+            (false, false) => format!("{cls_name}: {msg_text} [{stack_text}]"),
+        }
     }
 }
 
@@ -164,26 +167,28 @@ impl CachedMethod {
 
     /// Resolve and cache the `MethodInfo*` once via `resolve_class` + `il2cpp_class_get_method_from_name`.
     pub unsafe fn resolve(&self, api: &Il2CppApi) -> Result<*const MethodInfo, String> {
-        let ptr = self.cached.load(Ordering::Acquire);
-        if !ptr.is_null() {
-            return Ok(ptr as *const MethodInfo);
+        unsafe {
+            let ptr = self.cached.load(Ordering::Acquire);
+            if !ptr.is_null() {
+                return Ok(ptr as *const MethodInfo);
+            }
+            let klass = resolve_class(self.class_meta)
+                .map_err(|e| format!("{}: class lookup failed: {e}", self.label))?;
+            let method = (api.il2cpp_class_get_method_from_name)(
+                klass,
+                self.method_name.as_ptr() as *const i8,
+                self.args_count,
+            );
+            if method.is_null() {
+                return Err(format!(
+                    "{}: il2cpp_class_get_method_from_name(args={}) returned null",
+                    self.label, self.args_count
+                ));
+            }
+            self.cached
+                .store(method as *mut MethodInfo, Ordering::Release);
+            Ok(method)
         }
-        let klass = resolve_class(self.class_meta)
-            .map_err(|e| format!("{}: class lookup failed: {e}", self.label))?;
-        let method = (api.il2cpp_class_get_method_from_name)(
-            klass,
-            self.method_name.as_ptr() as *const i8,
-            self.args_count,
-        );
-        if method.is_null() {
-            return Err(format!(
-                "{}: il2cpp_class_get_method_from_name(args={}) returned null",
-                self.label, self.args_count
-            ));
-        }
-        self.cached
-            .store(method as *mut MethodInfo, Ordering::Release);
-        Ok(method)
     }
 
     /// Invoke this instance method via `il2cpp_runtime_invoke` on a live Unity object.
@@ -192,20 +197,22 @@ impl CachedMethod {
         instance: *mut Il2CppObject,
         params: &mut [*mut c_void],
     ) -> Result<*mut Il2CppObject, String> {
-        if !is_unity_object_alive(instance) {
-            let msg = format!("{}: skipped on null/destroyed Unity object", self.label);
-            log_warn_both("mp-sync", &msg);
-            return Err(msg);
-        }
-        let api = Il2CppApi::get().ok_or_else(|| "Il2CppApi not initialized".to_string())?;
-        let method = match self.resolve(api) {
-            Ok(m) => m,
-            Err(err) => {
-                log_warn_both("mp-sync", &err);
-                return Err(err);
+        unsafe {
+            if !is_unity_object_alive(instance) {
+                let msg = format!("{}: skipped on null/destroyed Unity object", self.label);
+                log_warn_both("mp-sync", &msg);
+                return Err(msg);
             }
-        };
-        invoke_raw(api, method, instance as *mut c_void, params, self.label)
+            let api = Il2CppApi::get().ok_or_else(|| "Il2CppApi not initialized".to_string())?;
+            let method = match self.resolve(api) {
+                Ok(m) => m,
+                Err(err) => {
+                    log_warn_both("mp-sync", &err);
+                    return Err(err);
+                }
+            };
+            invoke_raw(api, method, instance as *mut c_void, params, self.label)
+        }
     }
 
     /// Invoke this static method via `il2cpp_runtime_invoke` (`obj = null`).
@@ -213,15 +220,17 @@ impl CachedMethod {
         &self,
         params: &mut [*mut c_void],
     ) -> Result<*mut Il2CppObject, String> {
-        let api = Il2CppApi::get().ok_or_else(|| "Il2CppApi not initialized".to_string())?;
-        let method = match self.resolve(api) {
-            Ok(m) => m,
-            Err(err) => {
-                log_warn_both("mp-sync", &err);
-                return Err(err);
-            }
-        };
-        invoke_raw(api, method, core::ptr::null_mut(), params, self.label)
+        unsafe {
+            let api = Il2CppApi::get().ok_or_else(|| "Il2CppApi not initialized".to_string())?;
+            let method = match self.resolve(api) {
+                Ok(m) => m,
+                Err(err) => {
+                    log_warn_both("mp-sync", &err);
+                    return Err(err);
+                }
+            };
+            invoke_raw(api, method, core::ptr::null_mut(), params, self.label)
+        }
     }
 
     /// Invoke this static method only if its resolved `MethodInfo.methodPointer` matches `expected_rva`.
@@ -230,25 +239,27 @@ impl CachedMethod {
         expected_rva: usize,
         params: &mut [*mut c_void],
     ) -> Result<*mut Il2CppObject, String> {
-        let api = Il2CppApi::get().ok_or_else(|| "Il2CppApi not initialized".to_string())?;
-        let method = match self.resolve(api) {
-            Ok(m) => m,
-            Err(err) => {
-                log_warn_both("mp-sync", &err);
-                return Err(err);
+        unsafe {
+            let api = Il2CppApi::get().ok_or_else(|| "Il2CppApi not initialized".to_string())?;
+            let method = match self.resolve(api) {
+                Ok(m) => m,
+                Err(err) => {
+                    log_warn_both("mp-sync", &err);
+                    return Err(err);
+                }
+            };
+            let method_ptr = *(method as *const usize);
+            let expected_ptr = api.rva_ptr(expected_rva) as usize;
+            if method_ptr != expected_ptr {
+                let msg = format!(
+                    "{}: resolved overload mismatch (got 0x{method_ptr:X}, expected 0x{expected_ptr:X})",
+                    self.label
+                );
+                log_warn_both("mp-sync", &msg);
+                return Err(msg);
             }
-        };
-        let method_ptr = *(method as *const usize);
-        let expected_ptr = api.rva_ptr(expected_rva) as usize;
-        if method_ptr != expected_ptr {
-            let msg = format!(
-                "{}: resolved overload mismatch (got 0x{method_ptr:X}, expected 0x{expected_ptr:X})",
-                self.label
-            );
-            log_warn_both("mp-sync", &msg);
-            return Err(msg);
+            invoke_raw(api, method, core::ptr::null_mut(), params, self.label)
         }
-        invoke_raw(api, method, core::ptr::null_mut(), params, self.label)
     }
 }
 
@@ -261,20 +272,22 @@ pub(crate) unsafe fn invoke_raw(
     params: &mut [*mut c_void],
     label: &str,
 ) -> Result<*mut Il2CppObject, String> {
-    let params_ptr = if params.is_empty() {
-        core::ptr::null_mut()
-    } else {
-        params.as_mut_ptr()
-    };
-    let mut exc: *mut Il2CppException = core::ptr::null_mut();
-    let ret = (api.il2cpp_runtime_invoke)(method, obj, params_ptr, &mut exc);
-    if !exc.is_null() {
-        let detail = format_il2cpp_exception(api, exc);
-        let msg = format!("{label}: managed exception caught: {detail}");
-        log_warn_both("mp-sync", &msg);
-        return Err(msg);
+    unsafe {
+        let params_ptr = if params.is_empty() {
+            core::ptr::null_mut()
+        } else {
+            params.as_mut_ptr()
+        };
+        let mut exc: *mut Il2CppException = core::ptr::null_mut();
+        let ret = (api.il2cpp_runtime_invoke)(method, obj, params_ptr, &mut exc);
+        if !exc.is_null() {
+            let detail = format_il2cpp_exception(api, exc);
+            let msg = format!("{label}: managed exception caught: {detail}");
+            log_warn_both("mp-sync", &msg);
+            return Err(msg);
+        }
+        Ok(ret)
     }
-    Ok(ret)
 }
 
 pub(crate) static METHOD_DOOR_UNLOCK: CachedMethod = CachedMethod::new(

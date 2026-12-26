@@ -2,22 +2,22 @@
 
 use crate::avatar::{apply_peer_help_up, apply_peer_push};
 use crate::chat_rp::{
-    extract_rp_floating_bubble, filter_incoming_rp_chat, is_preformatted_rp_line,
-    resolve_overhead_bubble_speaker, IncomingChatFilter, IC_SPEECH_BUBBLE_DURATION_SECS,
+    IC_SPEECH_BUBBLE_DURATION_SECS, IncomingChatFilter, extract_rp_floating_bubble,
+    filter_incoming_rp_chat, is_preformatted_rp_line, resolve_overhead_bubble_speaker,
 };
 use crate::controller::{MultiplayerController, PendingHostWornSnapshot, RemotePeerState};
 use crate::game_sync::hooks_anim::set_peer_bound_arms;
 use crate::game_sync::{
-    apply_gravity_request, drain_local_events, read_local_character, set_outbound_sync_enabled,
-    GravityState,
+    GravityState, apply_gravity_request, drain_local_events, read_local_character,
+    set_outbound_sync_enabled,
 };
 use crate::interpolation::{InterpolationBuffer, TransformSnapshot};
 use crate::ownership::OwnershipEntry;
 use crate::plugin::{log_info_host, log_warn_host};
 use crate::profile::{choose_join_preset, default_join_session_sav_path, save_profile};
 use crate::protocol::{
-    character_status, dequantize_signed_i8, dequantize_unit_u8,
-    extract_and_sanitize_client_snapshot, NetQuat, NetVec3, PeerActionKind,
+    NetQuat, NetVec3, PeerActionKind, character_status, dequantize_signed_i8, dequantize_unit_u8,
+    extract_and_sanitize_client_snapshot,
 };
 use crate::transport::NetToGame;
 use crate::ui_state::{LogKind, NetMode};
@@ -239,45 +239,45 @@ impl MultiplayerController {
                         );
                     }
                 }
-                if !is_migration_resume {
-                    if let Some(chosen) = choose_join_preset(
+                if !is_migration_resume
+                    && let Some(chosen) = choose_join_preset(
                         &self.profile,
                         &taken_presets,
                         &self.available_presets,
                         local_peer_id,
-                    ) {
-                        let changed = !self.profile.preset.eq_ignore_ascii_case(&chosen);
-                        self.profile.preset = chosen.clone();
-                        self.profile.preset_explicit = true;
-                        self.local_appearance.template_name = chosen.clone();
-                        if let Some(path) = &self.profile_path {
-                            let _ = save_profile(path, &self.profile);
+                    )
+                {
+                    let changed = !self.profile.preset.eq_ignore_ascii_case(&chosen);
+                    self.profile.preset = chosen.clone();
+                    self.profile.preset_explicit = true;
+                    self.local_appearance.template_name = chosen.clone();
+                    if let Some(path) = &self.profile_path {
+                        let _ = save_profile(path, &self.profile);
+                    }
+                    if changed {
+                        self.local_preset_applied_in_world = false;
+                        if let Some(rt) = &self.runtime {
+                            let _ = rt.send(crate::transport::GameToNet::UpdateAppearance(
+                                self.local_appearance.clone(),
+                            ));
                         }
-                        if changed {
-                            self.local_preset_applied_in_world = false;
-                            if let Some(rt) = &self.runtime {
-                                let _ = rt.send(crate::transport::GameToNet::UpdateAppearance(
-                                    self.local_appearance.clone(),
-                                ));
-                            }
-                            if !expects_world_snapshot
-                                && !self.awaiting_snapshot_load_finish
-                                && self.pending_world_load_path.is_none()
-                            {
-                                self.apply_local_preset_now(Il2CppApi::get().is_some());
-                            }
-                            log_info_host(
-                                "mp",
-                                format!(
-                                    "Auto-selected unused character preset '{chosen}' (taken={taken_presets:?})"
-                                ),
-                            );
-                            self.push_log(
-                                LogKind::System,
-                                None,
-                                format!("Auto-selected unused character preset '{chosen}'"),
-                            );
+                        if !expects_world_snapshot
+                            && !self.awaiting_snapshot_load_finish
+                            && self.pending_world_load_path.is_none()
+                        {
+                            self.apply_local_preset_now(Il2CppApi::get().is_some());
                         }
+                        log_info_host(
+                            "mp",
+                            format!(
+                                "Auto-selected unused character preset '{chosen}' (taken={taken_presets:?})"
+                            ),
+                        );
+                        self.push_log(
+                            LogKind::System,
+                            None,
+                            format!("Auto-selected unused character preset '{chosen}'"),
+                        );
                     }
                 }
                 self.push_log(
@@ -421,20 +421,18 @@ impl MultiplayerController {
             }
             NetToGame::PeerLeft { peer_id, reason } => {
                 self.shadow_ledger.record_peer_left(peer_id);
-                if self.mode == NetMode::Host {
-                    if let Some(departed) = self.peers.get(&peer_id) {
-                        if !departed.info.player_uid.is_empty()
-                            && departed.last_pos != NetVec3::ZERO
-                        {
-                            self.world_peers.upsert(
-                                &departed.info.player_uid,
-                                departed.info.name.clone(),
-                                departed.info.preset.clone(),
-                                departed.last_pos,
-                                departed.last_rot,
-                            );
-                        }
-                    }
+                if self.mode == NetMode::Host
+                    && let Some(departed) = self.peers.get(&peer_id)
+                    && !departed.info.player_uid.is_empty()
+                    && departed.last_pos != NetVec3::ZERO
+                {
+                    self.world_peers.upsert(
+                        &departed.info.player_uid,
+                        departed.info.name.clone(),
+                        departed.info.preset.clone(),
+                        departed.last_pos,
+                        departed.last_rot,
+                    );
                 }
                 self.cleanup_carry_for_departed_peer(peer_id);
                 if self.leash_table.remove_peer(peer_id) {
@@ -443,22 +441,22 @@ impl MultiplayerController {
                         self.local_peer_id,
                         &remaining,
                     );
-                    if Il2CppApi::get().is_some() {
-                        if let Some(lc) = unsafe { read_local_character() } {
-                            let gravity = self
-                                .latest_host_gravity
-                                .or(self.last_broadcast_gravity)
-                                .map(|g| g.gravity)
-                                .unwrap_or(crate::game_sync::GRAVITY_PRESET_SHIP);
-                            unsafe {
-                                crate::avatar::sync_visual_leashes(
-                                    &remaining,
-                                    self.local_peer_id,
-                                    lc,
-                                    self.scene_bridge.avatars(),
-                                    gravity,
-                                );
-                            }
+                    if Il2CppApi::get().is_some()
+                        && let Some(lc) = unsafe { read_local_character() }
+                    {
+                        let gravity = self
+                            .latest_host_gravity
+                            .or(self.last_broadcast_gravity)
+                            .map(|g| g.gravity)
+                            .unwrap_or(crate::game_sync::GRAVITY_PRESET_SHIP);
+                        unsafe {
+                            crate::avatar::sync_visual_leashes(
+                                &remaining,
+                                self.local_peer_id,
+                                lc,
+                                self.scene_bridge.avatars(),
+                                gravity,
+                            );
                         }
                     }
                 }
@@ -689,25 +687,24 @@ impl MultiplayerController {
                 if let (Some(rich_text), Some(pid)) = (
                     bubble_rich_text,
                     resolve_chat_bubble_target(sender_peer_id, self.local_peer_id),
-                ) {
-                    if Il2CppApi::get().is_some() {
-                        // Pass empty `speaker_name` so `DisplaySubtitle` omits `[Name] ` above the
-                        // remote peer's head (color-tagged rich_text matches the HUD palette, #266/#267).
-                        let speech = crate::protocol::CharacterSpeechData {
-                            peer_id: pid,
-                            speech_type: 0,
-                            text: rich_text,
-                            node_full_name: String::new(),
-                            volume: 1.0,
-                            clarity: 1.0,
-                            duration: IC_SPEECH_BUBBLE_DURATION_SECS,
-                        };
-                        let _ = unsafe {
-                            self.scene_bridge
-                                .avatars_mut()
-                                .play_peer_speech(pid, "", &speech)
-                        };
-                    }
+                ) && Il2CppApi::get().is_some()
+                {
+                    // Pass empty `speaker_name` so `DisplaySubtitle` omits `[Name] ` above the
+                    // remote peer's head (color-tagged rich_text matches the HUD palette, #266/#267).
+                    let speech = crate::protocol::CharacterSpeechData {
+                        peer_id: pid,
+                        speech_type: 0,
+                        text: rich_text,
+                        node_full_name: String::new(),
+                        volume: 1.0,
+                        clarity: 1.0,
+                        duration: IC_SPEECH_BUBBLE_DURATION_SECS,
+                    };
+                    let _ = unsafe {
+                        self.scene_bridge
+                            .avatars_mut()
+                            .play_peer_speech(pid, "", &speech)
+                    };
                 }
 
                 let log_sender = if is_preformatted_rp_line(&display_text) {
@@ -971,32 +968,31 @@ impl MultiplayerController {
                     }
                     PeerActionKind::CarryStart { .. } | PeerActionKind::CarryStop => {}
                     PeerActionKind::MeleeHit => {
-                        if Il2CppApi::get().is_some() {
-                            if let Some(lc) = unsafe { read_local_character() } {
-                                unsafe { crate::avatar::apply_local_melee_hit_reaction(lc) };
-                            }
+                        if Il2CppApi::get().is_some()
+                            && let Some(lc) = unsafe { read_local_character() }
+                        {
+                            unsafe { crate::avatar::apply_local_melee_hit_reaction(lc) };
                         }
                         self.push_log(LogKind::System, None, format!("{actor_name} struck you!"));
                     }
                     PeerActionKind::LeashYank => {
-                        if Il2CppApi::get().is_some() {
-                            if let Some(lc) = unsafe { read_local_character() } {
-                                let anchor_pos = self
-                                    .leash_table
-                                    .get(self.local_peer_id)
-                                    .and_then(|e| unsafe {
-                                        crate::avatar::resolve_leash_anchor_world_pos(
-                                            e.anchor,
-                                            self.local_peer_id,
-                                            lc,
-                                            self.scene_bridge.avatars(),
-                                        )
-                                    })
-                                    .or_else(|| self.peers.get(&actor_peer_id).map(|p| p.last_pos));
-                                if let Some(pos) = anchor_pos {
-                                    let _ =
-                                        unsafe { crate::avatar::trigger_local_leash_yank(lc, pos) };
-                                }
+                        if Il2CppApi::get().is_some()
+                            && let Some(lc) = unsafe { read_local_character() }
+                        {
+                            let anchor_pos = self
+                                .leash_table
+                                .get(self.local_peer_id)
+                                .and_then(|e| unsafe {
+                                    crate::avatar::resolve_leash_anchor_world_pos(
+                                        e.anchor,
+                                        self.local_peer_id,
+                                        lc,
+                                        self.scene_bridge.avatars(),
+                                    )
+                                })
+                                .or_else(|| self.peers.get(&actor_peer_id).map(|p| p.last_pos));
+                            if let Some(pos) = anchor_pos {
+                                let _ = unsafe { crate::avatar::trigger_local_leash_yank(lc, pos) };
                             }
                         }
                         self.push_log(

@@ -1,7 +1,7 @@
 [package]
 name = "fots-multiplayer"
 version = "0.0.1"
-edition = "2021"
+edition = "2024"
 license = "MIT"
 authors = ["kiklqq"]
 description = "Multiplayer co-op mod for Flight of the Swallow (Renet2 UDP / Relay, entity & ragdoll sync, carry, RP chat)"

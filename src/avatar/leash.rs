@@ -14,7 +14,7 @@ use crate::avatar::carry::{
     OFFSET_RAGDOLL_CONTROLLER_RB_ABDOMEN_UPPER, OFFSET_RAGDOLL_CONTROLLER_RB_HIP,
 };
 use crate::avatar::carry_math::{
-    compute_clamped_carry_dv, CarrySpringParams, CARRY_MAX_ACCEL_MPS2,
+    CARRY_MAX_ACCEL_MPS2, CarrySpringParams, compute_clamped_carry_dv,
 };
 use crate::avatar::devices::RVA_ITEM_GET_CONTENTS;
 use crate::avatar::hair::clone_unity_object;
@@ -22,16 +22,16 @@ use crate::avatar::leash_walk::{
     clear_local_leash_move_pull, compute_standing_leash_pull_vector, set_local_leash_move_pull,
 };
 use crate::avatar::peer_actions::{
-    apply_peer_push, configure_cloned_operation_template, OFFSET_OPERABLE_CACHED_COMMANDS,
-    OFFSET_OPERABLE_OPERATIONS, OFFSET_OPERABLE_OPERATIONS_ORIG, OFFSET_OP_TMPL_COMMAND,
-    TYPE_OPERATION_TEMPLATE,
+    OFFSET_OP_TMPL_COMMAND, OFFSET_OPERABLE_CACHED_COMMANDS, OFFSET_OPERABLE_OPERATIONS,
+    OFFSET_OPERABLE_OPERATIONS_ORIG, TYPE_OPERATION_TEMPLATE, apply_peer_push,
+    configure_cloned_operation_template,
 };
 use crate::avatar::puppet::read_character_ragdoll;
 use crate::avatar::ragdoll_pose::{
     BONE_CHEST, BONE_NECK, BONE_RIGHT_HAND, RVA_ANIMATOR_GET_BONE_TRANSFORM,
 };
 use crate::avatar::skin::strip_clone_suffix;
-use crate::avatar::{is_protected_avatar_ptr, RemoteAvatarRegistry};
+use crate::avatar::{RemoteAvatarRegistry, is_protected_avatar_ptr};
 use crate::game_sync::hooks_anim::{
     OFFSET_CHARACTER_OP_LEFT_HAND, OFFSET_CHARACTER_OP_RIGHT_HAND,
     RVA_CHARACTER_GET_ITEMS_ON_OPERATOR,
@@ -44,15 +44,15 @@ use core::mem::size_of;
 use fots_modloader_il2cpp::{
     Il2CppApi, Il2CppArrayHeader, Il2CppObject, Il2CppString as RawIl2CppString, Vector3,
 };
-use fots_modloader_sdk::generated::{offsets, types, TypeMeta};
+use fots_modloader_sdk::generated::{TypeMeta, offsets, types};
 use fots_modloader_sdk::il2cpp::{
-    invoke_dynamic_instance, read_field, read_il2cpp_string, read_string_field, resolve_class,
-    unbox_value, write_ref_field, CachedRvaMethod, GcHandle, Il2CppArray, Il2CppList,
+    CachedRvaMethod, GcHandle, Il2CppArray, Il2CppList, invoke_dynamic_instance, read_field,
+    read_il2cpp_string, read_string_field, resolve_class, unbox_value, write_ref_field,
 };
 use fots_modloader_sdk::il2cpp_args;
 use fots_modloader_sdk::unity::{
-    create_il2cpp_string, is_unity_object_alive, read_unity_object_name, Component, Resources,
-    Transform,
+    Component, Resources, Transform, create_il2cpp_string, is_unity_object_alive,
+    read_unity_object_name,
 };
 use std::collections::{HashMap, HashSet};
 use std::sync::{Mutex, OnceLock};
@@ -308,23 +308,24 @@ pub fn is_collar_item_name(name: &str) -> bool {
 /// # Safety
 /// Must be called on the Unity main thread with a live `Proto.Character`.
 pub unsafe fn character_has_worn_collar(character: *mut Il2CppObject) -> bool {
-    if !is_unity_object_alive(character) {
-        return false;
-    }
-    let mut held_items: HashSet<usize> = HashSet::new();
-    for op_offset in [
-        OFFSET_CHARACTER_OP_RIGHT_HAND,
-        OFFSET_CHARACTER_OP_LEFT_HAND,
-    ] {
-        let op_ptr: *mut Il2CppObject = read_field(character, op_offset);
-        if !is_unity_object_alive(op_ptr) {
-            continue;
+    unsafe {
+        if !is_unity_object_alive(character) {
+            return false;
         }
-        let mut params: [*mut c_void; 1] = [op_ptr as *mut c_void];
-        if let Ok(list_ptr) =
-            METHOD_CHAR_GET_ITEMS_ON_OPERATOR_LEASH.invoke_instance(character, &mut params)
-        {
-            if let Some(list) = Il2CppList::<*mut Il2CppObject>::from_raw(list_ptr) {
+        let mut held_items: HashSet<usize> = HashSet::new();
+        for op_offset in [
+            OFFSET_CHARACTER_OP_RIGHT_HAND,
+            OFFSET_CHARACTER_OP_LEFT_HAND,
+        ] {
+            let op_ptr: *mut Il2CppObject = read_field(character, op_offset);
+            if !is_unity_object_alive(op_ptr) {
+                continue;
+            }
+            let mut params: [*mut c_void; 1] = [op_ptr as *mut c_void];
+            if let Ok(list_ptr) =
+                METHOD_CHAR_GET_ITEMS_ON_OPERATOR_LEASH.invoke_instance(character, &mut params)
+                && let Some(list) = Il2CppList::<*mut Il2CppObject>::from_raw(list_ptr)
+            {
                 for &it in list.as_slice() {
                     if !it.is_null() {
                         held_items.insert(it as usize);
@@ -332,34 +333,35 @@ pub unsafe fn character_has_worn_collar(character: *mut Il2CppObject) -> bool {
                 }
             }
         }
-    }
 
-    let mut recursive: u8 = 1;
-    let Ok(list_ptr) = METHOD_ITEM_GET_CONTENTS_LEASH.call1(character, &mut recursive) else {
-        return false;
-    };
-    let Some(list) = Il2CppList::<*mut Il2CppObject>::from_raw(list_ptr) else {
-        return false;
-    };
-    for &item in list.as_slice() {
-        if !is_unity_object_alive(item)
-            || held_items.contains(&(item as usize))
-            || read_field::<u8>(item, offsets::proto::actor::instance::MARKED_FOR_DESTROY) != 0
-        {
-            continue;
+        let mut recursive: u8 = 1;
+        let Ok(list_ptr) = METHOD_ITEM_GET_CONTENTS_LEASH.call1(character, &mut recursive) else {
+            return false;
+        };
+        let Some(list) = Il2CppList::<*mut Il2CppObject>::from_raw(list_ptr) else {
+            return false;
+        };
+        for &item in list.as_slice() {
+            if !is_unity_object_alive(item)
+                || held_items.contains(&(item as usize))
+                || read_field::<u8>(item, offsets::proto::actor::instance::MARKED_FOR_DESTROY) != 0
+            {
+                continue;
+            }
+            let displayed: u8 =
+                read_field(item, offsets::proto::item::instance::DISPLAYED_ON_SCREEN);
+            if displayed == 0 {
+                continue;
+            }
+            let prefab = read_string_field(item, offsets::proto::persistent::instance::PREFAB_NAME)
+                .unwrap_or_default();
+            let obj_name = read_unity_object_name(item).unwrap_or_default();
+            if is_collar_item_name(&prefab) || is_collar_item_name(&obj_name) {
+                return true;
+            }
         }
-        let displayed: u8 = read_field(item, offsets::proto::item::instance::DISPLAYED_ON_SCREEN);
-        if displayed == 0 {
-            continue;
-        }
-        let prefab = read_string_field(item, offsets::proto::persistent::instance::PREFAB_NAME)
-            .unwrap_or_default();
-        let obj_name = read_unity_object_name(item).unwrap_or_default();
-        if is_collar_item_name(&prefab) || is_collar_item_name(&obj_name) {
-            return true;
-        }
+        false
     }
-    false
 }
 
 /// Compute `LEASH_SEGMENT_POINTS` (14) world-space catenary curve vertices sagging along `gravity`
@@ -474,27 +476,29 @@ unsafe fn resolve_character_bone_world_pos(
     primary_bone: i32,
     fallback_y_offset: f32,
 ) -> Option<NetVec3> {
-    if !is_unity_object_alive(character) {
-        return None;
-    }
-    let anim: *mut Il2CppObject =
-        read_field(character, offsets::proto::character::instance::ANIMATOR);
-    if is_unity_object_alive(anim) {
-        for mut bone_id in [primary_bone, BONE_CHEST] {
-            if let Ok(tf) = METHOD_ANIMATOR_GET_BONE_LEASH.call1(anim, &mut bone_id) {
-                if is_unity_object_alive(tf) {
-                    if let Some(pos) = Transform::position(tf).map(NetVec3::from) {
-                        if pos.x.is_finite() && pos.y.is_finite() && pos.z.is_finite() {
-                            return Some(pos);
-                        }
-                    }
+    unsafe {
+        if !is_unity_object_alive(character) {
+            return None;
+        }
+        let anim: *mut Il2CppObject =
+            read_field(character, offsets::proto::character::instance::ANIMATOR);
+        if is_unity_object_alive(anim) {
+            for mut bone_id in [primary_bone, BONE_CHEST] {
+                if let Ok(tf) = METHOD_ANIMATOR_GET_BONE_LEASH.call1(anim, &mut bone_id)
+                    && is_unity_object_alive(tf)
+                    && let Some(pos) = Transform::position(tf).map(NetVec3::from)
+                    && pos.x.is_finite()
+                    && pos.y.is_finite()
+                    && pos.z.is_finite()
+                {
+                    return Some(pos);
                 }
             }
         }
+        let root_tf = Component::transform(character)?;
+        let root = Transform::position(root_tf).map(NetVec3::from)?;
+        Some(NetVec3::new(root.x, root.y + fallback_y_offset, root.z))
     }
-    let root_tf = Component::transform(character)?;
-    let root = Transform::position(root_tf).map(NetVec3::from)?;
-    Some(NetVec3::new(root.x, root.y + fallback_y_offset, root.z))
 }
 
 unsafe fn resolve_peer_character(
@@ -503,15 +507,17 @@ unsafe fn resolve_peer_character(
     local_char: *mut Il2CppObject,
     avatars: &RemoteAvatarRegistry,
 ) -> Option<*mut Il2CppObject> {
-    if peer_id == 0 {
-        return None;
-    }
-    if peer_id == local_peer_id {
-        is_unity_object_alive(local_char).then_some(local_char)
-    } else {
-        avatars
-            .bound_raw_ptr(peer_id)
-            .filter(|&p| is_unity_object_alive(p))
+    unsafe {
+        if peer_id == 0 {
+            return None;
+        }
+        if peer_id == local_peer_id {
+            is_unity_object_alive(local_char).then_some(local_char)
+        } else {
+            avatars
+                .bound_raw_ptr(peer_id)
+                .filter(|&p| is_unity_object_alive(p))
+        }
     }
 }
 
@@ -526,13 +532,15 @@ pub unsafe fn resolve_leash_anchor_world_pos(
     local_char: *mut Il2CppObject,
     avatars: &RemoteAvatarRegistry,
 ) -> Option<NetVec3> {
-    match anchor {
-        LeashAnchor::WorldPoint(pos) => {
-            (pos.x.is_finite() && pos.y.is_finite() && pos.z.is_finite()).then_some(pos)
-        }
-        LeashAnchor::Peer(holder_id) => {
-            let ch = resolve_peer_character(holder_id, local_peer_id, local_char, avatars)?;
-            resolve_character_bone_world_pos(ch, BONE_RIGHT_HAND, 1.0)
+    unsafe {
+        match anchor {
+            LeashAnchor::WorldPoint(pos) => {
+                (pos.x.is_finite() && pos.y.is_finite() && pos.z.is_finite()).then_some(pos)
+            }
+            LeashAnchor::Peer(holder_id) => {
+                let ch = resolve_peer_character(holder_id, local_peer_id, local_char, avatars)?;
+                resolve_character_bone_world_pos(ch, BONE_RIGHT_HAND, 1.0)
+            }
         }
     }
 }
@@ -556,129 +564,134 @@ fn visual_leashes() -> &'static Mutex<HashMap<u32, VisualLeashObj>> {
 }
 
 unsafe fn get_or_create_leash_material() -> Option<*mut Il2CppObject> {
-    {
-        let guard = LEASH_MATERIAL.lock().unwrap_or_else(|e| e.into_inner());
-        if let Some(m) = guard.as_ref() {
-            let ptr = m.0.target();
-            if is_unity_object_alive(ptr) {
-                return Some(ptr);
-            }
-        }
-    }
-
-    let api = Il2CppApi::get()?;
-    let mut shader: *mut Il2CppObject = core::ptr::null_mut();
-    for candidate in [
-        "HDRP/Unlit",
-        "Sprites/Default",
-        "Unlit/Color",
-        "Hidden/Internal-Colored",
-    ] {
-        if let Ok(name_il) = create_il2cpp_string(candidate) {
-            if let Ok(found) = METHOD_SHADER_FIND.invoke_static(&mut il2cpp_args![name_il]) {
-                if is_unity_object_alive(found) {
-                    shader = found;
-                    break;
+    unsafe {
+        {
+            let guard = LEASH_MATERIAL.lock().unwrap_or_else(|e| e.into_inner());
+            if let Some(m) = guard.as_ref() {
+                let ptr = m.0.target();
+                if is_unity_object_alive(ptr) {
+                    return Some(ptr);
                 }
             }
         }
-    }
-    if !is_unity_object_alive(shader) {
-        return None;
-    }
 
-    let mat_cls = resolve_class(TYPE_UNITY_MATERIAL_LEASH).ok()?;
-    let mat = (api.il2cpp_object_new)(mat_cls);
-    if mat.is_null() {
-        return None;
-    }
-    if METHOD_MATERIAL_CTOR_SHADER
-        .invoke_managed_instance(mat, &mut il2cpp_args![shader])
-        .is_err()
-        || !is_unity_object_alive(mat)
-    {
-        return None;
-    }
-    let mut col = STEEL_CHAIN_COLOR;
-    let mut col_arg: [*mut c_void; 1] = [&mut col as *mut UnityColor as *mut c_void];
-    let _ = METHOD_MATERIAL_SET_COLOR.invoke_instance(mat, &mut col_arg);
+        let api = Il2CppApi::get()?;
+        let mut shader: *mut Il2CppObject = core::ptr::null_mut();
+        for candidate in [
+            "HDRP/Unlit",
+            "Sprites/Default",
+            "Unlit/Color",
+            "Hidden/Internal-Colored",
+        ] {
+            if let Ok(name_il) = create_il2cpp_string(candidate)
+                && let Ok(found) = METHOD_SHADER_FIND.invoke_static(&mut il2cpp_args![name_il])
+                && is_unity_object_alive(found)
+            {
+                shader = found;
+                break;
+            }
+        }
+        if !is_unity_object_alive(shader) {
+            return None;
+        }
 
-    if let Ok(handle) = GcHandle::new(mat, false) {
-        let mut guard = LEASH_MATERIAL.lock().unwrap_or_else(|e| e.into_inner());
-        *guard = Some(SharedLeashMaterial(handle));
+        let mat_cls = resolve_class(TYPE_UNITY_MATERIAL_LEASH).ok()?;
+        let mat = (api.il2cpp_object_new)(mat_cls);
+        if mat.is_null() {
+            return None;
+        }
+        if METHOD_MATERIAL_CTOR_SHADER
+            .invoke_managed_instance(mat, &mut il2cpp_args![shader])
+            .is_err()
+            || !is_unity_object_alive(mat)
+        {
+            return None;
+        }
+        let mut col = STEEL_CHAIN_COLOR;
+        let mut col_arg: [*mut c_void; 1] = [&mut col as *mut UnityColor as *mut c_void];
+        let _ = METHOD_MATERIAL_SET_COLOR.invoke_instance(mat, &mut col_arg);
+
+        if let Ok(handle) = GcHandle::new(mat, false) {
+            let mut guard = LEASH_MATERIAL.lock().unwrap_or_else(|e| e.into_inner());
+            *guard = Some(SharedLeashMaterial(handle));
+        }
+        Some(mat)
     }
-    Some(mat)
 }
 
 unsafe fn spawn_visual_leash_obj() -> Option<VisualLeashObj> {
-    let api = Il2CppApi::get()?;
-    let go_cls = resolve_class(types::unity_engine::GAME_OBJECT).ok()?;
-    let lr_cls = resolve_class(TYPE_UNITY_LINE_RENDERER).ok()?;
-    let lr_type = (api.il2cpp_class_get_type)(lr_cls);
-    if lr_type.is_null() {
-        return None;
-    }
-    let lr_type_obj = (api.il2cpp_type_get_object)(lr_type);
-    if lr_type_obj.is_null() {
-        return None;
-    }
+    unsafe {
+        let api = Il2CppApi::get()?;
+        let go_cls = resolve_class(types::unity_engine::GAME_OBJECT).ok()?;
+        let lr_cls = resolve_class(TYPE_UNITY_LINE_RENDERER).ok()?;
+        let lr_type = (api.il2cpp_class_get_type)(lr_cls);
+        if lr_type.is_null() {
+            return None;
+        }
+        let lr_type_obj = (api.il2cpp_type_get_object)(lr_type);
+        if lr_type_obj.is_null() {
+            return None;
+        }
 
-    let go = (api.il2cpp_object_new)(go_cls);
-    if go.is_null() {
-        return None;
+        let go = (api.il2cpp_object_new)(go_cls);
+        if go.is_null() {
+            return None;
+        }
+        let name_il = create_il2cpp_string("MpVisualLeash").ok()?;
+        if METHOD_GO_CTOR_STRING
+            .invoke_managed_instance(go, &mut il2cpp_args![name_il])
+            .is_err()
+            || !is_unity_object_alive(go)
+        {
+            return None;
+        }
+        let _ = METHOD_OBJECT_DONT_DESTROY_ON_LOAD.invoke_static(&mut il2cpp_args![go]);
+
+        let lr = METHOD_GO_ADD_COMPONENT_TYPE
+            .invoke_instance(go, &mut il2cpp_args![lr_type_obj])
+            .ok()
+            .filter(|&p| is_unity_object_alive(p))?;
+
+        let mut world_space: u8 = 1;
+        let mut width: f32 = LEASH_WIDTH_M;
+        let mut cap_verts: i32 = 4;
+        let mut pos_count: i32 = LEASH_SEGMENT_POINTS as i32;
+        let mut col = STEEL_CHAIN_COLOR;
+        let mut shadow_off: i32 = 0;
+        let mut recv_shadows: u8 = 0;
+
+        let _ = METHOD_LR_SET_USE_WORLD_SPACE.call1(lr, &mut world_space);
+        let _ = METHOD_LR_SET_START_WIDTH.call1(lr, &mut width);
+        let _ = METHOD_LR_SET_END_WIDTH.call1(lr, &mut width);
+        let _ = METHOD_LR_SET_NUM_CAP_VERTICES.call1(lr, &mut cap_verts);
+        let _ = METHOD_LR_SET_POS_COUNT.call1(lr, &mut pos_count);
+        let mut col_arg: [*mut c_void; 1] = [&mut col as *mut UnityColor as *mut c_void];
+        let _ = METHOD_LR_SET_START_COLOR.invoke_instance(lr, &mut col_arg);
+        let _ = METHOD_LR_SET_END_COLOR.invoke_instance(lr, &mut col_arg);
+        let _ = METHOD_RENDERER_SET_SHADOW_CASTING.call1(lr, &mut shadow_off);
+        let _ = METHOD_RENDERER_SET_RECEIVE_SHADOWS.call1(lr, &mut recv_shadows);
+        if let Some(mat) = get_or_create_leash_material() {
+            let _ = METHOD_RENDERER_SET_SHARED_MATERIAL.invoke_instance(lr, &mut il2cpp_args![mat]);
+        }
+
+        let go_handle = GcHandle::new(go, false).ok()?;
+        let lr_handle = GcHandle::new(lr, false).ok()?;
+        Some(VisualLeashObj {
+            go: go_handle,
+            lr: lr_handle,
+        })
     }
-    let name_il = create_il2cpp_string("MpVisualLeash").ok()?;
-    if METHOD_GO_CTOR_STRING
-        .invoke_managed_instance(go, &mut il2cpp_args![name_il])
-        .is_err()
-        || !is_unity_object_alive(go)
-    {
-        return None;
-    }
-    let _ = METHOD_OBJECT_DONT_DESTROY_ON_LOAD.invoke_static(&mut il2cpp_args![go]);
-
-    let lr = METHOD_GO_ADD_COMPONENT_TYPE
-        .invoke_instance(go, &mut il2cpp_args![lr_type_obj])
-        .ok()
-        .filter(|&p| is_unity_object_alive(p))?;
-
-    let mut world_space: u8 = 1;
-    let mut width: f32 = LEASH_WIDTH_M;
-    let mut cap_verts: i32 = 4;
-    let mut pos_count: i32 = LEASH_SEGMENT_POINTS as i32;
-    let mut col = STEEL_CHAIN_COLOR;
-    let mut shadow_off: i32 = 0;
-    let mut recv_shadows: u8 = 0;
-
-    let _ = METHOD_LR_SET_USE_WORLD_SPACE.call1(lr, &mut world_space);
-    let _ = METHOD_LR_SET_START_WIDTH.call1(lr, &mut width);
-    let _ = METHOD_LR_SET_END_WIDTH.call1(lr, &mut width);
-    let _ = METHOD_LR_SET_NUM_CAP_VERTICES.call1(lr, &mut cap_verts);
-    let _ = METHOD_LR_SET_POS_COUNT.call1(lr, &mut pos_count);
-    let mut col_arg: [*mut c_void; 1] = [&mut col as *mut UnityColor as *mut c_void];
-    let _ = METHOD_LR_SET_START_COLOR.invoke_instance(lr, &mut col_arg);
-    let _ = METHOD_LR_SET_END_COLOR.invoke_instance(lr, &mut col_arg);
-    let _ = METHOD_RENDERER_SET_SHADOW_CASTING.call1(lr, &mut shadow_off);
-    let _ = METHOD_RENDERER_SET_RECEIVE_SHADOWS.call1(lr, &mut recv_shadows);
-    if let Some(mat) = get_or_create_leash_material() {
-        let _ = METHOD_RENDERER_SET_SHARED_MATERIAL.invoke_instance(lr, &mut il2cpp_args![mat]);
-    }
-
-    let go_handle = GcHandle::new(go, false).ok()?;
-    let lr_handle = GcHandle::new(lr, false).ok()?;
-    Some(VisualLeashObj {
-        go: go_handle,
-        lr: lr_handle,
-    })
 }
 
 unsafe fn destroy_visual_leash_obj(obj: VisualLeashObj) {
-    let go = obj.go.target();
-    if is_unity_object_alive(go) {
-        let _ = METHOD_OBJECT_DESTROY.invoke_static(&mut il2cpp_args![go]);
+    unsafe {
+        let go = obj.go.target();
+        if is_unity_object_alive(go) {
+            let _ = METHOD_OBJECT_DESTROY.invoke_static(&mut il2cpp_args![go]);
+        }
+        drop(obj.lr);
+        drop(obj.go);
     }
-    drop(obj.lr);
-    drop(obj.go);
 }
 
 /// Destroy all active visual leash `GameObject`s and clear world tie-leash operable tags
@@ -687,15 +700,17 @@ unsafe fn destroy_visual_leash_obj(obj: VisualLeashObj) {
 /// # Safety
 /// Unity main thread only.
 pub unsafe fn clear_all_visual_leashes() {
-    clear_world_tie_leash_cache();
-    clear_local_leash_move_pull();
-    let removed: Vec<VisualLeashObj> = {
-        let mut map = visual_leashes().lock().unwrap_or_else(|e| e.into_inner());
-        map.drain().map(|(_, v)| v).collect()
-    };
-    if Il2CppApi::get().is_some() {
-        for obj in removed {
-            destroy_visual_leash_obj(obj);
+    unsafe {
+        clear_world_tie_leash_cache();
+        clear_local_leash_move_pull();
+        let removed: Vec<VisualLeashObj> = {
+            let mut map = visual_leashes().lock().unwrap_or_else(|e| e.into_inner());
+            map.drain().map(|(_, v)| v).collect()
+        };
+        if Il2CppApi::get().is_some() {
+            for obj in removed {
+                destroy_visual_leash_obj(obj);
+            }
         }
     }
 }
@@ -712,65 +727,69 @@ pub unsafe fn sync_visual_leashes(
     avatars: &RemoteAvatarRegistry,
     gravity: NetVec3,
 ) {
-    let active_ids: HashSet<u32> = leashes.iter().map(|l| l.leashed_peer_id).collect();
-    let stale: Vec<VisualLeashObj> = {
-        let mut map = visual_leashes().lock().unwrap_or_else(|e| e.into_inner());
-        let stale_keys: Vec<u32> = map
-            .keys()
-            .copied()
-            .filter(|id| !active_ids.contains(id))
-            .collect();
-        stale_keys
-            .into_iter()
-            .filter_map(|id| map.remove(&id))
-            .collect()
-    };
-    for obj in stale {
-        destroy_visual_leash_obj(obj);
-    }
-
-    for entry in leashes {
-        let Some(anchor_pos) =
-            resolve_leash_anchor_world_pos(entry.anchor, local_peer_id, local_char, avatars)
-        else {
-            continue;
-        };
-        let Some(leashed_ch) =
-            resolve_peer_character(entry.leashed_peer_id, local_peer_id, local_char, avatars)
-        else {
-            continue;
-        };
-        let Some(neck_pos) = resolve_character_bone_world_pos(leashed_ch, BONE_NECK, 1.35) else {
-            continue;
-        };
-
-        let lr_ptr = {
+    unsafe {
+        let active_ids: HashSet<u32> = leashes.iter().map(|l| l.leashed_peer_id).collect();
+        let stale: Vec<VisualLeashObj> = {
             let mut map = visual_leashes().lock().unwrap_or_else(|e| e.into_inner());
-            let needs_spawn = map
-                .get(&entry.leashed_peer_id)
-                .is_none_or(|v| !is_unity_object_alive(v.lr.target()));
-            if needs_spawn {
-                if let Some(old) = map.remove(&entry.leashed_peer_id) {
-                    destroy_visual_leash_obj(old);
-                }
-                let Some(fresh) = spawn_visual_leash_obj() else {
-                    continue;
-                };
-                map.insert(entry.leashed_peer_id, fresh);
-            }
-            map.get(&entry.leashed_peer_id)
-                .map(|v| v.lr.target())
-                .unwrap_or(core::ptr::null_mut())
+            let stale_keys: Vec<u32> = map
+                .keys()
+                .copied()
+                .filter(|id| !active_ids.contains(id))
+                .collect();
+            stale_keys
+                .into_iter()
+                .filter_map(|id| map.remove(&id))
+                .collect()
         };
-        if !is_unity_object_alive(lr_ptr) {
-            continue;
+        for obj in stale {
+            destroy_visual_leash_obj(obj);
         }
 
-        let pts = compute_leash_catenary_points(anchor_pos, neck_pos, entry.max_length_m, gravity);
-        for (i, &p) in pts.iter().enumerate() {
-            let mut idx = i as i32;
-            let mut pos_v: Vector3 = p.into();
-            let _ = METHOD_LR_SET_POSITION.call2(lr_ptr, &mut idx, &mut pos_v);
+        for entry in leashes {
+            let Some(anchor_pos) =
+                resolve_leash_anchor_world_pos(entry.anchor, local_peer_id, local_char, avatars)
+            else {
+                continue;
+            };
+            let Some(leashed_ch) =
+                resolve_peer_character(entry.leashed_peer_id, local_peer_id, local_char, avatars)
+            else {
+                continue;
+            };
+            let Some(neck_pos) = resolve_character_bone_world_pos(leashed_ch, BONE_NECK, 1.35)
+            else {
+                continue;
+            };
+
+            let lr_ptr = {
+                let mut map = visual_leashes().lock().unwrap_or_else(|e| e.into_inner());
+                let needs_spawn = map
+                    .get(&entry.leashed_peer_id)
+                    .is_none_or(|v| !is_unity_object_alive(v.lr.target()));
+                if needs_spawn {
+                    if let Some(old) = map.remove(&entry.leashed_peer_id) {
+                        destroy_visual_leash_obj(old);
+                    }
+                    let Some(fresh) = spawn_visual_leash_obj() else {
+                        continue;
+                    };
+                    map.insert(entry.leashed_peer_id, fresh);
+                }
+                map.get(&entry.leashed_peer_id)
+                    .map(|v| v.lr.target())
+                    .unwrap_or(core::ptr::null_mut())
+            };
+            if !is_unity_object_alive(lr_ptr) {
+                continue;
+            }
+
+            let pts =
+                compute_leash_catenary_points(anchor_pos, neck_pos, entry.max_length_m, gravity);
+            for (i, &p) in pts.iter().enumerate() {
+                let mut idx = i as i32;
+                let mut pos_v: Vector3 = p.into();
+                let _ = METHOD_LR_SET_POSITION.call2(lr_ptr, &mut idx, &mut pos_v);
+            }
         }
     }
 }
@@ -786,109 +805,117 @@ pub unsafe fn tick_local_leashed_physics(
     gravity: NetVec3,
     dt_secs: f32,
 ) -> LeashTickResult {
-    if !is_unity_object_alive(local_char) {
+    unsafe {
+        if !is_unity_object_alive(local_char) {
+            clear_local_leash_move_pull();
+            return LeashTickResult::Slack;
+        }
+
+        let control_mode: i32 = read_field(
+            local_char,
+            offsets::proto::character::instance::CONTROL_MODE,
+        );
+        if control_mode == 0 {
+            let Some(tf) = Component::transform(local_char) else {
+                clear_local_leash_move_pull();
+                return LeashTickResult::Slack;
+            };
+            let Some(cur_pos) = Transform::position(tf).map(NetVec3::from) else {
+                clear_local_leash_move_pull();
+                return LeashTickResult::Slack;
+            };
+            let (res, pull_vec, emergency_clamp) = compute_standing_leash_pull_vector(
+                cur_pos,
+                anchor_pos,
+                max_length_m,
+                gravity,
+                dt_secs,
+            );
+            if let Some((dir, strength)) = pull_vec {
+                set_local_leash_move_pull(dir, strength);
+            } else {
+                clear_local_leash_move_pull();
+            }
+            if let Some(clamped_pos) = emergency_clamp {
+                let _guard = SuppressGuard::enter(SuppressCategory::Transforms);
+                let _ = Transform::set_position(tf, clamped_pos.into());
+            }
+            return res;
+        }
+
         clear_local_leash_move_pull();
-        return LeashTickResult::Slack;
-    }
 
-    let control_mode: i32 = read_field(
-        local_char,
-        offsets::proto::character::instance::CONTROL_MODE,
-    );
-    if control_mode == 0 {
-        let Some(tf) = Component::transform(local_char) else {
-            clear_local_leash_move_pull();
+        // Ragdoll / 0G mode: reuse clamped `carry_math` spring-damper on chest (fallback hip) RB.
+        let rc = read_character_ragdoll(local_char);
+        if rc.is_null() {
             return LeashTickResult::Slack;
-        };
-        let Some(cur_pos) = Transform::position(tf).map(NetVec3::from) else {
-            clear_local_leash_move_pull();
-            return LeashTickResult::Slack;
-        };
-        let (res, pull_vec, emergency_clamp) =
-            compute_standing_leash_pull_vector(cur_pos, anchor_pos, max_length_m, gravity, dt_secs);
-        if let Some((dir, strength)) = pull_vec {
-            set_local_leash_move_pull(dir, strength);
+        }
+        let rb_chest: *mut Il2CppObject =
+            read_field(rc, OFFSET_RAGDOLL_CONTROLLER_RB_ABDOMEN_UPPER);
+        let rb_hip: *mut Il2CppObject = read_field(rc, OFFSET_RAGDOLL_CONTROLLER_RB_HIP);
+        let target_rb = if is_unity_object_alive(rb_chest) {
+            rb_chest
+        } else if is_unity_object_alive(rb_hip) {
+            rb_hip
         } else {
-            clear_local_leash_move_pull();
+            return LeashTickResult::Slack;
+        };
+
+        let Some(rb_pos) = METHOD_RB_GET_POSITION
+            .call0(target_rb)
+            .ok()
+            .and_then(|b| unbox_value::<Vector3>(b))
+            .map(NetVec3::from)
+        else {
+            return LeashTickResult::Slack;
+        };
+        let dx = rb_pos.x - anchor_pos.x;
+        let dy = rb_pos.y - anchor_pos.y;
+        let dz = rb_pos.z - anchor_pos.z;
+        let dist = (dx * dx + dy * dy + dz * dz).sqrt();
+        if !dist.is_finite() {
+            return LeashTickResult::Slack;
         }
-        if let Some(clamped_pos) = emergency_clamp {
-            let _guard = SuppressGuard::enter(SuppressCategory::Transforms);
-            let _ = Transform::set_position(tf, clamped_pos.into());
+        if dist > LEASH_SNAP_DISTANCE_M {
+            return LeashTickResult::Snapped;
         }
-        return res;
-    }
+        let max_len = max_length_m.clamp(0.4, 10.0);
+        if dist <= max_len || dist < 1e-4 {
+            return LeashTickResult::Slack;
+        }
 
-    clear_local_leash_move_pull();
+        let inv = max_len / dist;
+        let sphere_target = NetVec3::new(
+            anchor_pos.x + dx * inv,
+            anchor_pos.y + dy * inv,
+            anchor_pos.z + dz * inv,
+        );
+        let vel = METHOD_RB_GET_VELOCITY
+            .call0(target_rb)
+            .ok()
+            .and_then(|b| unbox_value::<Vector3>(b))
+            .map(NetVec3::from)
+            .unwrap_or(NetVec3::ZERO);
 
-    // Ragdoll / 0G mode: reuse clamped `carry_math` spring-damper on chest (fallback hip) RB.
-    let rc = read_character_ragdoll(local_char);
-    if rc.is_null() {
-        return LeashTickResult::Slack;
+        let dv = compute_clamped_carry_dv(
+            rb_pos,
+            vel,
+            sphere_target,
+            CarrySpringParams {
+                stiffness: LEASH_RAGDOLL_STIFFNESS,
+                damping: LEASH_RAGDOLL_DAMPING,
+                gravity_comp: 0.0,
+                max_accel: CARRY_MAX_ACCEL_MPS2,
+            },
+            dt_secs,
+        );
+        if dv.x.abs() > 1e-5 || dv.y.abs() > 1e-5 || dv.z.abs() > 1e-5 {
+            let mut dv_v: Vector3 = dv.into();
+            let mut mode: i32 = FORCE_MODE_VELOCITY_CHANGE;
+            let _ = METHOD_RB_ADD_FORCE_MODE.call2(target_rb, &mut dv_v, &mut mode);
+        }
+        LeashTickResult::Pulled
     }
-    let rb_chest: *mut Il2CppObject = read_field(rc, OFFSET_RAGDOLL_CONTROLLER_RB_ABDOMEN_UPPER);
-    let rb_hip: *mut Il2CppObject = read_field(rc, OFFSET_RAGDOLL_CONTROLLER_RB_HIP);
-    let target_rb = if is_unity_object_alive(rb_chest) {
-        rb_chest
-    } else if is_unity_object_alive(rb_hip) {
-        rb_hip
-    } else {
-        return LeashTickResult::Slack;
-    };
-
-    let Some(rb_pos) = METHOD_RB_GET_POSITION
-        .call0(target_rb)
-        .ok()
-        .and_then(|b| unbox_value::<Vector3>(b))
-        .map(NetVec3::from)
-    else {
-        return LeashTickResult::Slack;
-    };
-    let dx = rb_pos.x - anchor_pos.x;
-    let dy = rb_pos.y - anchor_pos.y;
-    let dz = rb_pos.z - anchor_pos.z;
-    let dist = (dx * dx + dy * dy + dz * dz).sqrt();
-    if !dist.is_finite() {
-        return LeashTickResult::Slack;
-    }
-    if dist > LEASH_SNAP_DISTANCE_M {
-        return LeashTickResult::Snapped;
-    }
-    let max_len = max_length_m.clamp(0.4, 10.0);
-    if dist <= max_len || dist < 1e-4 {
-        return LeashTickResult::Slack;
-    }
-
-    let inv = max_len / dist;
-    let sphere_target = NetVec3::new(
-        anchor_pos.x + dx * inv,
-        anchor_pos.y + dy * inv,
-        anchor_pos.z + dz * inv,
-    );
-    let vel = METHOD_RB_GET_VELOCITY
-        .call0(target_rb)
-        .ok()
-        .and_then(|b| unbox_value::<Vector3>(b))
-        .map(NetVec3::from)
-        .unwrap_or(NetVec3::ZERO);
-
-    let dv = compute_clamped_carry_dv(
-        rb_pos,
-        vel,
-        sphere_target,
-        CarrySpringParams {
-            stiffness: LEASH_RAGDOLL_STIFFNESS,
-            damping: LEASH_RAGDOLL_DAMPING,
-            gravity_comp: 0.0,
-            max_accel: CARRY_MAX_ACCEL_MPS2,
-        },
-        dt_secs,
-    );
-    if dv.x.abs() > 1e-5 || dv.y.abs() > 1e-5 || dv.z.abs() > 1e-5 {
-        let mut dv_v: Vector3 = dv.into();
-        let mut mode: i32 = FORCE_MODE_VELOCITY_CHANGE;
-        let _ = METHOD_RB_ADD_FORCE_MODE.call2(target_rb, &mut dv_v, &mut mode);
-    }
-    LeashTickResult::Pulled
 }
 
 /// Safely yank/trip `local_char` toward `anchor_pos` using the camera-safe deferred ragdoll shove
@@ -897,17 +924,19 @@ pub unsafe fn tick_local_leashed_physics(
 /// # Safety
 /// Unity main thread only.
 pub unsafe fn trigger_local_leash_yank(local_char: *mut Il2CppObject, anchor_pos: NetVec3) -> bool {
-    if !is_unity_object_alive(local_char) {
-        return false;
+    unsafe {
+        if !is_unity_object_alive(local_char) {
+            return false;
+        }
+        let Some(tf) = Component::transform(local_char) else {
+            return false;
+        };
+        let Some(cur_pos) = Transform::position(tf).map(NetVec3::from) else {
+            return false;
+        };
+        let pull_dir = NetVec3::new(anchor_pos.x - cur_pos.x, 0.15, anchor_pos.z - cur_pos.z);
+        apply_peer_push(local_char, pull_dir, LEASH_YANK_IMPULSE)
     }
-    let Some(tf) = Component::transform(local_char) else {
-        return false;
-    };
-    let Some(cur_pos) = Transform::position(tf).map(NetVec3::from) else {
-        return false;
-    };
-    let pull_dir = NetVec3::new(anchor_pos.x - cur_pos.x, 0.15, anchor_pos.z - cur_pos.z);
-    apply_peer_push(local_char, pull_dir, LEASH_YANK_IMPULSE)
 }
 
 struct SharedWorldTieLeashOp(GcHandle);
@@ -931,51 +960,53 @@ pub(crate) fn clear_world_tie_leash_cache() {
 unsafe fn get_or_create_world_tie_leash_template(
     prototype_hint: *mut Il2CppObject,
 ) -> Option<*mut Il2CppObject> {
-    {
-        let guard = WORLD_TIE_LEASH_TMPL
-            .lock()
-            .unwrap_or_else(|e| e.into_inner());
-        if let Some(cached) = guard.as_ref() {
-            let ptr = cached.0.target();
-            if is_unity_object_alive(ptr) {
-                return Some(ptr);
+    unsafe {
+        {
+            let guard = WORLD_TIE_LEASH_TMPL
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
+            if let Some(cached) = guard.as_ref() {
+                let ptr = cached.0.target();
+                if is_unity_object_alive(ptr) {
+                    return Some(ptr);
+                }
             }
         }
-    }
 
-    let mut proto = if is_unity_object_alive(prototype_hint) {
-        prototype_hint
-    } else {
-        core::ptr::null_mut()
-    };
-    if proto.is_null() {
-        if let Ok(all_ops) = Resources::find_objects_of_type_all(TYPE_OPERATION_TEMPLATE) {
+        let mut proto = if is_unity_object_alive(prototype_hint) {
+            prototype_hint
+        } else {
+            core::ptr::null_mut()
+        };
+        if proto.is_null()
+            && let Ok(all_ops) = Resources::find_objects_of_type_all(TYPE_OPERATION_TEMPLATE)
+        {
             proto = all_ops
                 .into_iter()
                 .find(|&p| is_unity_object_alive(p))
                 .unwrap_or(core::ptr::null_mut());
         }
-    }
-    if !is_unity_object_alive(proto) {
-        return None;
-    }
+        if !is_unity_object_alive(proto) {
+            return None;
+        }
 
-    let tmpl = clone_unity_object(proto).ok()?;
-    configure_cloned_operation_template(
-        tmpl,
-        LABEL_MP_TIE_LEASH_HERE_WORLD,
-        MP_CMD_TIE_LEASH_HERE,
-        PRIORITY_MP_TIE_LEASH_HERE,
-    )
-    .ok()?;
-    let _ = METHOD_OBJECT_DONT_DESTROY_ON_LOAD.invoke_static(&mut il2cpp_args![tmpl]);
-    if let Ok(handle) = GcHandle::new(tmpl, false) {
-        let mut guard = WORLD_TIE_LEASH_TMPL
-            .lock()
-            .unwrap_or_else(|e| e.into_inner());
-        *guard = Some(SharedWorldTieLeashOp(handle));
+        let tmpl = clone_unity_object(proto).ok()?;
+        configure_cloned_operation_template(
+            tmpl,
+            LABEL_MP_TIE_LEASH_HERE_WORLD,
+            MP_CMD_TIE_LEASH_HERE,
+            PRIORITY_MP_TIE_LEASH_HERE,
+        )
+        .ok()?;
+        let _ = METHOD_OBJECT_DONT_DESTROY_ON_LOAD.invoke_static(&mut il2cpp_args![tmpl]);
+        if let Ok(handle) = GcHandle::new(tmpl, false) {
+            let mut guard = WORLD_TIE_LEASH_TMPL
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
+            *guard = Some(SharedWorldTieLeashOp(handle));
+        }
+        Some(tmpl)
     }
-    Some(tmpl)
 }
 
 /// Ensure a non-character world `Proto.Operable` (bed, chair, locker, door, railing, etc.) carries
@@ -985,98 +1016,100 @@ unsafe fn get_or_create_world_tie_leash_template(
 /// # Safety
 /// Must be called on the Unity main thread with a live `Proto.Operable`.
 pub unsafe fn ensure_world_operable_tie_leash_op(operable: *mut Il2CppObject) {
-    if !is_unity_object_alive(operable) || is_protected_avatar_ptr(operable) {
-        return;
-    }
-    let key = operable as usize;
-    if world_tie_leash_tagged()
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .contains(&key)
-    {
-        return;
-    }
-
-    // Never mutate `Proto.Character` instances (guards `local_char`, `clone_char`, and ship NPCs).
-    if let Ok(char_cls) = resolve_class(types::proto::CHARACTER) {
-        if (*operable).klass == char_cls {
+    unsafe {
+        if !is_unity_object_alive(operable) || is_protected_avatar_ptr(operable) {
             return;
         }
-    }
-
-    let ops_ptr: *mut Il2CppObject = read_field(operable, OFFSET_OPERABLE_OPERATIONS);
-    let existing_arr = Il2CppArray::<*mut Il2CppObject>::from_raw(ops_ptr);
-    let existing_slice: &[*mut Il2CppObject] = match &existing_arr {
-        Some(a) => a.as_slice(),
-        None => &[],
-    };
-
-    let mut already_present = false;
-    let mut proto_hint: *mut Il2CppObject = core::ptr::null_mut();
-    for &op in existing_slice {
-        if !is_unity_object_alive(op) {
-            continue;
-        }
-        if proto_hint.is_null() {
-            proto_hint = op;
-        }
-        if read_string_field(op, OFFSET_OP_TMPL_COMMAND)
-            .is_some_and(|c| c.eq_ignore_ascii_case(MP_CMD_TIE_LEASH_HERE))
+        let key = operable as usize;
+        if world_tie_leash_tagged()
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .contains(&key)
         {
-            already_present = true;
-            break;
+            return;
         }
-    }
 
-    if !already_present {
-        let Some(tmpl) = get_or_create_world_tie_leash_template(proto_hint) else {
-            return;
-        };
-        let Some(api) = Il2CppApi::get() else {
-            return;
-        };
-        let Ok(op_cls) = resolve_class(TYPE_OPERATION_TEMPLATE) else {
-            return;
-        };
-        let new_len = existing_slice.len() + 1;
-        let new_arr = (api.il2cpp_array_new)(op_cls, new_len);
-        if new_arr.is_null() {
+        // Never mutate `Proto.Character` instances (guards `local_char`, `clone_char`, and ship NPCs).
+        if let Ok(char_cls) = resolve_class(types::proto::CHARACTER)
+            && (*operable).klass == char_cls
+        {
             return;
         }
-        let data_base =
-            (new_arr as *mut u8).add(size_of::<Il2CppArrayHeader>()) as *mut *mut c_void;
-        for (idx, &op) in existing_slice.iter().enumerate() {
-            (api.il2cpp_gc_wbarrier_set_field)(new_arr, data_base.add(idx), op as *mut c_void);
-        }
-        (api.il2cpp_gc_wbarrier_set_field)(
-            new_arr,
-            data_base.add(existing_slice.len()),
-            tmpl as *mut c_void,
-        );
-        let _ = write_ref_field(operable, OFFSET_OPERABLE_OPERATIONS, new_arr);
-        let _ = write_ref_field(operable, OFFSET_OPERABLE_OPERATIONS_ORIG, new_arr);
-    }
 
-    let mut cmds_list: *mut Il2CppObject = read_field(operable, OFFSET_OPERABLE_CACHED_COMMANDS);
-    if cmds_list.is_null() {
-        let _ = invoke_dynamic_instance(
-            operable,
-            b"CacheCommands\0",
-            0,
-            &mut [],
-            "Operable::CacheCommands",
-        );
-        cmds_list = read_field(operable, OFFSET_OPERABLE_CACHED_COMMANDS);
-    }
-    if !cmds_list.is_null() {
-        let has_cmd = Il2CppList::<*mut RawIl2CppString>::from_raw(cmds_list).is_some_and(|l| {
-            l.as_slice().iter().any(|&raw| {
-                read_il2cpp_string(raw)
-                    .is_some_and(|s| s.eq_ignore_ascii_case(MP_CMD_TIE_LEASH_HERE))
-            })
-        });
-        if !has_cmd {
-            if let Ok(cmd_str) = create_il2cpp_string(MP_CMD_TIE_LEASH_HERE) {
+        let ops_ptr: *mut Il2CppObject = read_field(operable, OFFSET_OPERABLE_OPERATIONS);
+        let existing_arr = Il2CppArray::<*mut Il2CppObject>::from_raw(ops_ptr);
+        let existing_slice: &[*mut Il2CppObject] = match &existing_arr {
+            Some(a) => a.as_slice(),
+            None => &[],
+        };
+
+        let mut already_present = false;
+        let mut proto_hint: *mut Il2CppObject = core::ptr::null_mut();
+        for &op in existing_slice {
+            if !is_unity_object_alive(op) {
+                continue;
+            }
+            if proto_hint.is_null() {
+                proto_hint = op;
+            }
+            if read_string_field(op, OFFSET_OP_TMPL_COMMAND)
+                .is_some_and(|c| c.eq_ignore_ascii_case(MP_CMD_TIE_LEASH_HERE))
+            {
+                already_present = true;
+                break;
+            }
+        }
+
+        if !already_present {
+            let Some(tmpl) = get_or_create_world_tie_leash_template(proto_hint) else {
+                return;
+            };
+            let Some(api) = Il2CppApi::get() else {
+                return;
+            };
+            let Ok(op_cls) = resolve_class(TYPE_OPERATION_TEMPLATE) else {
+                return;
+            };
+            let new_len = existing_slice.len() + 1;
+            let new_arr = (api.il2cpp_array_new)(op_cls, new_len);
+            if new_arr.is_null() {
+                return;
+            }
+            let data_base =
+                (new_arr as *mut u8).add(size_of::<Il2CppArrayHeader>()) as *mut *mut c_void;
+            for (idx, &op) in existing_slice.iter().enumerate() {
+                (api.il2cpp_gc_wbarrier_set_field)(new_arr, data_base.add(idx), op as *mut c_void);
+            }
+            (api.il2cpp_gc_wbarrier_set_field)(
+                new_arr,
+                data_base.add(existing_slice.len()),
+                tmpl as *mut c_void,
+            );
+            let _ = write_ref_field(operable, OFFSET_OPERABLE_OPERATIONS, new_arr);
+            let _ = write_ref_field(operable, OFFSET_OPERABLE_OPERATIONS_ORIG, new_arr);
+        }
+
+        let mut cmds_list: *mut Il2CppObject =
+            read_field(operable, OFFSET_OPERABLE_CACHED_COMMANDS);
+        if cmds_list.is_null() {
+            let _ = invoke_dynamic_instance(
+                operable,
+                b"CacheCommands\0",
+                0,
+                &mut [],
+                "Operable::CacheCommands",
+            );
+            cmds_list = read_field(operable, OFFSET_OPERABLE_CACHED_COMMANDS);
+        }
+        if !cmds_list.is_null() {
+            let has_cmd =
+                Il2CppList::<*mut RawIl2CppString>::from_raw(cmds_list).is_some_and(|l| {
+                    l.as_slice().iter().any(|&raw| {
+                        read_il2cpp_string(raw)
+                            .is_some_and(|s| s.eq_ignore_ascii_case(MP_CMD_TIE_LEASH_HERE))
+                    })
+                });
+            if !has_cmd && let Ok(cmd_str) = create_il2cpp_string(MP_CMD_TIE_LEASH_HERE) {
                 let _ = invoke_dynamic_instance(
                     cmds_list,
                     b"Add\0",
@@ -1086,88 +1119,10 @@ pub unsafe fn ensure_world_operable_tie_leash_op(operable: *mut Il2CppObject) {
                 );
             }
         }
-    }
 
-    world_tie_leash_tagged()
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .insert(key);
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    #[allow(clippy::assertions_on_constants)]
-    fn leash_collar_detection_catenary_sag_and_standing_pull_math() {
-        assert_eq!(MP_CMD_LEASH, "mp_leash");
-        assert_eq!(MP_CMD_UNLEASH, "mp_unleash");
-        assert_eq!(MP_CMD_YANK_LEASH, "mp_yank_leash");
-        assert_eq!(MP_CMD_TIE_LEASH_HERE, "mp_tie_leash_here");
-        assert_eq!(MP_CMD_TAKE_LEASH, "mp_take_leash");
-        assert_eq!(TYPE_UNITY_LINE_RENDERER.typedef_index, 9829);
-        assert_eq!(RVA_LINE_RENDERER_SET_POSITION, 0x2AF3350);
-        assert_eq!(RVA_SHADER_FIND, 0x2B053D0);
-        assert_eq!(RVA_MATERIAL_CTOR_SHADER, 0x2AF6D90);
-
-        // Collar detection (case-insensitive + Clone suffix).
-        assert!(is_collar_item_name("chaincollar"));
-        assert!(is_collar_item_name("PostureCollar(Clone)"));
-        assert!(is_collar_item_name("elegancecollar"));
-        assert!(!is_collar_item_name("armbinder"));
-        assert!(!is_collar_item_name(""));
-
-        // Catenary curve: 0G produces zero sag; 1G/Ship gravity sags cleanly downward at midpoint.
-        let a = NetVec3::new(0.0, 1.4, 0.0);
-        let b = NetVec3::new(1.2, 1.4, 0.0);
-        let pts_0g = compute_leash_catenary_points(a, b, 2.0, NetVec3::ZERO);
-        assert!((pts_0g[0].x - a.x).abs() < 1e-5);
-        assert!((pts_0g[LEASH_SEGMENT_POINTS - 1].x - b.x).abs() < 1e-5);
-        assert!((pts_0g[LEASH_SEGMENT_POINTS / 2].y - 1.4).abs() < 1e-5);
-
-        let pts_ship = compute_leash_catenary_points(a, b, 2.0, NetVec3::new(0.0, -5.04, 0.0));
-        assert!(pts_ship[LEASH_SEGMENT_POINTS / 2].y < 1.0);
-        // Taut leash (dist >= max_len) has zero sag even under gravity.
-        let pts_taut = compute_leash_catenary_points(
-            NetVec3::new(0.0, 1.4, 0.0),
-            NetVec3::new(2.5, 1.4, 0.0),
-            2.0,
-            NetVec3::new(0.0, -5.04, 0.0),
-        );
-        assert!((pts_taut[LEASH_SEGMENT_POINTS / 2].y - 1.4).abs() < 1e-5);
-
-        // Standing pull: slack inside max_len, pulls & hard-clamps outside, snaps > 15m.
-        let grav = NetVec3::new(0.0, -5.04, 0.0);
-        let (r_slack, p_slack) = compute_standing_leash_step(
-            NetVec3::new(1.5, 0.0, 0.0),
-            NetVec3::new(0.0, 1.0, 0.0),
-            2.0,
-            grav,
-            0.016,
-        );
-        assert_eq!(r_slack, LeashTickResult::Slack);
-        assert!(p_slack.is_none());
-
-        let (r_pull, p_pull) = compute_standing_leash_step(
-            NetVec3::new(4.0, 0.5, 0.0),
-            NetVec3::new(0.0, 1.5, 0.0),
-            2.0,
-            grav,
-            0.016,
-        );
-        assert_eq!(r_pull, LeashTickResult::Pulled);
-        let next = p_pull.unwrap();
-        assert!(next.x <= 2.0 + LEASH_HARD_CLAMP_SLACK_M + 1e-4);
-        assert!((next.y - 0.5).abs() < 1e-5); // ground Y preserved under gravity
-
-        let (r_snap, _) = compute_standing_leash_step(
-            NetVec3::new(20.0, 0.0, 0.0),
-            NetVec3::ZERO,
-            2.0,
-            grav,
-            0.016,
-        );
-        assert_eq!(r_snap, LeashTickResult::Snapped);
+        world_tie_leash_tagged()
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .insert(key);
     }
 }

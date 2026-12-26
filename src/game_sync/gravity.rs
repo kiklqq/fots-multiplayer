@@ -192,31 +192,35 @@ pub fn should_restore_collapsed_gravity(
 /// # Safety
 /// Must be called on the Unity main thread after `il2cpp_init`.
 pub unsafe fn is_game_manager_loading_game() -> bool {
-    if Il2CppApi::get().is_none() {
-        return false;
+    unsafe {
+        if Il2CppApi::get().is_none() {
+            return false;
+        }
+        let Ok(Some(gm)) = GameManager::instance() else {
+            return false;
+        };
+        let gm_ptr = gm.as_ptr();
+        if !is_unity_object_alive(gm_ptr) {
+            return false;
+        }
+        read_field::<u8>(gm_ptr, OFFSET_GAME_MANAGER_LOADING_GAME) != 0
     }
-    let Ok(Some(gm)) = GameManager::instance() else {
-        return false;
-    };
-    let gm_ptr = gm.as_ptr();
-    if !is_unity_object_alive(gm_ptr) {
-        return false;
-    }
-    read_field::<u8>(gm_ptr, OFFSET_GAME_MANAGER_LOADING_GAME) != 0
 }
 
 unsafe fn get_gravity_manager_ptr() -> Option<*mut Il2CppObject> {
-    let _api = Il2CppApi::get()?;
-    let gm = GameManager::instance().ok()??;
-    let gm_ptr = gm.as_ptr();
-    if !is_unity_object_alive(gm_ptr) {
-        return None;
-    }
-    let grav_mgr: *mut Il2CppObject = read_field(gm_ptr, OFFSET_GAME_MANAGER_GRAVITY_MANAGER);
-    if is_unity_object_alive(grav_mgr) {
-        Some(grav_mgr)
-    } else {
-        None
+    unsafe {
+        let _api = Il2CppApi::get()?;
+        let gm = GameManager::instance().ok()??;
+        let gm_ptr = gm.as_ptr();
+        if !is_unity_object_alive(gm_ptr) {
+            return None;
+        }
+        let grav_mgr: *mut Il2CppObject = read_field(gm_ptr, OFFSET_GAME_MANAGER_GRAVITY_MANAGER);
+        if is_unity_object_alive(grav_mgr) {
+            Some(grav_mgr)
+        } else {
+            None
+        }
     }
 }
 
@@ -225,16 +229,18 @@ unsafe fn get_gravity_manager_ptr() -> Option<*mut Il2CppObject> {
 /// # Safety
 /// Must be called on the Unity main thread after `il2cpp_init`.
 pub unsafe fn read_gravity_state() -> Option<GravityState> {
-    let grav_mgr = get_gravity_manager_ptr()?;
-    let g_raw: Vector3 = read_field(grav_mgr, OFFSET_GRAVITY_MANAGER_GRAVITY);
-    let t_raw: Vector3 = read_field(grav_mgr, OFFSET_GRAVITY_MANAGER_TARGET_GRAVITY);
-    let change_speed: f32 = read_field(grav_mgr, OFFSET_GRAVITY_MANAGER_CHANGE_SPEED);
-    let state = GravityState {
-        gravity: NetVec3::from(g_raw),
-        target_gravity: NetVec3::from(t_raw),
-        change_speed,
-    };
-    state.is_finite().then_some(state)
+    unsafe {
+        let grav_mgr = get_gravity_manager_ptr()?;
+        let g_raw: Vector3 = read_field(grav_mgr, OFFSET_GRAVITY_MANAGER_GRAVITY);
+        let t_raw: Vector3 = read_field(grav_mgr, OFFSET_GRAVITY_MANAGER_TARGET_GRAVITY);
+        let change_speed: f32 = read_field(grav_mgr, OFFSET_GRAVITY_MANAGER_CHANGE_SPEED);
+        let state = GravityState {
+            gravity: NetVec3::from(g_raw),
+            target_gravity: NetVec3::from(t_raw),
+            change_speed,
+        };
+        state.is_finite().then_some(state)
+    }
 }
 
 /// Apply authoritative gravity via non-ICF `Proto.GravityManager::RequestSetGravity(Vector3)`
@@ -243,20 +249,23 @@ pub unsafe fn read_gravity_state() -> Option<GravityState> {
 /// # Safety
 /// Must be called on the Unity main thread after `il2cpp_init`.
 pub unsafe fn apply_gravity_request(gravity: NetVec3, change_speed: Option<f32>) -> bool {
-    if !gravity.x.is_finite() || !gravity.y.is_finite() || !gravity.z.is_finite() {
-        return false;
-    }
-    let Some(grav_mgr) = get_gravity_manager_ptr() else {
-        return false;
-    };
-    if let Some(spd) = change_speed {
-        if spd.is_finite() && spd >= 0.0 {
+    unsafe {
+        if !gravity.x.is_finite() || !gravity.y.is_finite() || !gravity.z.is_finite() {
+            return false;
+        }
+        let Some(grav_mgr) = get_gravity_manager_ptr() else {
+            return false;
+        };
+        if let Some(spd) = change_speed
+            && spd.is_finite()
+            && spd >= 0.0
+        {
             write_value_field::<f32>(grav_mgr, OFFSET_GRAVITY_MANAGER_CHANGE_SPEED, spd);
         }
+        let mut vec: Vector3 = gravity.into();
+        let mut params: [*mut c_void; 1] = [(&mut vec as *mut Vector3).cast::<c_void>()];
+        METHOD_GRAVITY_MANAGER_REQUEST_SET_GRAVITY
+            .invoke_instance(grav_mgr, &mut params)
+            .is_ok()
     }
-    let mut vec: Vector3 = gravity.into();
-    let mut params: [*mut c_void; 1] = [(&mut vec as *mut Vector3).cast::<c_void>()];
-    METHOD_GRAVITY_MANAGER_REQUEST_SET_GRAVITY
-        .invoke_instance(grav_mgr, &mut params)
-        .is_ok()
 }

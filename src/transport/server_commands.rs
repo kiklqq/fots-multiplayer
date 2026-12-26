@@ -2,12 +2,12 @@
 
 use crate::ownership::{LoadingBarrier, OwnershipDecision, OwnershipTable};
 use crate::protocol::{
-    split_snapshot_chunks, Channel, CharacterAppearance, Packet, PeerActionKind, PeerInfo,
-    SNAPSHOT_CHUNK_SIZE,
+    Channel, CharacterAppearance, Packet, PeerActionKind, PeerInfo, SNAPSHOT_CHUNK_SIZE,
+    split_snapshot_chunks,
 };
 use crate::transport::items_ledger::{HostEntityLedger, ItemOwnerArbitration};
 use crate::transport::server::{HostPeerEntry, HostVitalsState};
-use crate::transport::{server_broadcast_pkt, server_send_pkt, CarryTable, GameToNet, NetToGame};
+use crate::transport::{CarryTable, GameToNet, NetToGame, server_broadcast_pkt, server_send_pkt};
 use crate::ui_state::PacketCounters;
 use crossbeam_channel::Sender;
 use renet2::RenetServer;
@@ -454,15 +454,13 @@ pub(crate) fn handle_host_command(cmd: GameToNet, ctx: &mut HostCommandContext<'
                 .get(&data.item_guid)
                 .is_some_and(|e| e.owner_peer_id != ctx.host_peer_id);
             if !owned_by_other && ctx.entity_ledger.record_loose_transform(data.clone()) {
-                if data.settled {
-                    if let Some(entry) = ctx.ownership.get(&data.item_guid).copied() {
-                        if entry.owner_peer_id == ctx.host_peer_id
-                            && entry.kind == crate::protocol::OwnershipKind::Transient
-                            && !entry.is_owner_locked
-                        {
-                            let _ = ctx.ownership.release(&data.item_guid, ctx.host_peer_id);
-                        }
-                    }
+                if data.settled
+                    && let Some(entry) = ctx.ownership.get(&data.item_guid).copied()
+                    && entry.owner_peer_id == ctx.host_peer_id
+                    && entry.kind == crate::protocol::OwnershipKind::Transient
+                    && !entry.is_owner_locked
+                {
+                    let _ = ctx.ownership.release(&data.item_guid, ctx.host_peer_id);
                 }
                 let ch = if data.settled {
                     Channel::ReliableOrdered
@@ -565,54 +563,50 @@ pub(crate) fn handle_host_command(cmd: GameToNet, ctx: &mut HostCommandContext<'
             action,
         } => match action {
             PeerActionKind::CarryStart { style } => {
-                if ctx.peers.contains_key(&target_peer_id) {
-                    if let Some(carry_pkt) =
+                if ctx.peers.contains_key(&target_peer_id)
+                    && let Some(carry_pkt) =
                         ctx.carry_table
                             .try_start(ctx.host_peer_id, target_peer_id, style)
-                    {
-                        if let Packet::CarryState {
-                            carrier_peer_id,
-                            carried_peer_id,
-                            style,
-                        } = carry_pkt
-                        {
-                            server_broadcast_pkt(
-                                ctx.server,
-                                None,
-                                Channel::ReliableOrdered,
-                                &carry_pkt,
-                                ctx.counters,
-                            );
-                            let _ = ctx.from_net_tx.send(NetToGame::CarryStateChanged {
-                                carrier_peer_id,
-                                carried_peer_id,
-                                style,
-                            });
-                        }
-                    }
-                }
-            }
-            PeerActionKind::CarryStop => {
-                if let Some(carry_pkt) = ctx.carry_table.stop(ctx.host_peer_id, target_peer_id) {
-                    if let Packet::CarryState {
+                    && let Packet::CarryState {
                         carrier_peer_id,
                         carried_peer_id,
                         style,
                     } = carry_pkt
-                    {
-                        server_broadcast_pkt(
-                            ctx.server,
-                            None,
-                            Channel::ReliableOrdered,
-                            &carry_pkt,
-                            ctx.counters,
-                        );
-                        let _ = ctx.from_net_tx.send(NetToGame::CarryStateChanged {
-                            carrier_peer_id,
-                            carried_peer_id,
-                            style,
-                        });
-                    }
+                {
+                    server_broadcast_pkt(
+                        ctx.server,
+                        None,
+                        Channel::ReliableOrdered,
+                        &carry_pkt,
+                        ctx.counters,
+                    );
+                    let _ = ctx.from_net_tx.send(NetToGame::CarryStateChanged {
+                        carrier_peer_id,
+                        carried_peer_id,
+                        style,
+                    });
+                }
+            }
+            PeerActionKind::CarryStop => {
+                if let Some(carry_pkt) = ctx.carry_table.stop(ctx.host_peer_id, target_peer_id)
+                    && let Packet::CarryState {
+                        carrier_peer_id,
+                        carried_peer_id,
+                        style,
+                    } = carry_pkt
+                {
+                    server_broadcast_pkt(
+                        ctx.server,
+                        None,
+                        Channel::ReliableOrdered,
+                        &carry_pkt,
+                        ctx.counters,
+                    );
+                    let _ = ctx.from_net_tx.send(NetToGame::CarryStateChanged {
+                        carrier_peer_id,
+                        carried_peer_id,
+                        style,
+                    });
                 }
             }
             PeerActionKind::LeashStart { max_length_m } => {

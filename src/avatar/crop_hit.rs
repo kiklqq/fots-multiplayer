@@ -10,8 +10,9 @@
 
 use crate::avatar::clone_traits::{OFFSET_TRAIT_PREVIOUS_VALUE, OFFSET_TRAIT_VALUE};
 use crate::avatar::reactions::{
-    play_clip_on_audio_source, OFFSET_CHARACTER_AUDIO_SOURCE_BODY, OFFSET_SOUND_TEMPLATE_CLIPS,
+    OFFSET_CHARACTER_AUDIO_SOURCE_BODY, OFFSET_SOUND_TEMPLATE_CLIPS,
     OFFSET_SOUND_TEMPLATE_PITCH_RANGE, OFFSET_SOUND_TEMPLATE_VOLUME_RANGE,
+    play_clip_on_audio_source,
 };
 use crate::avatar::vitals::OFFSET_CHARACTER_MODEL_COMFORT;
 use crate::game_sync::hooks_anim::{
@@ -21,11 +22,11 @@ use crate::game_sync::hooks_anim::{
 use crate::plugin::log_info_host;
 use core::ffi::c_void;
 use fots_modloader_il2cpp::Il2CppObject;
-use fots_modloader_sdk::generated::{offsets, types, TypeMeta};
+use fots_modloader_sdk::generated::{TypeMeta, offsets, types};
 use fots_modloader_sdk::il2cpp::{
-    read_field, write_value_field, CachedRvaMethod, Il2CppList, Il2CppString,
+    CachedRvaMethod, Il2CppList, Il2CppString, read_field, write_value_field,
 };
-use fots_modloader_sdk::unity::{is_unity_object_alive, read_repository, Component, GameObject};
+use fots_modloader_sdk::unity::{Component, GameObject, is_unity_object_alive, read_repository};
 
 /// Lowercase ActionWheel command identifier for 1-click Riding Crop strike (`#430`).
 pub const MP_CMD_STRIKE_CROP: &str = "mp_strike_crop";
@@ -68,46 +69,49 @@ static METHOD_MELEE_WEAPON_ANIMATE: CachedRvaMethod = CachedRvaMethod::new(
 /// # Safety
 /// Must be called on the Unity main thread with a live `Proto.Character`.
 pub unsafe fn find_held_melee_weapon(local_char: *mut Il2CppObject) -> Option<*mut Il2CppObject> {
-    if !is_unity_object_alive(local_char) {
-        return None;
-    }
-    for op_offset in [
-        OFFSET_CHARACTER_OP_RIGHT_HAND,
-        OFFSET_CHARACTER_OP_LEFT_HAND,
-    ] {
-        let op_ptr: *mut Il2CppObject = read_field(local_char, op_offset);
-        if !is_unity_object_alive(op_ptr) {
-            continue;
+    unsafe {
+        if !is_unity_object_alive(local_char) {
+            return None;
         }
-        let mut params: [*mut c_void; 1] = [op_ptr as *mut c_void];
-        let Ok(list_ptr) =
-            METHOD_CHAR_GET_ITEMS_ON_OPERATOR_CROP.invoke_instance(local_char, &mut params)
-        else {
-            continue;
-        };
-        if let Some(list) = Il2CppList::<*mut Il2CppObject>::from_raw(list_ptr) {
-            for &item in list.as_slice() {
-                if !is_unity_object_alive(item)
-                    || read_field::<u8>(item, offsets::proto::actor::instance::MARKED_FOR_DESTROY)
-                        != 0
-                {
-                    continue;
-                }
-                if let Some(item_go) = Component::game_object(item) {
-                    if !GameObject::get_components_in_children(
-                        item_go,
-                        TYPE_ITEM_MELEE_WEAPON,
-                        true,
-                    )
-                    .is_empty()
+        for op_offset in [
+            OFFSET_CHARACTER_OP_RIGHT_HAND,
+            OFFSET_CHARACTER_OP_LEFT_HAND,
+        ] {
+            let op_ptr: *mut Il2CppObject = read_field(local_char, op_offset);
+            if !is_unity_object_alive(op_ptr) {
+                continue;
+            }
+            let mut params: [*mut c_void; 1] = [op_ptr as *mut c_void];
+            let Ok(list_ptr) =
+                METHOD_CHAR_GET_ITEMS_ON_OPERATOR_CROP.invoke_instance(local_char, &mut params)
+            else {
+                continue;
+            };
+            if let Some(list) = Il2CppList::<*mut Il2CppObject>::from_raw(list_ptr) {
+                for &item in list.as_slice() {
+                    if !is_unity_object_alive(item)
+                        || read_field::<u8>(
+                            item,
+                            offsets::proto::actor::instance::MARKED_FOR_DESTROY,
+                        ) != 0
+                    {
+                        continue;
+                    }
+                    if let Some(item_go) = Component::game_object(item)
+                        && !GameObject::get_components_in_children(
+                            item_go,
+                            TYPE_ITEM_MELEE_WEAPON,
+                            true,
+                        )
+                        .is_empty()
                     {
                         return Some(item);
                     }
                 }
             }
         }
+        None
     }
-    None
 }
 
 /// Trigger `Proto.ItemMeleeWeapon::Animate(expression_name)` (`0x817790`) on the `ItemMeleeWeapon`
@@ -119,22 +123,24 @@ pub unsafe fn trigger_local_melee_weapon_animate(
     item: *mut Il2CppObject,
     expression_name: &str,
 ) -> bool {
-    if !is_unity_object_alive(item) {
-        return false;
+    unsafe {
+        if !is_unity_object_alive(item) {
+            return false;
+        }
+        let Some(item_go) = Component::game_object(item) else {
+            return false;
+        };
+        let comps = GameObject::get_components_in_children(item_go, TYPE_ITEM_MELEE_WEAPON, true);
+        let Some(&weapon) = comps.iter().find(|&&c| is_unity_object_alive(c)) else {
+            return false;
+        };
+        let Ok(expr_str) = Il2CppString::new(expression_name) else {
+            return false;
+        };
+        METHOD_MELEE_WEAPON_ANIMATE
+            .call1_unbox::<u8, _>(weapon, expr_str)
+            .is_ok_and(|v| v != 0)
     }
-    let Some(item_go) = Component::game_object(item) else {
-        return false;
-    };
-    let comps = GameObject::get_components_in_children(item_go, TYPE_ITEM_MELEE_WEAPON, true);
-    let Some(&weapon) = comps.iter().find(|&&c| is_unity_object_alive(c)) else {
-        return false;
-    };
-    let Ok(expr_str) = Il2CppString::new(expression_name) else {
-        return false;
-    };
-    METHOD_MELEE_WEAPON_ANIMATE
-        .call1_unbox::<u8, _>(weapon, expr_str)
-        .is_ok_and(|v| v != 0)
 }
 
 /// Pure helper computing clamped post-hit `comfort` value (gently dips comfort by `0.08` without
@@ -154,17 +160,21 @@ pub fn compute_post_melee_hit_comfort(current: f32) -> f32 {
 /// # Safety
 /// Must be called on the Unity main thread with a live local `Proto.Character`.
 pub unsafe fn apply_local_melee_hit_reaction(local_char: *mut Il2CppObject) -> bool {
-    if !is_unity_object_alive(local_char) {
-        return false;
-    }
+    unsafe {
+        if !is_unity_object_alive(local_char) {
+            return false;
+        }
 
-    let mut played_sfx = false;
-    if let Some(repo) = read_repository() {
-        let spank_tmpl: *mut Il2CppObject = read_field(repo, OFFSET_REPOSITORY_SPANK_SOUND);
-        if is_unity_object_alive(spank_tmpl) {
-            let clips_ptr: *mut Il2CppObject = read_field(spank_tmpl, OFFSET_SOUND_TEMPLATE_CLIPS);
-            if let Some(clips) = Il2CppList::<*mut Il2CppObject>::from_raw(clips_ptr) {
-                if let Some(&clip) = clips.as_slice().iter().find(|&&c| is_unity_object_alive(c)) {
+        let mut played_sfx = false;
+        if let Some(repo) = read_repository() {
+            let spank_tmpl: *mut Il2CppObject = read_field(repo, OFFSET_REPOSITORY_SPANK_SOUND);
+            if is_unity_object_alive(spank_tmpl) {
+                let clips_ptr: *mut Il2CppObject =
+                    read_field(spank_tmpl, OFFSET_SOUND_TEMPLATE_CLIPS);
+                if let Some(clips) = Il2CppList::<*mut Il2CppObject>::from_raw(clips_ptr)
+                    && let Some(&clip) =
+                        clips.as_slice().iter().find(|&&c| is_unity_object_alive(c))
+                {
                     let p_min: f32 = read_field(spank_tmpl, OFFSET_SOUND_TEMPLATE_PITCH_RANGE);
                     let p_max: f32 = read_field(spank_tmpl, OFFSET_SOUND_TEMPLATE_PITCH_RANGE + 4);
                     let v_min: f32 = read_field(spank_tmpl, OFFSET_SOUND_TEMPLATE_VOLUME_RANGE);
@@ -191,31 +201,32 @@ pub unsafe fn apply_local_melee_hit_reaction(local_char: *mut Il2CppObject) -> b
                 }
             }
         }
-    }
 
-    // Gentle comfort sting on local_char's CharacterModel (clamped >= 0.15).
-    let model: *mut Il2CppObject =
-        read_field(local_char, offsets::proto::character::instance::MODEL);
-    let mut nudged_comfort = false;
-    if is_unity_object_alive(model) {
-        let comfort_trait: *mut Il2CppObject = read_field(model, OFFSET_CHARACTER_MODEL_COMFORT);
-        if !comfort_trait.is_null() {
-            let cur: f32 = read_field(comfort_trait, OFFSET_TRAIT_VALUE);
-            let next = compute_post_melee_hit_comfort(cur);
-            write_value_field::<f32>(comfort_trait, OFFSET_TRAIT_PREVIOUS_VALUE, cur);
-            write_value_field::<f32>(comfort_trait, OFFSET_TRAIT_VALUE, next);
-            nudged_comfort = true;
+        // Gentle comfort sting on local_char's CharacterModel (clamped >= 0.15).
+        let model: *mut Il2CppObject =
+            read_field(local_char, offsets::proto::character::instance::MODEL);
+        let mut nudged_comfort = false;
+        if is_unity_object_alive(model) {
+            let comfort_trait: *mut Il2CppObject =
+                read_field(model, OFFSET_CHARACTER_MODEL_COMFORT);
+            if !comfort_trait.is_null() {
+                let cur: f32 = read_field(comfort_trait, OFFSET_TRAIT_VALUE);
+                let next = compute_post_melee_hit_comfort(cur);
+                write_value_field::<f32>(comfort_trait, OFFSET_TRAIT_PREVIOUS_VALUE, cur);
+                write_value_field::<f32>(comfort_trait, OFFSET_TRAIT_VALUE, next);
+                nudged_comfort = true;
+            }
         }
-    }
 
-    log_info_host(
-        "mp-avatar",
-        format!(
-            "applied incoming MeleeHit reaction on localChar=0x{:X} (spank_sfx={played_sfx}, comfort_sting={nudged_comfort})",
-            local_char as usize
-        ),
-    );
-    played_sfx || nudged_comfort
+        log_info_host(
+            "mp-avatar",
+            format!(
+                "applied incoming MeleeHit reaction on localChar=0x{:X} (spank_sfx={played_sfx}, comfort_sting={nudged_comfort})",
+                local_char as usize
+            ),
+        );
+        played_sfx || nudged_comfort
+    }
 }
 
 #[cfg(test)]

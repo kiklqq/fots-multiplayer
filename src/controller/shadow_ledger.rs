@@ -14,10 +14,10 @@ use crate::protocol::{
     CarryStyle, CharacterAppearance, CharacterSitState, CharacterSplatsData, CharacterVitalsData,
     DoorAction, ElevatorAction, ItemLockSyncData, ItemOwnerSyncData, ItemQuantitySyncData,
     ItemSecuritySyncData, LeashEntry, LooseItemTransformData, NetVec3, OwnershipKind, Packet,
-    PeerInfo, PersistentGuid, SpawnEntityData, TetherSyncData, STATE_HEAL_PEER_ID,
+    PeerInfo, PersistentGuid, STATE_HEAL_PEER_ID, SpawnEntityData, TetherSyncData,
 };
-use crate::transport::items_ledger::HostEntityLedger;
 use crate::transport::CarryTable;
+use crate::transport::items_ledger::HostEntityLedger;
 use std::collections::HashMap;
 
 /// Mirrored state for a scene `Proto.Door` (`PersistentGuid`).
@@ -505,10 +505,12 @@ mod tests {
             .expect("leash entry present");
         assert!(!leash.active);
 
-        assert!(promoted
-            .reconcile_packets
-            .iter()
-            .any(|p| matches!(p, Packet::PeerLeft { peer_id: 1, .. })));
+        assert!(
+            promoted
+                .reconcile_packets
+                .iter()
+                .any(|p| matches!(p, Packet::PeerLeft { peer_id: 1, .. }))
+        );
         assert!(promoted.reconcile_packets.iter().any(|p| matches!(
             p,
             Packet::ItemOwnerSync(o) if o.item_guid == keycard_guid && o.target == TargetRef::None

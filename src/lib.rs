@@ -27,8 +27,8 @@ pub mod transport;
 pub mod ui_state;
 
 pub use controller::{
-    compute_manual_teleport_target, is_multiplayer_connected, should_suppress_client_ai,
-    MultiplayerController, MANUAL_TELEPORT_X_OFFSET_M,
+    MANUAL_TELEPORT_X_OFFSET_M, MultiplayerController, compute_manual_teleport_target,
+    is_multiplayer_connected, should_suppress_client_ai,
 };
 pub use plugin::{fots_plugin_info, fots_plugin_init, fots_plugin_shutdown};
 

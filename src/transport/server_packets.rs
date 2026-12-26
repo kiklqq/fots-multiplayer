@@ -3,13 +3,13 @@
 use crate::ownership::{LoadingBarrier, OwnershipDecision, OwnershipTable};
 use crate::profile::DEFAULT_PRESET;
 use crate::protocol::{
-    Channel, CharacterAppearance, DoorAction, ElevatorAction, Packet, PeerActionKind, PeerInfo,
-    PROTOCOL_VERSION,
+    Channel, CharacterAppearance, DoorAction, ElevatorAction, PROTOCOL_VERSION, Packet,
+    PeerActionKind, PeerInfo,
 };
-use crate::transport::items_ledger::{handle_host_item_packet, HostEntityLedger};
-use crate::transport::server::{check_and_flush_host_barrier, HostPeerEntry, HostVitalsState};
+use crate::transport::items_ledger::{HostEntityLedger, handle_host_item_packet};
+use crate::transport::server::{HostPeerEntry, HostVitalsState, check_and_flush_host_barrier};
 use crate::transport::{
-    server_broadcast_pkt, server_send_pkt, CarryTable, Ch0SequenceFilter, NetToGame,
+    CarryTable, Ch0SequenceFilter, NetToGame, server_broadcast_pkt, server_send_pkt,
 };
 use crate::ui_state::PacketCounters;
 use crossbeam_channel::Sender;
@@ -889,53 +889,49 @@ pub(crate) fn handle_host_packet(
                 PeerActionKind::CarryStart { style } => {
                     let target_exists =
                         target_peer_id == host_peer_id || peers.contains_key(&target_peer_id);
-                    if target_exists {
-                        if let Some(carry_pkt) =
+                    if target_exists
+                        && let Some(carry_pkt) =
                             carry_table.try_start(actor_peer_id, target_peer_id, style)
-                        {
-                            if let Packet::CarryState {
-                                carrier_peer_id,
-                                carried_peer_id,
-                                style,
-                            } = carry_pkt
-                            {
-                                server_broadcast_pkt(
-                                    server,
-                                    None,
-                                    Channel::ReliableOrdered,
-                                    &carry_pkt,
-                                    counters,
-                                );
-                                let _ = from_net_tx.send(NetToGame::CarryStateChanged {
-                                    carrier_peer_id,
-                                    carried_peer_id,
-                                    style,
-                                });
-                            }
-                        }
-                    }
-                }
-                PeerActionKind::CarryStop => {
-                    if let Some(carry_pkt) = carry_table.stop(actor_peer_id, target_peer_id) {
-                        if let Packet::CarryState {
+                        && let Packet::CarryState {
                             carrier_peer_id,
                             carried_peer_id,
                             style,
                         } = carry_pkt
-                        {
-                            server_broadcast_pkt(
-                                server,
-                                None,
-                                Channel::ReliableOrdered,
-                                &carry_pkt,
-                                counters,
-                            );
-                            let _ = from_net_tx.send(NetToGame::CarryStateChanged {
-                                carrier_peer_id,
-                                carried_peer_id,
-                                style,
-                            });
-                        }
+                    {
+                        server_broadcast_pkt(
+                            server,
+                            None,
+                            Channel::ReliableOrdered,
+                            &carry_pkt,
+                            counters,
+                        );
+                        let _ = from_net_tx.send(NetToGame::CarryStateChanged {
+                            carrier_peer_id,
+                            carried_peer_id,
+                            style,
+                        });
+                    }
+                }
+                PeerActionKind::CarryStop => {
+                    if let Some(carry_pkt) = carry_table.stop(actor_peer_id, target_peer_id)
+                        && let Packet::CarryState {
+                            carrier_peer_id,
+                            carried_peer_id,
+                            style,
+                        } = carry_pkt
+                    {
+                        server_broadcast_pkt(
+                            server,
+                            None,
+                            Channel::ReliableOrdered,
+                            &carry_pkt,
+                            counters,
+                        );
+                        let _ = from_net_tx.send(NetToGame::CarryStateChanged {
+                            carrier_peer_id,
+                            carried_peer_id,
+                            style,
+                        });
                     }
                 }
                 PeerActionKind::LeashStart { max_length_m } => {

@@ -80,10 +80,11 @@ impl NicknameOverrides {
 
         if self.count.load(Ordering::Acquire) > 0 {
             let map = self.entries.read().unwrap_or_else(|e| e.into_inner());
-            if let Some(existing) = map.get(&character_ptr) {
-                if existing.text == trimmed && (!il2cpp_active || !existing.raw_str.is_null()) {
-                    return;
-                }
+            if let Some(existing) = map.get(&character_ptr)
+                && existing.text == trimmed
+                && (!il2cpp_active || !existing.raw_str.is_null())
+            {
+                return;
             }
         }
 

@@ -17,29 +17,29 @@ use self::relay_migration::{ActiveRelaySession, PendingHostMigration};
 use self::shadow_ledger::ShadowLedger;
 use crate::autotest::AutotestDriver;
 use crate::avatar::{
-    is_unity_object_alive, remove_local_carrier_attachment, resolve_character_carry_anchor,
-    set_character_voices_muted, set_remote_carrier_attachment, stop_local_carried_physics,
-    sync_character_voice_audio_mute, NicknameOverrides,
+    NicknameOverrides, is_unity_object_alive, remove_local_carrier_attachment,
+    resolve_character_carry_anchor, set_character_voices_muted, set_remote_carrier_attachment,
+    stop_local_carried_physics, sync_character_voice_audio_mute,
 };
-use crate::chat_rp::{format_auto_rp_action, AutoRpInteraction};
+use crate::chat_rp::{AutoRpInteraction, format_auto_rp_action};
 use crate::discovery::{DiscoveryWorker, RoomSummary};
 use crate::game_sync::hooks_anim::{clear_all_peer_bound_arms, set_local_carry_hook_state};
 use crate::game_sync::{
-    clear_security_throttle_cache, clear_vocal_cooldown_cache, drain_local_events,
-    is_additive_deck_stream, is_game_manager_loading_game, read_local_character,
-    set_mp_time_lock_active, set_outbound_sync_enabled, DoorSyncGuard, GameplayHooks, GravityState,
-    SceneSyncBridge,
+    DoorSyncGuard, GameplayHooks, GravityState, SceneSyncBridge, clear_security_throttle_cache,
+    clear_vocal_cooldown_cache, drain_local_events, is_additive_deck_stream,
+    is_game_manager_loading_game, read_local_character, set_mp_time_lock_active,
+    set_outbound_sync_enabled,
 };
 use crate::interpolation::InterpolationBuffer;
 use crate::ownership::OwnershipTable;
 use crate::plugin::{log_info_host, log_warn_host};
 use crate::profile::{
-    default_profile_path, default_world_peers_path, load_or_create_profile, load_world_peers,
-    merge_available_presets, save_world_peers, PlayerProfile, WorldPeersSave,
+    PlayerProfile, WorldPeersSave, default_profile_path, default_world_peers_path,
+    load_or_create_profile, load_world_peers, merge_available_presets, save_world_peers,
 };
 use crate::protocol::{
-    CarryStyle, CharacterAppearance, CharacterSitState, CharacterVitalsData, HostTetherSnapshot,
-    HostWornItemSnapshot, NetQuat, NetVec3, PeerInfo, PersistentGuid, HOST_PEER_ID,
+    CarryStyle, CharacterAppearance, CharacterSitState, CharacterVitalsData, HOST_PEER_ID,
+    HostTetherSnapshot, HostWornItemSnapshot, NetQuat, NetVec3, PeerInfo, PersistentGuid,
 };
 use crate::transport::{CarryTable, GameToNet, LooseItemSequenceFilter, NetRuntime};
 use crate::ui_state::{LogEntry, LogKind, MpUiSnapshot, NetMode, PacketCounters, PeerSnapshot};
@@ -468,10 +468,10 @@ impl MultiplayerController {
                 );
             }
         }
-        if let Some(path) = &self.world_peers_path {
-            if let Err(err) = save_world_peers(path, &self.world_peers) {
-                log_warn_host("mp", format!("failed to save world peers: {err}"));
-            }
+        if let Some(path) = &self.world_peers_path
+            && let Err(err) = save_world_peers(path, &self.world_peers)
+        {
+            log_warn_host("mp", format!("failed to save world peers: {err}"));
         }
     }
 
@@ -814,10 +814,10 @@ impl MultiplayerController {
                 let _ = self.maybe_auto_disconnect_on_main_menu(false, false, false);
             }
         }
-        if !self.is_client_awaiting_snapshot() {
-            if let Some(rt) = &self.runtime {
-                let _ = rt.send(GameToNet::NotifySceneLoaded { scene_handle });
-            }
+        if !self.is_client_awaiting_snapshot()
+            && let Some(rt) = &self.runtime
+        {
+            let _ = rt.send(GameToNet::NotifySceneLoaded { scene_handle });
         }
         self.push_log(
             LogKind::System,
@@ -942,10 +942,10 @@ impl MultiplayerController {
                 let clone_opt = self.scene_bridge.avatars().bound_raw_ptr(carrier_id);
                 let _ = unsafe { stop_local_carried_physics(lc, clone_opt, style) };
             }
-            if let Some(other_carrier) = other_carrier_dropping_departed {
-                if let Some(clone_ptr) = self.scene_bridge.avatars().bound_raw_ptr(other_carrier) {
-                    let _ = unsafe { set_remote_carrier_attachment(clone_ptr, lc, None) };
-                }
+            if let Some(other_carrier) = other_carrier_dropping_departed
+                && let Some(clone_ptr) = self.scene_bridge.avatars().bound_raw_ptr(other_carrier)
+            {
+                let _ = unsafe { set_remote_carrier_attachment(clone_ptr, lc, None) };
             }
         }
     }
@@ -1036,12 +1036,12 @@ impl MultiplayerController {
                         .avatars_mut()
                         .set_peer_carry_anchor_override(carried_peer_id, None);
                 }
-                if let Some((prev_cid, _)) = prev_carrying {
-                    if carrier_peer_id == self.local_peer_id {
-                        self.scene_bridge
-                            .avatars_mut()
-                            .set_peer_carry_anchor_override(prev_cid, None);
-                    }
+                if let Some((prev_cid, _)) = prev_carrying
+                    && carrier_peer_id == self.local_peer_id
+                {
+                    self.scene_bridge
+                        .avatars_mut()
+                        .set_peer_carry_anchor_override(prev_cid, None);
                 }
                 if carrier_peer_id == self.local_peer_id
                     || prev_carrying.is_some_and(|(cid, _)| cid == carried_peer_id)
@@ -1062,16 +1062,15 @@ impl MultiplayerController {
                     let _ = unsafe { set_remote_carrier_attachment(carrier_clone, lc, None) };
                 }
 
-                if let Some((prev_carrier, prev_style)) = prev_carried {
-                    if prev_carrier == carrier_peer_id || carried_peer_id == self.local_peer_id {
-                        if let Some(lc) = local_char {
-                            let clone_opt = self.scene_bridge.avatars().bound_raw_ptr(prev_carrier);
-                            let _ =
-                                unsafe { stop_local_carried_physics(lc, clone_opt, prev_style) };
-                        }
-                        let name = peer_label(&self.peers, prev_carrier);
-                        self.push_log(LogKind::System, None, format!("{name} put you down"));
+                if let Some((prev_carrier, prev_style)) = prev_carried
+                    && (prev_carrier == carrier_peer_id || carried_peer_id == self.local_peer_id)
+                {
+                    if let Some(lc) = local_char {
+                        let clone_opt = self.scene_bridge.avatars().bound_raw_ptr(prev_carrier);
+                        let _ = unsafe { stop_local_carried_physics(lc, clone_opt, prev_style) };
                     }
+                    let name = peer_label(&self.peers, prev_carrier);
+                    self.push_log(LogKind::System, None, format!("{name} put you down"));
                 }
             }
         }

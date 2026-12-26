@@ -2,7 +2,7 @@ use super::hook_registry::all_gameplay_hook_targets;
 use super::hooks_items::phase2_hook_targets;
 use super::methods::CachedMethod;
 use super::methods_items::{
-    CachedRvaMethod, ARGS_GAME_MANAGER_INSTANTIATE_PREFAB, METHOD_GAME_MANAGER_GET_ACTOR,
+    ARGS_GAME_MANAGER_INSTANTIATE_PREFAB, CachedRvaMethod, METHOD_GAME_MANAGER_GET_ACTOR,
     METHOD_GAME_MANAGER_INSTANTIATE_ITEM, METHOD_GAME_MANAGER_INSTANTIATE_ITEM_GO,
     METHOD_GAME_MANAGER_INSTANTIATE_PERSISTENT, METHOD_GAME_MANAGER_INSTANTIATE_PREFAB,
     METHOD_ITEM_COPY, METHOD_ITEM_LOCK_LOCK, METHOD_ITEM_RESTRAINT_SET_SECURITY,
@@ -18,7 +18,7 @@ use crate::protocol::{
     ItemLockSyncData, ItemOwnerSyncData, ItemQuantitySyncData, ItemSecuritySyncData,
     LooseItemTransformData, NetQuat, NetVec3, PersistentGuid, TargetRef,
 };
-use fots_modloader_sdk::generated::{offsets, rvas, MethodRva};
+use fots_modloader_sdk::generated::{MethodRva, offsets, rvas};
 
 #[test]
 #[allow(clippy::assertions_on_constants)]
@@ -793,15 +793,21 @@ fn pending_peer_bucket_holds_full_wardrobe_and_survives_load_game_duration() {
     let replayed = q.take_for_peer(1);
     assert_eq!(replayed.len(), 24);
     // Causal order guaranteed: all 8 Owners first, then 8 Locks, then 8 Securities.
-    assert!(replayed[..8]
-        .iter()
-        .all(|a| matches!(a, PendingEntityAction::Owner(_))));
-    assert!(replayed[8..16]
-        .iter()
-        .all(|a| matches!(a, PendingEntityAction::Lock(_))));
-    assert!(replayed[16..]
-        .iter()
-        .all(|a| matches!(a, PendingEntityAction::Security(_))));
+    assert!(
+        replayed[..8]
+            .iter()
+            .all(|a| matches!(a, PendingEntityAction::Owner(_)))
+    );
+    assert!(
+        replayed[8..16]
+            .iter()
+            .all(|a| matches!(a, PendingEntityAction::Lock(_)))
+    );
+    assert!(
+        replayed[16..]
+            .iter()
+            .all(|a| matches!(a, PendingEntityAction::Security(_)))
+    );
 }
 
 #[test]
@@ -1036,12 +1042,12 @@ fn door_sync_guard_blocks_ping_pong_echoes_and_skips_redundant_moves() {
 #[test]
 fn wave1_elevator_bugs_gravity_presets_floor_tunnel_and_sit_melee_helpers() {
     use crate::game_sync::{
-        can_strike_remote_peer_with_melee, is_additive_deck_stream, next_in_playable_world,
-        parse_gravity_preset, should_clamp_mp_time_scale, sit_state_changed,
         COLLISION_DETECTION_MODE_CONTINUOUS, GRAVITY_PRESET_EARTH, GRAVITY_PRESET_SHIP,
         GRAVITY_PRESET_ZERO, LOOSE_ITEM_DROP_DIST_UP, OFFSET_ITEM_EXTENSION_ADDITIONAL_OPS,
         OFFSET_ITEM_EXTENSION_ITEM, RVA_ITEM_MELEE_WEAPON_ANIMATE,
-        RVA_RIGIDBODY_SET_COLLISION_DETECTION_MODE,
+        RVA_RIGIDBODY_SET_COLLISION_DETECTION_MODE, can_strike_remote_peer_with_melee,
+        is_additive_deck_stream, next_in_playable_world, parse_gravity_preset,
+        should_clamp_mp_time_scale, sit_state_changed,
     };
     use crate::protocol::CharacterSitState;
 

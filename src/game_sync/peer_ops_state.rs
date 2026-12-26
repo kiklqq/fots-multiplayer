@@ -3,7 +3,7 @@
 
 use crate::protocol::{CarryStyle, LeashAnchor, LeashEntry};
 use std::collections::HashSet;
-use std::sync::atomic::{AtomicU32, AtomicU8, Ordering};
+use std::sync::atomic::{AtomicU8, AtomicU32, Ordering};
 use std::sync::{OnceLock, RwLock};
 
 static LOCAL_CARRYING_TARGET_PEER_ID: AtomicU32 = AtomicU32::new(0);

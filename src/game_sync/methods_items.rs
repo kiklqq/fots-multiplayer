@@ -5,8 +5,8 @@
 //! Every Unity/Proto invocation goes strictly through `il2cpp_runtime_invoke`.
 
 use crate::avatar::is_unity_object_alive;
-use crate::game_sync::methods::{CachedMethod, TYPE_SYSTEM_STRING};
 use crate::game_sync::RawGuid;
+use crate::game_sync::methods::{CachedMethod, TYPE_SYSTEM_STRING};
 use crate::plugin::log_warn_host;
 use crate::protocol::PersistentGuid;
 use core::ffi::c_void;
@@ -17,7 +17,7 @@ use fots_modloader_il2cpp::{
 use fots_modloader_sdk::generated::{offsets, rvas, types};
 pub(crate) use fots_modloader_sdk::il2cpp::invoke::CachedRvaMethod;
 use fots_modloader_sdk::il2cpp::{
-    resolve_class, write_value_field, Il2CppArray, Il2CppList, Il2CppString,
+    Il2CppArray, Il2CppList, Il2CppString, resolve_class, write_value_field,
 };
 use fots_modloader_sdk::unity::GameManager;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -348,6 +348,102 @@ pub(crate) static METHOD_BLEND_SHAPES_REBUILD: CachedRvaMethod = CachedRvaMethod
     "Proto.BlendShapesController::Rebuild()",
 );
 
+static METHOD_GAME_OBJECT_GET_TRANSFORM: CachedMethod = CachedMethod::new(
+    types::unity_engine::GAME_OBJECT,
+    b"get_transform\0",
+    0,
+    "UnityEngine.GameObject::get_transform",
+);
+
+/// Pure predicate for `#406`/`#412` §1: returns `true` when a `GameObject` listed in
+/// `ItemLock.objectsToShowWhenLocked/Unlocked` stayed parented directly under the worn item's
+/// root `Transform` (never re-parented onto the wearer's skeleton) AND is absent from the active
+/// `Attachment.forms` list (e.g., `Armbinder`'s 4 legacy `(unused)` ceiling padlocks).
+#[inline]
+pub fn should_hide_orphaned_lock_go(
+    go_tf: usize,
+    go_parent_tf: usize,
+    item_tf: usize,
+    active_form_tfs: &[usize],
+) -> bool {
+    go_tf != 0 && item_tf != 0 && go_parent_tf == item_tf && !active_form_tfs.contains(&go_tf)
+}
+
+/// Deactivate orphaned static `ItemLock` visual `GameObject`s (e.g., `Armbinder`'s 4 unused
+/// ceiling padlocks left inside `objectsToShowWhenLocked +0x60`) on an actively attached item
+/// while leaving all real rigged/attached forms untouched (`#406`/`#412` §1).
+///
+/// # Safety
+/// Must be called on the Unity main thread after `il2cpp_init`.
+pub unsafe fn hide_orphaned_locked_forms(item: *mut Il2CppObject) -> usize {
+    use crate::game_sync::il2cpp_ops::{
+        get_component_transform, get_transform_parent, set_game_object_active,
+    };
+    use crate::game_sync::items::{
+        OFFSET_ATTACHMENT_ACTIVE, OFFSET_ATTACHMENT_FORMS, OFFSET_ITEM_ATTACHMENT,
+        OFFSET_ITEM_LOCK_OBJECTS_WHEN_LOCKED, OFFSET_ITEM_LOCK_OBJECTS_WHEN_UNLOCKED,
+        find_item_component,
+    };
+    use fots_modloader_sdk::il2cpp::read_field;
+    unsafe {
+        if Il2CppApi::get().is_none() || !is_unity_object_alive(item) {
+            return 0;
+        }
+        let att: *mut Il2CppObject = read_field(item, OFFSET_ITEM_ATTACHMENT);
+        if att.is_null() || read_field::<u8>(att, OFFSET_ATTACHMENT_ACTIVE) == 0 {
+            return 0;
+        }
+        let Some(item_tf) = get_component_transform(item) else {
+            return 0;
+        };
+        let Some(lock_comp) = find_item_component(item, types::proto::ITEM_LOCK) else {
+            return 0;
+        };
+        let forms_ptr: *mut Il2CppObject = read_field(att, OFFSET_ATTACHMENT_FORMS);
+        let mut active_form_tfs: Vec<usize> = Vec::new();
+        if let Some(forms) = Il2CppList::<*mut Il2CppObject>::from_raw(forms_ptr) {
+            for &tf in forms.as_slice() {
+                if !tf.is_null() {
+                    active_form_tfs.push(tf as usize);
+                }
+            }
+        }
+        let mut hidden = 0usize;
+        for list_off in [
+            OFFSET_ITEM_LOCK_OBJECTS_WHEN_LOCKED,
+            OFFSET_ITEM_LOCK_OBJECTS_WHEN_UNLOCKED,
+        ] {
+            let list_ptr: *mut Il2CppObject = read_field(lock_comp, list_off);
+            let Some(gos) = Il2CppList::<*mut Il2CppObject>::from_raw(list_ptr) else {
+                continue;
+            };
+            for &go in gos.as_slice() {
+                if !is_unity_object_alive(go) {
+                    continue;
+                }
+                let Ok(go_tf) = METHOD_GAME_OBJECT_GET_TRANSFORM.invoke_instance(go, &mut [])
+                else {
+                    continue;
+                };
+                if !is_unity_object_alive(go_tf) {
+                    continue;
+                }
+                let parent_tf = get_transform_parent(go_tf).map_or(0, |p| p as usize);
+                if should_hide_orphaned_lock_go(
+                    go_tf as usize,
+                    parent_tf,
+                    item_tf as usize,
+                    &active_form_tfs,
+                ) && set_game_object_active(go, false).is_ok()
+                {
+                    hidden += 1;
+                }
+            }
+        }
+        hidden
+    }
+}
+
 /// Pure purge predicate for `cleanup_detached_character_attachments` (`#530`/`#531`):
 /// - Inactive attachments (`!att_active`) are always stale and purged.
 /// - Active item-less virtual attachments (`att_active && att_item_is_null` — e.g. `SetAttitude`,
@@ -378,18 +474,20 @@ pub fn should_purge_character_attachment(
 /// # Safety
 /// Must be called on the Unity main thread with a live `Proto.Character`.
 pub(crate) unsafe fn rebuild_character_postures_after_detach(character: *mut Il2CppObject) {
-    let _ = METHOD_ITEM_RESET_POSTURES.invoke_instance(character, &mut []);
-    let _ = METHOD_ITEM_RECALCULATE_POSTURES.invoke_instance(character, &mut []);
-    if crate::avatar::is_protected_avatar_ptr(character) {
-        let local_anim = crate::game_sync::il2cpp_ops::read_local_character()
-            .filter(|&lc| is_unity_object_alive(lc))
-            .map_or(core::ptr::null_mut(), |lc| {
-                fots_modloader_sdk::il2cpp::read_field::<*mut Il2CppObject>(
-                    lc,
-                    offsets::proto::character::instance::ANIMATOR,
-                )
-            });
-        crate::avatar::pose::assert_clone_animated_base_layers(character, local_anim);
+    unsafe {
+        let _ = METHOD_ITEM_RESET_POSTURES.invoke_instance(character, &mut []);
+        let _ = METHOD_ITEM_RECALCULATE_POSTURES.invoke_instance(character, &mut []);
+        if crate::avatar::is_protected_avatar_ptr(character) {
+            let local_anim = crate::game_sync::il2cpp_ops::read_local_character()
+                .filter(|&lc| is_unity_object_alive(lc))
+                .map_or(core::ptr::null_mut(), |lc| {
+                    fots_modloader_sdk::il2cpp::read_field::<*mut Il2CppObject>(
+                        lc,
+                        offsets::proto::character::instance::ANIMATOR,
+                    )
+                });
+            crate::avatar::pose::assert_clone_animated_base_layers(character, local_anim);
+        }
     }
 }
 
@@ -402,20 +500,24 @@ pub unsafe fn stamp_canonical_guid(
     persistent: *mut Il2CppObject,
     guid: PersistentGuid,
 ) -> Result<(), String> {
-    if !is_unity_object_alive(persistent) || guid.is_empty() {
-        return Err("stamp_canonical_guid requires live persistent and non-empty guid".to_string());
+    unsafe {
+        if !is_unity_object_alive(persistent) || guid.is_empty() {
+            return Err(
+                "stamp_canonical_guid requires live persistent and non-empty guid".to_string(),
+            );
+        }
+        let mut raw = RawGuid { bytes: guid.0 };
+        let mut params: [*mut c_void; 1] = [(&mut raw as *mut RawGuid).cast::<c_void>()];
+        if let Err(err) = METHOD_PERSISTENT_SET_GUID.invoke_instance(persistent, &mut params) {
+            log_warn_host("mp-items", format!("Persistent::SetGuid failed: {err}"));
+        }
+        write_value_field(
+            persistent,
+            offsets::proto::persistent::instance::CACHED_GUID,
+            raw,
+        );
+        Ok(())
     }
-    let mut raw = RawGuid { bytes: guid.0 };
-    let mut params: [*mut c_void; 1] = [(&mut raw as *mut RawGuid).cast::<c_void>()];
-    if let Err(err) = METHOD_PERSISTENT_SET_GUID.invoke_instance(persistent, &mut params) {
-        log_warn_host("mp-items", format!("Persistent::SetGuid failed: {err}"));
-    }
-    write_value_field(
-        persistent,
-        offsets::proto::persistent::instance::CACHED_GUID,
-        raw,
-    );
-    Ok(())
 }
 
 /// Read `UnityEngine.GameObject.get_scene().handle` (`0` for prefab assets not in any scene,
@@ -424,7 +526,7 @@ pub unsafe fn stamp_canonical_guid(
 /// # Safety
 /// Must be called on the Unity main thread with a live `UnityEngine.GameObject`.
 pub unsafe fn game_object_scene_handle(go: *mut Il2CppObject) -> i32 {
-    fots_modloader_sdk::unity::GameObject::scene_handle(go)
+    unsafe { fots_modloader_sdk::unity::GameObject::scene_handle(go) }
 }
 
 /// O(1) lookup of a persistent `Proto.Actor` / `Proto.Item` / `Proto.Tether` by `PersistentGuid`
@@ -433,20 +535,22 @@ pub unsafe fn game_object_scene_handle(go: *mut Il2CppObject) -> i32 {
 /// # Safety
 /// Must be called on the Unity main thread after `il2cpp_init`.
 pub unsafe fn lookup_actor_by_guid(guid: PersistentGuid) -> Option<*mut Il2CppObject> {
-    if guid.is_empty() || Il2CppApi::get().is_none() {
-        return None;
+    unsafe {
+        if guid.is_empty() || Il2CppApi::get().is_none() {
+            return None;
+        }
+        let gm = GameManager::instance().ok()??;
+        let gm_ptr = gm.as_ptr();
+        if !is_unity_object_alive(gm_ptr) {
+            return None;
+        }
+        let mut raw = RawGuid { bytes: guid.0 };
+        let mut params: [*mut c_void; 1] = [(&mut raw as *mut RawGuid).cast::<c_void>()];
+        let actor = METHOD_GAME_MANAGER_GET_ACTOR
+            .invoke_instance(gm_ptr, &mut params)
+            .ok()?;
+        is_unity_object_alive(actor).then_some(actor)
     }
-    let gm = GameManager::instance().ok()??;
-    let gm_ptr = gm.as_ptr();
-    if !is_unity_object_alive(gm_ptr) {
-        return None;
-    }
-    let mut raw = RawGuid { bytes: guid.0 };
-    let mut params: [*mut c_void; 1] = [(&mut raw as *mut RawGuid).cast::<c_void>()];
-    let actor = METHOD_GAME_MANAGER_GET_ACTOR
-        .invoke_instance(gm_ptr, &mut params)
-        .ok()?;
-    is_unity_object_alive(actor).then_some(actor)
 }
 
 /// Generate a fresh non-zero `PersistentGuid` (used only when a dynamically spawned object has an
@@ -474,19 +578,25 @@ pub fn generate_runtime_guid() -> PersistentGuid {
 /// # Safety
 /// Must be called on the Unity main thread after `il2cpp_init`.
 pub unsafe fn build_managed_string_array(items: &[String]) -> Option<*mut Il2CppObject> {
-    let api = Il2CppApi::get()?;
-    let str_cls = resolve_class(TYPE_SYSTEM_STRING).ok()?;
-    let arr = (api.il2cpp_array_new)(str_cls, items.len());
-    if arr.is_null() {
-        return None;
-    }
-    let data = (arr as *mut u8).add(size_of::<Il2CppArrayHeader>()) as *mut *mut c_void;
-    for (idx, text) in items.iter().enumerate() {
-        if let Ok(managed) = Il2CppString::new(text) {
-            (api.il2cpp_gc_wbarrier_set_field)(arr, data.add(idx), managed.as_ptr() as *mut c_void);
+    unsafe {
+        let api = Il2CppApi::get()?;
+        let str_cls = resolve_class(TYPE_SYSTEM_STRING).ok()?;
+        let arr = (api.il2cpp_array_new)(str_cls, items.len());
+        if arr.is_null() {
+            return None;
         }
+        let data = (arr as *mut u8).add(size_of::<Il2CppArrayHeader>()) as *mut *mut c_void;
+        for (idx, text) in items.iter().enumerate() {
+            if let Ok(managed) = Il2CppString::new(text) {
+                (api.il2cpp_gc_wbarrier_set_field)(
+                    arr,
+                    data.add(idx),
+                    managed.as_ptr() as *mut c_void,
+                );
+            }
+        }
+        Some(arr)
     }
-    Some(arr)
 }
 
 /// Safely decode a managed `string[]` or `List<string>` argument passed to `Item::SetOwner`.
@@ -494,39 +604,41 @@ pub unsafe fn build_managed_string_array(items: &[String]) -> Option<*mut Il2Cpp
 /// # Safety
 /// `obj` must be null or a valid managed `string[]` / `List<string>` pointer.
 pub unsafe fn read_managed_strings_arg(obj: *mut Il2CppObject) -> Vec<String> {
-    if obj.is_null() {
-        return Vec::new();
-    }
-    let is_list = Il2CppApi::get().is_some_and(|api| {
-        let cls = (api.il2cpp_object_get_class)(obj as *const Il2CppObject);
-        if cls.is_null() {
-            return false;
+    unsafe {
+        if obj.is_null() {
+            return Vec::new();
         }
-        let name = (api.il2cpp_class_get_name)(cls);
-        !name.is_null()
-            && core::ffi::CStr::from_ptr(name)
-                .to_string_lossy()
-                .starts_with("List")
-    });
+        let is_list = Il2CppApi::get().is_some_and(|api| {
+            let cls = (api.il2cpp_object_get_class)(obj as *const Il2CppObject);
+            if cls.is_null() {
+                return false;
+            }
+            let name = (api.il2cpp_class_get_name)(cls);
+            !name.is_null()
+                && core::ffi::CStr::from_ptr(name)
+                    .to_string_lossy()
+                    .starts_with("List")
+        });
 
-    if is_list {
-        if let Some(list) = Il2CppList::<*mut RawIl2CppString>::from_raw(obj) {
-            return list
-                .as_slice()
+        if is_list {
+            if let Some(list) = Il2CppList::<*mut RawIl2CppString>::from_raw(obj) {
+                return list
+                    .as_slice()
+                    .iter()
+                    .filter_map(|&s| Il2CppString::from_raw(s).map(|m| m.to_rust_string()))
+                    .collect();
+            }
+            return Vec::new();
+        }
+
+        if let Some(arr) = Il2CppArray::<*mut RawIl2CppString>::from_raw(obj) {
+            let len = arr.len().min(64);
+            let slice = core::slice::from_raw_parts(arr.data_ptr(), len);
+            return slice
                 .iter()
                 .filter_map(|&s| Il2CppString::from_raw(s).map(|m| m.to_rust_string()))
                 .collect();
         }
-        return Vec::new();
+        Vec::new()
     }
-
-    if let Some(arr) = Il2CppArray::<*mut RawIl2CppString>::from_raw(obj) {
-        let len = arr.len().min(64);
-        let slice = core::slice::from_raw_parts(arr.data_ptr(), len);
-        return slice
-            .iter()
-            .filter_map(|&s| Il2CppString::from_raw(s).map(|m| m.to_rust_string()))
-            .collect();
-    }
-    Vec::new()
 }

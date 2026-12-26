@@ -1,25 +1,25 @@
 //! UDP Client (`renet2`) event loop, inbound packet handler, and outbound command sender.
 
 use crate::protocol::{
-    decode_packet, encode_packet, Channel, CharacterAppearance, Packet, SnapshotAssembler,
-    HOST_PEER_ID, PROTOCOL_VERSION,
+    Channel, CharacterAppearance, HOST_PEER_ID, PROTOCOL_VERSION, Packet, SnapshotAssembler,
+    decode_packet, encode_packet,
 };
 use crate::transport::client_commands::handle_client_command;
 use crate::transport::relay_socket::{
-    virtual_peer_addr, RelayControlEvent, RelaySocketConfig, RelaySocketHandle, RelayUdpSocket,
+    RelayControlEvent, RelaySocketConfig, RelaySocketHandle, RelayUdpSocket, virtual_peer_addr,
 };
 use crate::transport::{
-    allocate_client_id, build_connection_config, generate_client_connect_token, unix_now,
-    Ch0SequenceFilter, GameToNet, NetToGame, ReadyBindInfo, RelayClientStartParams,
-    NET_TICK_PERIOD, STATS_INTERVAL,
+    Ch0SequenceFilter, GameToNet, NET_TICK_PERIOD, NetToGame, ReadyBindInfo,
+    RelayClientStartParams, STATS_INTERVAL, allocate_client_id, build_connection_config,
+    generate_client_connect_token, unix_now,
 };
 use crate::ui_state::{NetMode, PacketCounters};
 use crossbeam_channel::{Receiver, Sender};
 use renet2::RenetClient;
 use renet2_netcode::{ClientAuthentication, NativeSocket, NetcodeClientTransport};
 use std::net::{IpAddr, Ipv4Addr, SocketAddr, UdpSocket};
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread;
 use std::time::Instant;
 
@@ -266,16 +266,15 @@ fn run_client_loop(
                     departed_host_peer_id,
                     host_ready,
                 } = ev
+                    && new_host_epoch > st.host_epoch
                 {
-                    if new_host_epoch > st.host_epoch {
-                        migration_signaled = true;
-                        let _ = from_net_tx.send(NetToGame::RelayHostMigrate {
-                            new_host_peer_id: u32::from(new_host_peer_id),
-                            new_host_epoch,
-                            departed_host_peer_id: u32::from(departed_host_peer_id),
-                            host_ready,
-                        });
-                    }
+                    migration_signaled = true;
+                    let _ = from_net_tx.send(NetToGame::RelayHostMigrate {
+                        new_host_peer_id: u32::from(new_host_peer_id),
+                        new_host_epoch,
+                        departed_host_peer_id: u32::from(departed_host_peer_id),
+                        host_ready,
+                    });
                 }
             }
         }
@@ -314,11 +313,11 @@ fn run_client_loop(
             while let Some(bytes) = client.receive_message(ch as u8) {
                 st.counters.rx_packets = st.counters.rx_packets.saturating_add(1);
                 st.counters.rx_bytes = st.counters.rx_bytes.saturating_add(bytes.len() as u64);
-                if let Ok(pkt) = decode_packet(&bytes) {
-                    if handle_client_packet(pkt, &mut st, &from_net_tx) {
-                        host_closed = true;
-                        break;
-                    }
+                if let Ok(pkt) = decode_packet(&bytes)
+                    && handle_client_packet(pkt, &mut st, &from_net_tx)
+                {
+                    host_closed = true;
+                    break;
                 }
             }
             if host_closed {

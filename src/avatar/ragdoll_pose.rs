@@ -11,14 +11,14 @@
 
 use crate::avatar::puppet::read_character_ragdoll;
 use crate::protocol::{
-    pack_smallest_three_quat, unpack_smallest_three_quat, NetQuat, NetVec3, PeerId,
-    PlayerRagdollPoseData, RAGDOLL_CHILD_BONE_COUNT,
+    NetQuat, NetVec3, PeerId, PlayerRagdollPoseData, RAGDOLL_CHILD_BONE_COUNT,
+    pack_smallest_three_quat, unpack_smallest_three_quat,
 };
 use crate::suppress::{SuppressCategory, SuppressGuard};
 use fots_modloader_il2cpp::{Il2CppApi, Il2CppObject, MethodInfo, Quaternion};
 use fots_modloader_sdk::generated::{offsets, types};
-use fots_modloader_sdk::il2cpp::{read_field, CachedMethod, CachedRvaMethod};
-use fots_modloader_sdk::unity::{is_unity_object_alive, Behaviour, Transform};
+use fots_modloader_sdk::il2cpp::{CachedMethod, CachedRvaMethod, read_field};
+use fots_modloader_sdk::unity::{Behaviour, Transform, is_unity_object_alive};
 
 /// Verified non-ICF RVAs for humanoid bone lookup and local rotation read/write (`dump.cs`).
 pub const RVA_ANIMATOR_GET_BONE_TRANSFORM: usize = 0x2AD8BF0;
@@ -109,16 +109,18 @@ static METHOD_BEHAVIOUR_GET_ENABLED: CachedMethod = CachedMethod::new(
 );
 
 unsafe fn get_behaviour_enabled(behaviour: *mut Il2CppObject) -> bool {
-    if !is_unity_object_alive(behaviour) {
-        return false;
+    unsafe {
+        if !is_unity_object_alive(behaviour) {
+            return false;
+        }
+        let Ok(boxed) = METHOD_BEHAVIOUR_GET_ENABLED.call0(behaviour) else {
+            return false;
+        };
+        if boxed.is_null() {
+            return false;
+        }
+        read_field::<u8>(boxed, core::mem::size_of::<Il2CppObject>()) != 0
     }
-    let Ok(boxed) = METHOD_BEHAVIOUR_GET_ENABLED.call0(behaviour) else {
-        return false;
-    };
-    if boxed.is_null() {
-        return false;
-    }
-    read_field::<u8>(boxed, core::mem::size_of::<Il2CppObject>()) != 0
 }
 
 /// Disable `clone_char`'s FinalIK components while 17-bone ragdoll playback owns the skeleton
@@ -130,52 +132,55 @@ unsafe fn set_clone_final_ik_disabled_for_ragdoll(
     state: &mut RemoteRagdollPoseState,
     disable: bool,
 ) {
-    if !is_unity_object_alive(clone_char) || (!local_char.is_null() && clone_char == local_char) {
-        return;
-    }
-    if disable {
-        if state.ik_disabled_for_ragdoll {
+    unsafe {
+        if !is_unity_object_alive(clone_char) || (!local_char.is_null() && clone_char == local_char)
+        {
             return;
         }
-        for (i, &off) in FINAL_IK_OFFSETS.iter().enumerate() {
-            let clone_ik: *mut Il2CppObject = read_field(clone_char, off);
-            if !is_unity_object_alive(clone_ik) {
-                state.saved_ik_enabled[i] = false;
-                continue;
+        if disable {
+            if state.ik_disabled_for_ragdoll {
+                return;
             }
-            if is_unity_object_alive(local_char) {
-                let local_ik: *mut Il2CppObject = read_field(local_char, off);
-                if clone_ik == local_ik {
+            for (i, &off) in FINAL_IK_OFFSETS.iter().enumerate() {
+                let clone_ik: *mut Il2CppObject = read_field(clone_char, off);
+                if !is_unity_object_alive(clone_ik) {
                     state.saved_ik_enabled[i] = false;
                     continue;
                 }
-            }
-            let was_enabled = get_behaviour_enabled(clone_ik);
-            state.saved_ik_enabled[i] = was_enabled;
-            if was_enabled {
-                let _ = Behaviour::set_enabled(clone_ik, false);
-            }
-        }
-        state.ik_disabled_for_ragdoll = true;
-    } else if state.ik_disabled_for_ragdoll {
-        for (i, &off) in FINAL_IK_OFFSETS.iter().enumerate() {
-            if !state.saved_ik_enabled[i] {
-                continue;
-            }
-            let clone_ik: *mut Il2CppObject = read_field(clone_char, off);
-            if !is_unity_object_alive(clone_ik) {
-                continue;
-            }
-            if is_unity_object_alive(local_char) {
-                let local_ik: *mut Il2CppObject = read_field(local_char, off);
-                if clone_ik == local_ik {
-                    continue;
+                if is_unity_object_alive(local_char) {
+                    let local_ik: *mut Il2CppObject = read_field(local_char, off);
+                    if clone_ik == local_ik {
+                        state.saved_ik_enabled[i] = false;
+                        continue;
+                    }
+                }
+                let was_enabled = get_behaviour_enabled(clone_ik);
+                state.saved_ik_enabled[i] = was_enabled;
+                if was_enabled {
+                    let _ = Behaviour::set_enabled(clone_ik, false);
                 }
             }
-            let _ = Behaviour::set_enabled(clone_ik, true);
+            state.ik_disabled_for_ragdoll = true;
+        } else if state.ik_disabled_for_ragdoll {
+            for (i, &off) in FINAL_IK_OFFSETS.iter().enumerate() {
+                if !state.saved_ik_enabled[i] {
+                    continue;
+                }
+                let clone_ik: *mut Il2CppObject = read_field(clone_char, off);
+                if !is_unity_object_alive(clone_ik) {
+                    continue;
+                }
+                if is_unity_object_alive(local_char) {
+                    let local_ik: *mut Il2CppObject = read_field(local_char, off);
+                    if clone_ik == local_ik {
+                        continue;
+                    }
+                }
+                let _ = Behaviour::set_enabled(clone_ik, true);
+            }
+            state.saved_ik_enabled = [false; 5];
+            state.ik_disabled_for_ragdoll = false;
         }
-        state.saved_ik_enabled = [false; 5];
-        state.ik_disabled_for_ragdoll = false;
     }
 }
 
@@ -184,15 +189,17 @@ unsafe fn set_clone_final_ik_disabled_for_ragdoll(
 /// # Safety
 /// Unity main thread only.
 unsafe fn get_transform_local_rotation(transform: *mut Il2CppObject) -> Option<Quaternion> {
-    if !is_unity_object_alive(transform) {
-        return None;
+    unsafe {
+        if !is_unity_object_alive(transform) {
+            return None;
+        }
+        let api = Il2CppApi::get()?;
+        type FnGetLocalRotation =
+            unsafe extern "C" fn(*mut Il2CppObject, *const MethodInfo) -> Quaternion;
+        let func: FnGetLocalRotation =
+            core::mem::transmute(api.rva_ptr(RVA_TRANSFORM_GET_LOCAL_ROTATION));
+        Some(func(transform, core::ptr::null()))
     }
-    let api = Il2CppApi::get()?;
-    type FnGetLocalRotation =
-        unsafe extern "C" fn(*mut Il2CppObject, *const MethodInfo) -> Quaternion;
-    let func: FnGetLocalRotation =
-        core::mem::transmute(api.rva_ptr(RVA_TRANSFORM_GET_LOCAL_ROTATION));
-    Some(func(transform, core::ptr::null()))
 }
 
 /// Write `UnityEngine.Transform::set_localRotation(Quaternion)` (`0x2B35710`) via `il2cpp_runtime_invoke`.
@@ -203,8 +210,10 @@ unsafe fn set_transform_local_rotation(
     transform: *mut Il2CppObject,
     mut rot: Quaternion,
 ) -> Result<(), String> {
-    let _ = METHOD_TRANSFORM_SET_LOCAL_ROTATION.call1(transform, &mut rot)?;
-    Ok(())
+    unsafe {
+        let _ = METHOD_TRANSFORM_SET_LOCAL_ROTATION.call1(transform, &mut rot)?;
+        Ok(())
+    }
 }
 
 /// Cached `Transform*` addresses (stored as `usize` for `Send + Sync` in `GlobalState`,
@@ -243,37 +252,41 @@ impl HumanoidBoneCache {
     /// # Safety
     /// Must be called on the Unity main thread with a live `UnityEngine.Animator`.
     pub unsafe fn ensure_resolved(&mut self, animator: *mut Il2CppObject) -> bool {
-        if !is_unity_object_alive(animator) {
+        unsafe {
+            if !is_unity_object_alive(animator) {
+                self.clear();
+                return false;
+            }
+            let anim_addr = animator as usize;
+            if self.animator_ptr == anim_addr
+                && is_unity_object_alive(self.hips as *mut Il2CppObject)
+            {
+                return true;
+            }
+
             self.clear();
-            return false;
-        }
-        let anim_addr = animator as usize;
-        if self.animator_ptr == anim_addr && is_unity_object_alive(self.hips as *mut Il2CppObject) {
-            return true;
-        }
-
-        self.clear();
-        let mut hips_id = BONE_HIPS;
-        let hips = METHOD_ANIMATOR_GET_BONE_TRANSFORM
-            .call1(animator, &mut hips_id)
-            .ok()
-            .filter(|&t| is_unity_object_alive(t))
-            .unwrap_or(core::ptr::null_mut());
-        if hips.is_null() {
-            return false;
-        }
-
-        self.animator_ptr = anim_addr;
-        self.hips = hips as usize;
-        for (i, &bone_id) in RAGDOLL_CHILD_BONES.iter().enumerate() {
-            let mut id = bone_id;
-            self.children[i] = METHOD_ANIMATOR_GET_BONE_TRANSFORM
-                .call1(animator, &mut id)
+            let mut hips_id = BONE_HIPS;
+            let hips = METHOD_ANIMATOR_GET_BONE_TRANSFORM
+                .call1(animator, &mut hips_id)
                 .ok()
                 .filter(|&t| is_unity_object_alive(t))
-                .map_or(0, |t| t as usize);
+                .unwrap_or(core::ptr::null_mut());
+            if hips.is_null() {
+                return false;
+            }
+
+            self.animator_ptr = anim_addr;
+            self.hips = hips as usize;
+            for (i, &bone_id) in RAGDOLL_CHILD_BONES.iter().enumerate() {
+                let mut id = bone_id;
+                self.children[i] = METHOD_ANIMATOR_GET_BONE_TRANSFORM
+                    .call1(animator, &mut id)
+                    .ok()
+                    .filter(|&t| is_unity_object_alive(t))
+                    .map_or(0, |t| t as usize);
+            }
+            true
         }
-        true
     }
 }
 
@@ -306,10 +319,12 @@ pub fn resolve_ragdoll_hips_pos(
     alpha: f32,
     carry_anchor_override: Option<NetVec3>,
 ) -> NetVec3 {
-    if let Some(anchor) = carry_anchor_override {
-        if anchor.x.is_finite() && anchor.y.is_finite() && anchor.z.is_finite() {
-            return anchor;
-        }
+    if let Some(anchor) = carry_anchor_override
+        && anchor.x.is_finite()
+        && anchor.y.is_finite()
+        && anchor.z.is_finite()
+    {
+        return anchor;
     }
     match current_hips_pos {
         Some(cur) => NetVec3::new(
@@ -379,61 +394,64 @@ pub unsafe fn sample_local_ragdoll_pose(
     peer_id: PeerId,
     seq: u16,
 ) -> Option<PlayerRagdollPoseData> {
-    if !is_unity_object_alive(local_char) {
-        return None;
-    }
-    let animator: *mut Il2CppObject =
-        read_field(local_char, offsets::proto::character::instance::ANIMATOR);
-    if !is_unity_object_alive(animator) {
-        return None;
-    }
+    unsafe {
+        if !is_unity_object_alive(local_char) {
+            return None;
+        }
+        let animator: *mut Il2CppObject =
+            read_field(local_char, offsets::proto::character::instance::ANIMATOR);
+        if !is_unity_object_alive(animator) {
+            return None;
+        }
 
-    let rc = read_character_ragdoll(local_char);
-    let rc_hip_tf = if !rc.is_null() {
-        let hip: *mut Il2CppObject = read_field(rc, OFFSET_RAGDOLL_CONTROLLER_HIP);
-        if is_unity_object_alive(hip) {
-            Some(hip)
+        let rc = read_character_ragdoll(local_char);
+        let rc_hip_tf = if !rc.is_null() {
+            let hip: *mut Il2CppObject = read_field(rc, OFFSET_RAGDOLL_CONTROLLER_HIP);
+            if is_unity_object_alive(hip) {
+                Some(hip)
+            } else {
+                None
+            }
         } else {
             None
-        }
-    } else {
-        None
-    };
+        };
 
-    let mut hips_id = BONE_HIPS;
-    let hips_tf = METHOD_ANIMATOR_GET_BONE_TRANSFORM
-        .call1(animator, &mut hips_id)
-        .ok()
-        .filter(|&t| is_unity_object_alive(t))?;
-    let hips_pos = NetVec3::from(
-        rc_hip_tf
-            .and_then(|t| Transform::position(t))
-            .or_else(|| Transform::position(hips_tf))?,
-    );
-    let hips_rot = NetQuat::from(
-        Transform::rotation(hips_tf).or_else(|| rc_hip_tf.and_then(|t| Transform::rotation(t)))?,
-    )
-    .normalized();
-
-    let mut bone_rots = [[0i16; 3]; RAGDOLL_CHILD_BONE_COUNT];
-    for (i, &bone_id) in RAGDOLL_CHILD_BONES.iter().enumerate() {
-        let mut id = bone_id;
-        let q = METHOD_ANIMATOR_GET_BONE_TRANSFORM
-            .call1(animator, &mut id)
+        let mut hips_id = BONE_HIPS;
+        let hips_tf = METHOD_ANIMATOR_GET_BONE_TRANSFORM
+            .call1(animator, &mut hips_id)
             .ok()
-            .and_then(|tf| get_transform_local_rotation(tf))
-            .map(|r| NetQuat::from(r).normalized())
-            .unwrap_or(NetQuat::IDENTITY);
-        bone_rots[i] = pack_smallest_three_quat(q);
-    }
+            .filter(|&t| is_unity_object_alive(t))?;
+        let hips_pos = NetVec3::from(
+            rc_hip_tf
+                .and_then(|t| Transform::position(t))
+                .or_else(|| Transform::position(hips_tf))?,
+        );
+        let hips_rot = NetQuat::from(
+            Transform::rotation(hips_tf)
+                .or_else(|| rc_hip_tf.and_then(|t| Transform::rotation(t)))?,
+        )
+        .normalized();
 
-    Some(PlayerRagdollPoseData {
-        peer_id,
-        seq,
-        hips_pos,
-        hips_rot,
-        bone_rots,
-    })
+        let mut bone_rots = [[0i16; 3]; RAGDOLL_CHILD_BONE_COUNT];
+        for (i, &bone_id) in RAGDOLL_CHILD_BONES.iter().enumerate() {
+            let mut id = bone_id;
+            let q = METHOD_ANIMATOR_GET_BONE_TRANSFORM
+                .call1(animator, &mut id)
+                .ok()
+                .and_then(|tf| get_transform_local_rotation(tf))
+                .map(|r| NetQuat::from(r).normalized())
+                .unwrap_or(NetQuat::IDENTITY);
+            bone_rots[i] = pack_smallest_three_quat(q);
+        }
+
+        Some(PlayerRagdollPoseData {
+            peer_id,
+            seq,
+            hips_pos,
+            hips_rot,
+            bone_rots,
+        })
+    }
 }
 
 /// Apply the latest replicated 16-bone ragdoll pose onto `clone_char` while `control_mode != 0`,
@@ -453,75 +471,78 @@ pub(crate) unsafe fn step_remote_ragdoll_pose(
     state: &mut RemoteRagdollPoseState,
     dt_secs: f32,
 ) -> bool {
-    if !is_unity_object_alive(clone_char) {
-        return false;
-    }
-    let clone_anim: *mut Il2CppObject =
-        read_field(clone_char, offsets::proto::character::instance::ANIMATOR);
-    if !is_unity_object_alive(clone_anim) || (!local_anim.is_null() && clone_anim == local_anim) {
-        return false;
-    }
-
-    if control_mode == 0 {
-        if state.animator_disabled_for_ragdoll {
-            let _ = Behaviour::set_enabled(clone_anim, true);
-            state.animator_disabled_for_ragdoll = false;
+    unsafe {
+        if !is_unity_object_alive(clone_char) {
+            return false;
         }
-        set_clone_final_ik_disabled_for_ragdoll(clone_char, local_char, state, false);
-        state.reset_pose_tracking();
-        return false;
-    }
+        let clone_anim: *mut Il2CppObject =
+            read_field(clone_char, offsets::proto::character::instance::ANIMATOR);
+        if !is_unity_object_alive(clone_anim) || (!local_anim.is_null() && clone_anim == local_anim)
+        {
+            return false;
+        }
 
-    let Some(target) = state.target_pose else {
-        return false;
-    };
+        if control_mode == 0 {
+            if state.animator_disabled_for_ragdoll {
+                let _ = Behaviour::set_enabled(clone_anim, true);
+                state.animator_disabled_for_ragdoll = false;
+            }
+            set_clone_final_ik_disabled_for_ragdoll(clone_char, local_char, state, false);
+            state.reset_pose_tracking();
+            return false;
+        }
 
-    if !state.bones.ensure_resolved(clone_anim) {
-        return false;
-    }
-
-    if !state.animator_disabled_for_ragdoll {
-        let _ = Behaviour::set_enabled(clone_anim, false);
-        state.animator_disabled_for_ragdoll = true;
-    }
-    set_clone_final_ik_disabled_for_ragdoll(clone_char, local_char, state, true);
-
-    let dt = dt_secs.clamp(0.0, 0.25);
-    let alpha = 1.0 - (-RAGDOLL_BONE_SMOOTH_HZ * dt).exp();
-
-    let next_hips_pos = resolve_ragdoll_hips_pos(
-        target.hips_pos,
-        state.current_hips_pos,
-        alpha,
-        state.carry_anchor_override,
-    );
-    let next_hips_rot = match state.current_hips_rot {
-        Some(cur) => slerp_unit_quat(cur, target.hips_rot, alpha),
-        None => target.hips_rot.normalized(),
-    };
-    state.current_hips_pos = Some(next_hips_pos);
-    state.current_hips_rot = Some(next_hips_rot);
-
-    let _guard = SuppressGuard::enter(SuppressCategory::Transforms);
-    let hips_tf = state.bones.hips as *mut Il2CppObject;
-    if is_unity_object_alive(hips_tf) {
-        let _ = Transform::set_position(hips_tf, next_hips_pos.into());
-        let _ = Transform::set_rotation(hips_tf, next_hips_rot.into());
-    }
-
-    for i in 0..RAGDOLL_CHILD_BONE_COUNT {
-        let target_q = unpack_smallest_three_quat(target.bone_rots[i]);
-        let next_q = if state.child_rots_initialized {
-            slerp_unit_quat(state.current_child_rots[i], target_q, alpha)
-        } else {
-            target_q
+        let Some(target) = state.target_pose else {
+            return false;
         };
-        state.current_child_rots[i] = next_q;
-        let bone_tf = state.bones.children[i] as *mut Il2CppObject;
-        if is_unity_object_alive(bone_tf) {
-            let _ = set_transform_local_rotation(bone_tf, next_q.into());
+
+        if !state.bones.ensure_resolved(clone_anim) {
+            return false;
         }
+
+        if !state.animator_disabled_for_ragdoll {
+            let _ = Behaviour::set_enabled(clone_anim, false);
+            state.animator_disabled_for_ragdoll = true;
+        }
+        set_clone_final_ik_disabled_for_ragdoll(clone_char, local_char, state, true);
+
+        let dt = dt_secs.clamp(0.0, 0.25);
+        let alpha = 1.0 - (-RAGDOLL_BONE_SMOOTH_HZ * dt).exp();
+
+        let next_hips_pos = resolve_ragdoll_hips_pos(
+            target.hips_pos,
+            state.current_hips_pos,
+            alpha,
+            state.carry_anchor_override,
+        );
+        let next_hips_rot = match state.current_hips_rot {
+            Some(cur) => slerp_unit_quat(cur, target.hips_rot, alpha),
+            None => target.hips_rot.normalized(),
+        };
+        state.current_hips_pos = Some(next_hips_pos);
+        state.current_hips_rot = Some(next_hips_rot);
+
+        let _guard = SuppressGuard::enter(SuppressCategory::Transforms);
+        let hips_tf = state.bones.hips as *mut Il2CppObject;
+        if is_unity_object_alive(hips_tf) {
+            let _ = Transform::set_position(hips_tf, next_hips_pos.into());
+            let _ = Transform::set_rotation(hips_tf, next_hips_rot.into());
+        }
+
+        for i in 0..RAGDOLL_CHILD_BONE_COUNT {
+            let target_q = unpack_smallest_three_quat(target.bone_rots[i]);
+            let next_q = if state.child_rots_initialized {
+                slerp_unit_quat(state.current_child_rots[i], target_q, alpha)
+            } else {
+                target_q
+            };
+            state.current_child_rots[i] = next_q;
+            let bone_tf = state.bones.children[i] as *mut Il2CppObject;
+            if is_unity_object_alive(bone_tf) {
+                let _ = set_transform_local_rotation(bone_tf, next_q.into());
+            }
+        }
+        state.child_rots_initialized = true;
+        true
     }
-    state.child_rots_initialized = true;
-    true
 }

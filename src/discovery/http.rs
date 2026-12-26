@@ -5,11 +5,11 @@ use crate::discovery::types::{
     CreateRoomReq, CreateRoomResp, HealthResponse, HeartbeatReq, HeartbeatResp, HostReadyReq,
     JoinRoomReq, JoinRoomResp, LeaveRoomReq, RoomListResponse,
 };
-use serde::de::DeserializeOwned;
 use serde::Serialize;
+use serde::de::DeserializeOwned;
 use std::time::{Duration, Instant};
-use ureq::tls::{RootCerts, TlsConfig, TlsProvider};
 use ureq::Agent;
+use ureq::tls::{RootCerts, TlsConfig, TlsProvider};
 
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(3);
 const GLOBAL_TIMEOUT: Duration = Duration::from_secs(6);
@@ -191,14 +191,13 @@ fn decode_json_response<T: DeserializeOwned>(
 }
 
 pub(crate) fn format_http_error(label: &str, status: u16, body: &[u8]) -> String {
-    if let Ok(val) = serde_json::from_slice::<serde_json::Value>(body) {
-        if let Some(err_str) = val
+    if let Ok(val) = serde_json::from_slice::<serde_json::Value>(body)
+        && let Some(err_str) = val
             .get("error")
             .or_else(|| val.get("message"))
             .and_then(|v| v.as_str())
-        {
-            return format!("{label} HTTP {status}: {err_str}");
-        }
+    {
+        return format!("{label} HTTP {status}: {err_str}");
     }
     let snippet = String::from_utf8_lossy(body);
     let trimmed = snippet.trim();

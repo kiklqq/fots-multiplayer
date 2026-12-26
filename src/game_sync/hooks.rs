@@ -1,20 +1,20 @@
 //! Toggleable `MinHook` / `fots-loader` `HookApi` gameplay detours for doors, elevators,
 //! avatar protection, and multiplayer nickname overrides.
 
-use crate::avatar::{is_driving_remote_animator, is_protected_avatar_ptr, NicknameOverrides};
+use crate::avatar::{NicknameOverrides, is_driving_remote_animator, is_protected_avatar_ptr};
 use crate::game_sync::doors_elevators::{
-    get_elevator_position, read_door_flags, DOOR_MOVEMENT_NONE, OFFSET_DOOR_MOVEMENT,
+    DOOR_MOVEMENT_NONE, OFFSET_DOOR_MOVEMENT, get_elevator_position, read_door_flags,
 };
-use crate::game_sync::{read_persistent_guid, LocalGameEvent};
+use crate::game_sync::{LocalGameEvent, read_persistent_guid};
 use crate::protocol::{DoorAction, ElevatorAction, NetVec3};
-use crate::suppress::{is_suppressed, SuppressCategory};
+use crate::suppress::{SuppressCategory, is_suppressed};
 use core::ffi::c_void;
 use crossbeam_channel::{Receiver, Sender};
 use fots_modloader_il2cpp::{Il2CppObject, Il2CppString as RawIl2CppString, MethodInfo};
-use fots_modloader_sdk::generated::{offsets, rvas, MethodRva};
+use fots_modloader_sdk::generated::{MethodRva, offsets, rvas};
 use fots_modloader_sdk::il2cpp::read_field;
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::OnceLock;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
 static LOCAL_EVENTS: OnceLock<(Sender<LocalGameEvent>, Receiver<LocalGameEvent>)> = OnceLock::new();
 
@@ -195,11 +195,12 @@ type FnActionManagerGetStandingMovement =
     ) -> *mut fots_modloader_il2cpp::Vector3;
 
 unsafe fn record_door_toggle(this: *mut Il2CppObject, action: DoorAction) {
-    if OUTBOUND_SYNC_ENABLED.load(Ordering::Acquire)
-        && !is_suppressed(SuppressCategory::Doors)
-        && !this.is_null()
-    {
-        if let Some(door_guid) = read_persistent_guid(this) {
+    unsafe {
+        if OUTBOUND_SYNC_ENABLED.load(Ordering::Acquire)
+            && !is_suppressed(SuppressCategory::Doors)
+            && !this.is_null()
+            && let Some(door_guid) = read_persistent_guid(this)
+        {
             let (locked, open) = read_door_flags(this);
             let _ = local_event_channel().0.send(LocalGameEvent::DoorAction {
                 door_guid,
@@ -212,21 +213,26 @@ unsafe fn record_door_toggle(this: *mut Il2CppObject, action: DoorAction) {
 }
 
 pub(crate) unsafe fn record_door_unlock(this: *mut Il2CppObject, with_sound: bool) {
-    record_door_toggle(this, DoorAction::Unlock { with_sound });
+    unsafe {
+        record_door_toggle(this, DoorAction::Unlock { with_sound });
+    }
 }
 
 pub(crate) unsafe fn record_door_lock(this: *mut Il2CppObject, with_sound: bool) {
-    record_door_toggle(this, DoorAction::Lock { with_sound });
+    unsafe {
+        record_door_toggle(this, DoorAction::Lock { with_sound });
+    }
 }
 
 pub(crate) unsafe fn record_elevator_call(this: *mut Il2CppObject, floor_index: i32, force: u8) {
-    // Ignore `force != 0` calls (used by save/scene restore `Elevator::LoadFrom`).
-    if force == 0
-        && OUTBOUND_SYNC_ENABLED.load(Ordering::Acquire)
-        && !is_suppressed(SuppressCategory::Elevators)
-        && !this.is_null()
-    {
-        if let Some(elevator_guid) = read_persistent_guid(this) {
+    unsafe {
+        // Ignore `force != 0` calls (used by save/scene restore `Elevator::LoadFrom`).
+        if force == 0
+            && OUTBOUND_SYNC_ENABLED.load(Ordering::Acquire)
+            && !is_suppressed(SuppressCategory::Elevators)
+            && !this.is_null()
+            && let Some(elevator_guid) = read_persistent_guid(this)
+        {
             let cabin_pos = get_elevator_position(this).unwrap_or(NetVec3::ZERO);
             let _ = local_event_channel()
                 .0
@@ -244,11 +250,12 @@ pub(crate) unsafe fn record_elevator_call(this: *mut Il2CppObject, floor_index: 
 }
 
 pub(crate) unsafe fn record_elevator_start_moving(this: *mut Il2CppObject) {
-    if OUTBOUND_SYNC_ENABLED.load(Ordering::Acquire)
-        && !is_suppressed(SuppressCategory::Elevators)
-        && !this.is_null()
-    {
-        if let Some(elevator_guid) = read_persistent_guid(this) {
+    unsafe {
+        if OUTBOUND_SYNC_ENABLED.load(Ordering::Acquire)
+            && !is_suppressed(SuppressCategory::Elevators)
+            && !this.is_null()
+            && let Some(elevator_guid) = read_persistent_guid(this)
+        {
             let cabin_pos = get_elevator_position(this).unwrap_or(NetVec3::ZERO);
             let cur_floor: i32 = read_field(
                 this,
@@ -271,12 +278,14 @@ unsafe extern "C-unwind" fn detour_door_unlock(
     with_sound: bool,
     method: *const MethodInfo,
 ) {
-    let orig_addr = ORIG_DOOR_UNLOCK.load(Ordering::Acquire);
-    if orig_addr != 0 {
-        let orig: FnDoorLockToggle = core::mem::transmute(orig_addr);
-        orig(this, with_sound, method);
+    unsafe {
+        let orig_addr = ORIG_DOOR_UNLOCK.load(Ordering::Acquire);
+        if orig_addr != 0 {
+            let orig: FnDoorLockToggle = core::mem::transmute(orig_addr);
+            orig(this, with_sound, method);
+        }
+        record_door_unlock(this, with_sound);
     }
-    record_door_unlock(this, with_sound);
 }
 
 unsafe extern "C-unwind" fn detour_door_lock(
@@ -284,12 +293,14 @@ unsafe extern "C-unwind" fn detour_door_lock(
     with_sound: bool,
     method: *const MethodInfo,
 ) {
-    let orig_addr = ORIG_DOOR_LOCK.load(Ordering::Acquire);
-    if orig_addr != 0 {
-        let orig: FnDoorLockToggle = core::mem::transmute(orig_addr);
-        orig(this, with_sound, method);
+    unsafe {
+        let orig_addr = ORIG_DOOR_LOCK.load(Ordering::Acquire);
+        if orig_addr != 0 {
+            let orig: FnDoorLockToggle = core::mem::transmute(orig_addr);
+            orig(this, with_sound, method);
+        }
+        record_door_lock(this, with_sound);
     }
-    record_door_lock(this, with_sound);
 }
 
 unsafe extern "C-unwind" fn detour_door_start_open(
@@ -298,19 +309,20 @@ unsafe extern "C-unwind" fn detour_door_start_open(
     force: bool,
     method: *const MethodInfo,
 ) -> bool {
-    let orig_addr = ORIG_DOOR_START_OPEN.load(Ordering::Acquire);
-    let result = if orig_addr != 0 {
-        let orig: FnDoorMove = core::mem::transmute(orig_addr);
-        orig(this, factor, force, method)
-    } else {
-        false
-    };
-    if result
-        && OUTBOUND_SYNC_ENABLED.load(Ordering::Acquire)
-        && !is_suppressed(SuppressCategory::Doors)
-        && !this.is_null()
-    {
-        if let Some(door_guid) = read_persistent_guid(this) {
+    unsafe {
+        let orig_addr = ORIG_DOOR_START_OPEN.load(Ordering::Acquire);
+        let result = if orig_addr != 0 {
+            let orig: FnDoorMove = core::mem::transmute(orig_addr);
+            orig(this, factor, force, method)
+        } else {
+            false
+        };
+        if result
+            && OUTBOUND_SYNC_ENABLED.load(Ordering::Acquire)
+            && !is_suppressed(SuppressCategory::Doors)
+            && !this.is_null()
+            && let Some(door_guid) = read_persistent_guid(this)
+        {
             let (locked, _) = read_door_flags(this);
             let _ = local_event_channel().0.send(LocalGameEvent::DoorAction {
                 door_guid,
@@ -319,8 +331,8 @@ unsafe extern "C-unwind" fn detour_door_start_open(
                 open: true,
             });
         }
+        result
     }
-    result
 }
 
 unsafe extern "C-unwind" fn detour_door_start_close(
@@ -329,19 +341,20 @@ unsafe extern "C-unwind" fn detour_door_start_close(
     force: bool,
     method: *const MethodInfo,
 ) -> bool {
-    let orig_addr = ORIG_DOOR_START_CLOSE.load(Ordering::Acquire);
-    let result = if orig_addr != 0 {
-        let orig: FnDoorMove = core::mem::transmute(orig_addr);
-        orig(this, factor, force, method)
-    } else {
-        false
-    };
-    if result
-        && OUTBOUND_SYNC_ENABLED.load(Ordering::Acquire)
-        && !is_suppressed(SuppressCategory::Doors)
-        && !this.is_null()
-    {
-        if let Some(door_guid) = read_persistent_guid(this) {
+    unsafe {
+        let orig_addr = ORIG_DOOR_START_CLOSE.load(Ordering::Acquire);
+        let result = if orig_addr != 0 {
+            let orig: FnDoorMove = core::mem::transmute(orig_addr);
+            orig(this, factor, force, method)
+        } else {
+            false
+        };
+        if result
+            && OUTBOUND_SYNC_ENABLED.load(Ordering::Acquire)
+            && !is_suppressed(SuppressCategory::Doors)
+            && !this.is_null()
+            && let Some(door_guid) = read_persistent_guid(this)
+        {
             let (locked, _) = read_door_flags(this);
             let _ = local_event_channel().0.send(LocalGameEvent::DoorAction {
                 door_guid,
@@ -350,8 +363,8 @@ unsafe extern "C-unwind" fn detour_door_start_close(
                 open: false,
             });
         }
+        result
     }
-    result
 }
 
 unsafe extern "C-unwind" fn detour_door_engage(
@@ -360,21 +373,23 @@ unsafe extern "C-unwind" fn detour_door_engage(
     force: bool,
     method: *const MethodInfo,
 ) -> bool {
-    let orig_addr = ORIG_DOOR_ENGAGE.load(Ordering::Acquire);
-    let result = if orig_addr != 0 {
-        let orig: FnDoorEngage = core::mem::transmute(orig_addr);
-        orig(this, engage, force, method)
-    } else {
-        false
-    };
-    if result
-        && OUTBOUND_SYNC_ENABLED.load(Ordering::Acquire)
-        && !is_suppressed(SuppressCategory::Doors)
-        && !this.is_null()
-    {
-        let movement: i32 = read_field(this, OFFSET_DOOR_MOVEMENT);
-        if let Some((action, open)) = door_engage_action_for_movement(engage, movement) {
-            if let Some(door_guid) = read_persistent_guid(this) {
+    unsafe {
+        let orig_addr = ORIG_DOOR_ENGAGE.load(Ordering::Acquire);
+        let result = if orig_addr != 0 {
+            let orig: FnDoorEngage = core::mem::transmute(orig_addr);
+            orig(this, engage, force, method)
+        } else {
+            false
+        };
+        if result
+            && OUTBOUND_SYNC_ENABLED.load(Ordering::Acquire)
+            && !is_suppressed(SuppressCategory::Doors)
+            && !this.is_null()
+        {
+            let movement: i32 = read_field(this, OFFSET_DOOR_MOVEMENT);
+            if let Some((action, open)) = door_engage_action_for_movement(engage, movement)
+                && let Some(door_guid) = read_persistent_guid(this)
+            {
                 let (locked, _) = read_door_flags(this);
                 let _ = local_event_channel().0.send(LocalGameEvent::DoorAction {
                     door_guid,
@@ -384,8 +399,8 @@ unsafe extern "C-unwind" fn detour_door_engage(
                 });
             }
         }
+        result
     }
-    result
 }
 
 unsafe extern "C-unwind" fn detour_elevator_call(
@@ -394,24 +409,28 @@ unsafe extern "C-unwind" fn detour_elevator_call(
     force: u8,
     method: *const MethodInfo,
 ) {
-    let orig_addr = ORIG_ELEVATOR_CALL.load(Ordering::Acquire);
-    if orig_addr != 0 {
-        let orig: FnElevatorCall = core::mem::transmute(orig_addr);
-        orig(this, floor_index, force, method);
+    unsafe {
+        let orig_addr = ORIG_ELEVATOR_CALL.load(Ordering::Acquire);
+        if orig_addr != 0 {
+            let orig: FnElevatorCall = core::mem::transmute(orig_addr);
+            orig(this, floor_index, force, method);
+        }
+        record_elevator_call(this, floor_index, force);
     }
-    record_elevator_call(this, floor_index, force);
 }
 
 unsafe extern "C-unwind" fn detour_elevator_start_moving(
     this: *mut Il2CppObject,
     method: *const MethodInfo,
 ) {
-    let orig_addr = ORIG_ELEVATOR_START_MOVING.load(Ordering::Acquire);
-    if orig_addr != 0 {
-        let orig: FnElevatorStartMoving = core::mem::transmute(orig_addr);
-        orig(this, method);
+    unsafe {
+        let orig_addr = ORIG_ELEVATOR_START_MOVING.load(Ordering::Acquire);
+        if orig_addr != 0 {
+            let orig: FnElevatorStartMoving = core::mem::transmute(orig_addr);
+            orig(this, method);
+        }
+        record_elevator_start_moving(this);
     }
-    record_elevator_start_moving(this);
 }
 
 unsafe extern "C-unwind" fn detour_elevator_ui_button(
@@ -419,13 +438,15 @@ unsafe extern "C-unwind" fn detour_elevator_ui_button(
     message_ptr: *mut RawIl2CppString,
     method: *const MethodInfo,
 ) {
-    // ElevatorUI::OnButtonPressed already invokes Elevator::Call(new_floor), which
-    // detour_elevator_call captures authoritatively. Do not emit a redundant UiButtonPressed
-    // with the pre-move currentFloorIndex (which would bounce Clients back to the old floor).
-    let orig_addr = ORIG_ELEVATOR_UI_BUTTON.load(Ordering::Acquire);
-    if orig_addr != 0 {
-        let orig: FnElevatorUiButton = core::mem::transmute(orig_addr);
-        orig(this, message_ptr, method);
+    unsafe {
+        // ElevatorUI::OnButtonPressed already invokes Elevator::Call(new_floor), which
+        // detour_elevator_call captures authoritatively. Do not emit a redundant UiButtonPressed
+        // with the pre-move currentFloorIndex (which would bounce Clients back to the old floor).
+        let orig_addr = ORIG_ELEVATOR_UI_BUTTON.load(Ordering::Acquire);
+        if orig_addr != 0 {
+            let orig: FnElevatorUiButton = core::mem::transmute(orig_addr);
+            orig(this, message_ptr, method);
+        }
     }
 }
 
@@ -434,13 +455,15 @@ unsafe extern "C-unwind" fn detour_character_set_active(
     val: bool,
     method: *const MethodInfo,
 ) {
-    if !val && is_protected_avatar_ptr(this) {
-        return;
-    }
-    let orig_addr = ORIG_CHARACTER_SET_ACTIVE.load(Ordering::Acquire);
-    if orig_addr != 0 {
-        let orig: FnCharacterSetActive = core::mem::transmute(orig_addr);
-        orig(this, val, method);
+    unsafe {
+        if !val && is_protected_avatar_ptr(this) {
+            return;
+        }
+        let orig_addr = ORIG_CHARACTER_SET_ACTIVE.load(Ordering::Acquire);
+        if orig_addr != 0 {
+            let orig: FnCharacterSetActive = core::mem::transmute(orig_addr);
+            orig(this, val, method);
+        }
     }
 }
 
@@ -450,13 +473,15 @@ unsafe extern "C-unwind" fn detour_character_update_animator(
     immediate: u8,
     method: *const MethodInfo,
 ) {
-    if is_protected_avatar_ptr(this) && !is_driving_remote_animator() {
-        return;
-    }
-    let orig_addr = ORIG_CHARACTER_UPDATE_ANIMATOR.load(Ordering::Acquire);
-    if orig_addr != 0 {
-        let orig: FnCharacterUpdateAnimator = core::mem::transmute(orig_addr);
-        orig(this, delta_time, immediate, method);
+    unsafe {
+        if is_protected_avatar_ptr(this) && !is_driving_remote_animator() {
+            return;
+        }
+        let orig_addr = ORIG_CHARACTER_UPDATE_ANIMATOR.load(Ordering::Acquire);
+        if orig_addr != 0 {
+            let orig: FnCharacterUpdateAnimator = core::mem::transmute(orig_addr);
+            orig(this, delta_time, immediate, method);
+        }
     }
 }
 
@@ -464,15 +489,17 @@ unsafe extern "C-unwind" fn detour_operable_get_short_name(
     this: *mut Il2CppObject,
     method: *const MethodInfo,
 ) -> *mut RawIl2CppString {
-    if let Some(override_str) = NicknameOverrides::get_il2cpp_str(this as usize) {
-        return override_str;
-    }
-    let orig_addr = ORIG_OPERABLE_GET_SHORT_NAME.load(Ordering::Acquire);
-    if orig_addr != 0 {
-        let orig: FnGetStringProp = core::mem::transmute(orig_addr);
-        orig(this, method)
-    } else {
-        core::ptr::null_mut()
+    unsafe {
+        if let Some(override_str) = NicknameOverrides::get_il2cpp_str(this as usize) {
+            return override_str;
+        }
+        let orig_addr = ORIG_OPERABLE_GET_SHORT_NAME.load(Ordering::Acquire);
+        if orig_addr != 0 {
+            let orig: FnGetStringProp = core::mem::transmute(orig_addr);
+            orig(this, method)
+        } else {
+            core::ptr::null_mut()
+        }
     }
 }
 
@@ -480,15 +507,17 @@ unsafe extern "C-unwind" fn detour_actor_get_display_name(
     this: *mut Il2CppObject,
     method: *const MethodInfo,
 ) -> *mut RawIl2CppString {
-    if let Some(override_str) = NicknameOverrides::get_il2cpp_str(this as usize) {
-        return override_str;
-    }
-    let orig_addr = ORIG_ACTOR_GET_DISPLAY_NAME.load(Ordering::Acquire);
-    if orig_addr != 0 {
-        let orig: FnGetStringProp = core::mem::transmute(orig_addr);
-        orig(this, method)
-    } else {
-        core::ptr::null_mut()
+    unsafe {
+        if let Some(override_str) = NicknameOverrides::get_il2cpp_str(this as usize) {
+            return override_str;
+        }
+        let orig_addr = ORIG_ACTOR_GET_DISPLAY_NAME.load(Ordering::Acquire);
+        if orig_addr != 0 {
+            let orig: FnGetStringProp = core::mem::transmute(orig_addr);
+            orig(this, method)
+        } else {
+            core::ptr::null_mut()
+        }
     }
 }
 
@@ -496,13 +525,15 @@ unsafe extern "C-unwind" fn detour_character_start(
     this: *mut Il2CppObject,
     method: *const MethodInfo,
 ) {
-    if is_protected_avatar_ptr(this) {
-        return;
-    }
-    let orig_addr = ORIG_CHARACTER_START.load(Ordering::Acquire);
-    if orig_addr != 0 {
-        let orig: FnCharacterLifecycle0 = core::mem::transmute(orig_addr);
-        orig(this, method);
+    unsafe {
+        if is_protected_avatar_ptr(this) {
+            return;
+        }
+        let orig_addr = ORIG_CHARACTER_START.load(Ordering::Acquire);
+        if orig_addr != 0 {
+            let orig: FnCharacterLifecycle0 = core::mem::transmute(orig_addr);
+            orig(this, method);
+        }
     }
 }
 
@@ -510,13 +541,15 @@ unsafe extern "C-unwind" fn detour_character_update(
     this: *mut Il2CppObject,
     method: *const MethodInfo,
 ) {
-    if is_protected_avatar_ptr(this) {
-        return;
-    }
-    let orig_addr = ORIG_CHARACTER_UPDATE.load(Ordering::Acquire);
-    if orig_addr != 0 {
-        let orig: FnCharacterLifecycle0 = core::mem::transmute(orig_addr);
-        orig(this, method);
+    unsafe {
+        if is_protected_avatar_ptr(this) {
+            return;
+        }
+        let orig_addr = ORIG_CHARACTER_UPDATE.load(Ordering::Acquire);
+        if orig_addr != 0 {
+            let orig: FnCharacterLifecycle0 = core::mem::transmute(orig_addr);
+            orig(this, method);
+        }
     }
 }
 
@@ -525,13 +558,15 @@ unsafe extern "C-unwind" fn detour_character_execute_fixed_update(
     executed_by_item: u8,
     method: *const MethodInfo,
 ) {
-    if is_protected_avatar_ptr(this) {
-        return;
-    }
-    let orig_addr = ORIG_CHARACTER_EXECUTE_FIXED_UPDATE.load(Ordering::Acquire);
-    if orig_addr != 0 {
-        let orig: FnCharacterExecuteFixedUpdate = core::mem::transmute(orig_addr);
-        orig(this, executed_by_item, method);
+    unsafe {
+        if is_protected_avatar_ptr(this) {
+            return;
+        }
+        let orig_addr = ORIG_CHARACTER_EXECUTE_FIXED_UPDATE.load(Ordering::Acquire);
+        if orig_addr != 0 {
+            let orig: FnCharacterExecuteFixedUpdate = core::mem::transmute(orig_addr);
+            orig(this, executed_by_item, method);
+        }
     }
 }
 
@@ -539,14 +574,16 @@ unsafe extern "C-unwind" fn detour_character_late_update(
     this: *mut Il2CppObject,
     method: *const MethodInfo,
 ) {
-    if is_protected_avatar_ptr(this) {
-        crate::avatar::apply_clone_head_look_late_update(this);
-        return;
-    }
-    let orig_addr = ORIG_CHARACTER_LATE_UPDATE.load(Ordering::Acquire);
-    if orig_addr != 0 {
-        let orig: FnCharacterLifecycle0 = core::mem::transmute(orig_addr);
-        orig(this, method);
+    unsafe {
+        if is_protected_avatar_ptr(this) {
+            crate::avatar::apply_clone_head_look_late_update(this);
+            return;
+        }
+        let orig_addr = ORIG_CHARACTER_LATE_UPDATE.load(Ordering::Acquire);
+        if orig_addr != 0 {
+            let orig: FnCharacterLifecycle0 = core::mem::transmute(orig_addr);
+            orig(this, method);
+        }
     }
 }
 
@@ -554,13 +591,15 @@ unsafe extern "C-unwind" fn detour_character_on_enable(
     this: *mut Il2CppObject,
     method: *const MethodInfo,
 ) {
-    if is_protected_avatar_ptr(this) {
-        return;
-    }
-    let orig_addr = ORIG_CHARACTER_ON_ENABLE.load(Ordering::Acquire);
-    if orig_addr != 0 {
-        let orig: FnCharacterLifecycle0 = core::mem::transmute(orig_addr);
-        orig(this, method);
+    unsafe {
+        if is_protected_avatar_ptr(this) {
+            return;
+        }
+        let orig_addr = ORIG_CHARACTER_ON_ENABLE.load(Ordering::Acquire);
+        if orig_addr != 0 {
+            let orig: FnCharacterLifecycle0 = core::mem::transmute(orig_addr);
+            orig(this, method);
+        }
     }
 }
 
@@ -570,13 +609,15 @@ unsafe extern "C-unwind" fn detour_character_refresh_puppet_activity(
     delay: f32,
     method: *const MethodInfo,
 ) {
-    if is_protected_avatar_ptr(this) {
-        return;
-    }
-    let orig_addr = ORIG_CHARACTER_REFRESH_PUPPET_ACTIVITY.load(Ordering::Acquire);
-    if orig_addr != 0 {
-        let orig: FnCharacterRefreshPuppetActivity = core::mem::transmute(orig_addr);
-        orig(this, force, delay, method);
+    unsafe {
+        if is_protected_avatar_ptr(this) {
+            return;
+        }
+        let orig_addr = ORIG_CHARACTER_REFRESH_PUPPET_ACTIVITY.load(Ordering::Acquire);
+        if orig_addr != 0 {
+            let orig: FnCharacterRefreshPuppetActivity = core::mem::transmute(orig_addr);
+            orig(this, force, delay, method);
+        }
     }
 }
 
@@ -592,18 +633,20 @@ pub fn should_clamp_mp_time_scale(
 }
 
 unsafe extern "C-unwind" fn detour_time_set_time_scale(value: f32, method: *const MethodInfo) {
-    let orig_addr = ORIG_TIME_SET_TIME_SCALE.load(Ordering::Acquire);
-    if orig_addr != 0 {
-        let orig: FnTimeSetTimeScale = core::mem::transmute(orig_addr);
-        let final_value = if should_clamp_mp_time_scale(
-            is_mp_time_lock_active(),
-            crate::avatar::read_world_ready_flags(),
-        ) {
-            clamp_mp_time_scale(value)
-        } else {
-            value
-        };
-        orig(final_value, method);
+    unsafe {
+        let orig_addr = ORIG_TIME_SET_TIME_SCALE.load(Ordering::Acquire);
+        if orig_addr != 0 {
+            let orig: FnTimeSetTimeScale = core::mem::transmute(orig_addr);
+            let final_value = if should_clamp_mp_time_scale(
+                is_mp_time_lock_active(),
+                crate::avatar::read_world_ready_flags(),
+            ) {
+                clamp_mp_time_scale(value)
+            } else {
+                value
+            };
+            orig(final_value, method);
+        }
     }
 }
 
@@ -613,10 +656,12 @@ unsafe extern "C-unwind" fn detour_player_manager_set_fast_forward(
     force: u8,
     method: *const MethodInfo,
 ) {
-    let orig_addr = ORIG_PLAYER_MANAGER_SET_FAST_FORWARD.load(Ordering::Acquire);
-    if orig_addr != 0 {
-        let orig: FnPlayerManagerSetFastForward = core::mem::transmute(orig_addr);
-        orig(this, filter_mp_fast_forward(value), force, method);
+    unsafe {
+        let orig_addr = ORIG_PLAYER_MANAGER_SET_FAST_FORWARD.load(Ordering::Acquire);
+        if orig_addr != 0 {
+            let orig: FnPlayerManagerSetFastForward = core::mem::transmute(orig_addr);
+            orig(this, filter_mp_fast_forward(value), force, method);
+        }
     }
 }
 
@@ -628,24 +673,26 @@ unsafe extern "C-unwind" fn detour_action_manager_get_standing_movement(
     this: *mut Il2CppObject,
     method: *const MethodInfo,
 ) -> *mut fots_modloader_il2cpp::Vector3 {
-    let orig_addr = ORIG_ACTION_MANAGER_GET_STANDING_MOVEMENT.load(Ordering::Acquire);
-    let ret = if orig_addr != 0 {
-        let orig: FnActionManagerGetStandingMovement = core::mem::transmute(orig_addr);
-        orig(sret, this, method)
-    } else {
-        if !sret.is_null() {
-            *sret = fots_modloader_il2cpp::Vector3 {
-                x: 0.0,
-                y: 0.0,
-                z: 0.0,
-            };
+    unsafe {
+        let orig_addr = ORIG_ACTION_MANAGER_GET_STANDING_MOVEMENT.load(Ordering::Acquire);
+        let ret = if orig_addr != 0 {
+            let orig: FnActionManagerGetStandingMovement = core::mem::transmute(orig_addr);
+            orig(sret, this, method)
+        } else {
+            if !sret.is_null() {
+                *sret = fots_modloader_il2cpp::Vector3 {
+                    x: 0.0,
+                    y: 0.0,
+                    z: 0.0,
+                };
+            }
+            sret
+        };
+        if is_outbound_sync_enabled() && !ret.is_null() {
+            *ret = crate::avatar::modify_standing_movement_for_leash(*ret);
         }
-        sret
-    };
-    if is_outbound_sync_enabled() && !ret.is_null() {
-        *ret = crate::avatar::modify_standing_movement_for_leash(*ret);
+        ret
     }
-    ret
 }
 
 pub(crate) type GameplayHookTarget = (&'static str, MethodRva, *mut c_void, &'static AtomicUsize);

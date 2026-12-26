@@ -5,7 +5,7 @@ use crate::chat_rp::AutoRpInteraction;
 use crate::controller::MultiplayerController;
 use crate::game_sync::peer_ops_state::set_active_leashes_hook_state;
 use crate::game_sync::{
-    get_component_transform, get_transform_position, read_local_character, GRAVITY_PRESET_SHIP,
+    GRAVITY_PRESET_SHIP, get_component_transform, get_transform_position, read_local_character,
 };
 use crate::protocol::{LeashAnchor, LeashEntry, NetVec3, Packet, PeerActionKind};
 use crate::transport::GameToNet;
@@ -199,23 +199,23 @@ impl MultiplayerController {
         if target_peer_id == 0 {
             return;
         }
-        if let PeerActionKind::LeashTieAt { pos } = action {
-            if pos == NetVec3::ZERO {
-                let live = if Il2CppApi::get().is_some() {
-                    unsafe { read_local_character() }
-                        .and_then(|lc| unsafe { get_component_transform(lc) })
-                        .and_then(|tf| unsafe { get_transform_position(tf) })
-                        .map(NetVec3::from)
-                } else {
-                    None
-                };
-                let base = live
-                    .or(self.prev_local_pos)
-                    .unwrap_or(NetVec3::new(0.0, 0.0, 0.0));
-                action = PeerActionKind::LeashTieAt {
-                    pos: NetVec3::new(base.x, base.y + 1.0, base.z),
-                };
-            }
+        if let PeerActionKind::LeashTieAt { pos } = action
+            && pos == NetVec3::ZERO
+        {
+            let live = if Il2CppApi::get().is_some() {
+                unsafe { read_local_character() }
+                    .and_then(|lc| unsafe { get_component_transform(lc) })
+                    .and_then(|tf| unsafe { get_transform_position(tf) })
+                    .map(NetVec3::from)
+            } else {
+                None
+            };
+            let base = live
+                .or(self.prev_local_pos)
+                .unwrap_or(NetVec3::new(0.0, 0.0, 0.0));
+            action = PeerActionKind::LeashTieAt {
+                pos: NetVec3::new(base.x, base.y + 1.0, base.z),
+            };
         }
         let target_name = if target_peer_id == self.local_peer_id {
             self.profile.player_name.clone()
@@ -280,37 +280,37 @@ impl MultiplayerController {
                 gravity,
             );
         }
-        if let Some(my_leash) = self.leash_table.get(self.local_peer_id) {
-            if let Some(anchor_pos) = unsafe {
+        if let Some(my_leash) = self.leash_table.get(self.local_peer_id)
+            && let Some(anchor_pos) = unsafe {
                 crate::avatar::resolve_leash_anchor_world_pos(
                     my_leash.anchor,
                     self.local_peer_id,
                     local_char,
                     self.scene_bridge.avatars(),
                 )
-            } {
-                let res = unsafe {
-                    crate::avatar::tick_local_leashed_physics(
-                        local_char,
-                        anchor_pos,
-                        my_leash.max_length_m,
-                        gravity,
-                        dt_secs,
-                    )
-                };
-                if res == crate::avatar::LeashTickResult::Snapped {
-                    if let Some(rt) = &self.runtime {
-                        let _ = rt.send(GameToNet::SendPeerAction {
-                            target_peer_id: self.local_peer_id,
-                            action: PeerActionKind::LeashStop,
-                        });
-                    }
-                    self.push_log(
-                        LogKind::System,
-                        None,
-                        "Leash snapped (>15 m distance) — auto-unleashed",
-                    );
+            }
+        {
+            let res = unsafe {
+                crate::avatar::tick_local_leashed_physics(
+                    local_char,
+                    anchor_pos,
+                    my_leash.max_length_m,
+                    gravity,
+                    dt_secs,
+                )
+            };
+            if res == crate::avatar::LeashTickResult::Snapped {
+                if let Some(rt) = &self.runtime {
+                    let _ = rt.send(GameToNet::SendPeerAction {
+                        target_peer_id: self.local_peer_id,
+                        action: PeerActionKind::LeashStop,
+                    });
                 }
+                self.push_log(
+                    LogKind::System,
+                    None,
+                    "Leash snapped (>15 m distance) — auto-unleashed",
+                );
             }
         }
     }

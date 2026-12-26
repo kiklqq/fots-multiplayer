@@ -272,12 +272,11 @@ pub(crate) fn extract_url_host(url: &str) -> Option<String> {
 /// `RELAY_PUBLIC_HOST` still route UDP to the VPS (`#378`).
 pub fn resolve_effective_relay_udp_host(discovery_url: &str, reported_host: &str) -> String {
     let trimmed = reported_host.trim();
-    if is_loopback_or_unspecified_host(trimmed) {
-        if let Some(url_host) = extract_url_host(discovery_url) {
-            if !is_loopback_or_unspecified_host(&url_host) {
-                return url_host;
-            }
-        }
+    if is_loopback_or_unspecified_host(trimmed)
+        && let Some(url_host) = extract_url_host(discovery_url)
+        && !is_loopback_or_unspecified_host(&url_host)
+    {
+        return url_host;
     }
     trimmed.to_string()
 }

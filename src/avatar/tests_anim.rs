@@ -583,7 +583,7 @@ fn ragdoll_clone_pos_sanitizer_and_vocal_queue_behave_cleanly() {
 #[allow(clippy::assertions_on_constants)]
 fn clickable_operable_standing_arms_and_16_bone_ragdoll_constants_and_slerp() {
     use crate::protocol::{
-        pack_smallest_three_quat, unpack_smallest_three_quat, RAGDOLL_CHILD_BONE_COUNT,
+        RAGDOLL_CHILD_BONE_COUNT, pack_smallest_three_quat, unpack_smallest_three_quat,
     };
 
     // Clickables & ReferenceCharacter offsets (#107 / #128 / #178)

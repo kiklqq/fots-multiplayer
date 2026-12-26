@@ -12,10 +12,10 @@
 //! - `Proto.OnAnimStateExit_EnableCollisions::OnStateExit` (`0x90B0F0`)
 
 use crate::avatar::{
-    find_held_melee_weapon, is_protected_avatar_animator_ptr, is_protected_avatar_ptr,
-    is_unity_object_alive, MP_CMD_STRIKE_CROP,
+    MP_CMD_STRIKE_CROP, find_held_melee_weapon, is_protected_avatar_animator_ptr,
+    is_protected_avatar_ptr, is_unity_object_alive,
 };
-use crate::game_sync::hooks::{is_outbound_sync_enabled, push_local_event, GameplayHookTarget};
+use crate::game_sync::hooks::{GameplayHookTarget, is_outbound_sync_enabled, push_local_event};
 pub use crate::game_sync::peer_ops_state::{
     can_open_remote_peer_inventory, can_start_carry_remote_peer,
 };
@@ -25,21 +25,21 @@ pub(crate) use crate::game_sync::peer_ops_state::{
     set_local_carry_hook_state, set_peer_bound_arms,
 };
 use crate::game_sync::{
-    get_component_transform, get_transform_forward, get_transform_position, read_local_character,
-    LocalGameEvent,
+    LocalGameEvent, get_component_transform, get_transform_forward, get_transform_position,
+    read_local_character,
 };
 use crate::protocol::{
-    quantize_unit_f32, AnimEventKind, CarryStyle, CharacterAnimEventData, NetVec3, PeerActionKind,
-    PlayerRagdollPoseData, DEFAULT_PEER_PUSH_IMPULSE,
+    AnimEventKind, CarryStyle, CharacterAnimEventData, DEFAULT_PEER_PUSH_IMPULSE, NetVec3,
+    PeerActionKind, PlayerRagdollPoseData, quantize_unit_f32,
 };
-use crate::suppress::{is_suppressed, SuppressCategory};
+use crate::suppress::{SuppressCategory, is_suppressed};
 use core::ffi::c_void;
 use fots_modloader_il2cpp::{Il2CppObject, Il2CppString as RawIl2CppString, MethodInfo};
-use fots_modloader_sdk::generated::{offsets, rvas, types, MethodRva, TypeMeta};
+use fots_modloader_sdk::generated::{MethodRva, TypeMeta, offsets, rvas, types};
 use fots_modloader_sdk::il2cpp::invoke::CachedRvaMethod;
-use fots_modloader_sdk::il2cpp::{read_field, Il2CppArray, Il2CppList, Il2CppString};
-use std::sync::atomic::{AtomicU16, AtomicU64, AtomicUsize, Ordering};
+use fots_modloader_sdk::il2cpp::{Il2CppString, read_field};
 use std::sync::OnceLock;
+use std::sync::atomic::{AtomicU16, AtomicU64, AtomicUsize, Ordering};
 use std::time::Instant;
 
 /// Verified non-ICF RVA for `RootMotion.Dynamics.PuppetMaster::OnLateUpdate()` (`#147`).
@@ -155,7 +155,7 @@ static METHOD_MONO_START_COROUTINE: CachedRvaMethod = CachedRvaMethod::new(
     RVA_MONO_START_COROUTINE,
     "UnityEngine.MonoBehaviour::StartCoroutine(IEnumerator)",
 );
-static METHOD_CHAR_GET_ITEMS_ON_OPERATOR: CachedRvaMethod = CachedRvaMethod::new(
+pub(crate) static METHOD_CHAR_GET_ITEMS_ON_OPERATOR: CachedRvaMethod = CachedRvaMethod::new(
     types::proto::CHARACTER,
     b"GetItemsOnOperator\0",
     1,
@@ -250,33 +250,36 @@ pub(crate) unsafe fn play_local_operation_anim(
     layer_suffix: i32,
     state_name: &str,
 ) {
-    if !is_unity_object_alive(local_char) {
-        return;
-    }
-    let (Ok(layer_prefix), Ok(state_str)) = (
-        Il2CppString::new("Operation"),
-        Il2CppString::new(state_name),
-    ) else {
-        return;
-    };
-    let mut suffix = layer_suffix;
-    let mut speed: f32 = 1.0;
-    let mut fade_in: f32 = 0.08;
-    let mut fade_out: f32 = 0.22;
-    let mut params: [*mut c_void; 6] = [
-        layer_prefix.as_ptr() as *mut c_void,
-        (&mut suffix as *mut i32).cast::<c_void>(),
-        state_str.as_ptr() as *mut c_void,
-        (&mut speed as *mut f32).cast::<c_void>(),
-        (&mut fade_in as *mut f32).cast::<c_void>(),
-        (&mut fade_out as *mut f32).cast::<c_void>(),
-    ];
-    let Ok(coro) = METHOD_CHAR_PLAY_ANIMATION_CORO.invoke_instance(local_char, &mut params) else {
-        return;
-    };
-    if !coro.is_null() {
-        let mut sc_params: [*mut c_void; 1] = [coro as *mut c_void];
-        let _ = METHOD_MONO_START_COROUTINE.invoke_instance(local_char, &mut sc_params);
+    unsafe {
+        if !is_unity_object_alive(local_char) {
+            return;
+        }
+        let (Ok(layer_prefix), Ok(state_str)) = (
+            Il2CppString::new("Operation"),
+            Il2CppString::new(state_name),
+        ) else {
+            return;
+        };
+        let mut suffix = layer_suffix;
+        let mut speed: f32 = 1.0;
+        let mut fade_in: f32 = 0.08;
+        let mut fade_out: f32 = 0.22;
+        let mut params: [*mut c_void; 6] = [
+            layer_prefix.as_ptr() as *mut c_void,
+            (&mut suffix as *mut i32).cast::<c_void>(),
+            state_str.as_ptr() as *mut c_void,
+            (&mut speed as *mut f32).cast::<c_void>(),
+            (&mut fade_in as *mut f32).cast::<c_void>(),
+            (&mut fade_out as *mut f32).cast::<c_void>(),
+        ];
+        let Ok(coro) = METHOD_CHAR_PLAY_ANIMATION_CORO.invoke_instance(local_char, &mut params)
+        else {
+            return;
+        };
+        if !coro.is_null() {
+            let mut sc_params: [*mut c_void; 1] = [coro as *mut c_void];
+            let _ = METHOD_MONO_START_COROUTINE.invoke_instance(local_char, &mut sc_params);
+        }
     }
 }
 
@@ -285,11 +288,13 @@ pub(crate) unsafe fn play_local_carry_putdown_anim(
     local_char: *mut Il2CppObject,
     style: CarryStyle,
 ) {
-    let state = match style {
-        CarryStyle::Shoulder => PEER_ACTION_ANIM_PUTDOWN_SHOULDER,
-        CarryStyle::Front => PEER_ACTION_ANIM_PUTDOWN_FRONT,
-    };
-    play_local_operation_anim(local_char, ANIM_LAYER_SUFFIX_FULL_BODY, state);
+    unsafe {
+        let state = match style {
+            CarryStyle::Shoulder => PEER_ACTION_ANIM_PUTDOWN_SHOULDER,
+            CarryStyle::Front => PEER_ACTION_ANIM_PUTDOWN_FRONT,
+        };
+        play_local_operation_anim(local_char, ANIM_LAYER_SUFFIX_FULL_BODY, state);
+    }
 }
 
 /// Returns `true` if `param` looks like a hand-hold or storage parameter rather than a body/wear slot.
@@ -303,120 +308,58 @@ pub(crate) fn is_non_wear_param(param: &str) -> bool {
         || lower.contains("carry")
 }
 
-unsafe fn is_wearable_item(item: *mut Il2CppObject) -> bool {
-    if !is_unity_object_alive(item)
-        || read_field::<u8>(item, offsets::proto::actor::instance::MARKED_FOR_DESTROY) != 0
-        || crate::game_sync::sit_melee::is_excluded_device_wearable_item(item)
-    {
-        return false;
-    }
-    let templates_ptr: *mut Il2CppObject = read_field(item, OFFSET_ITEM_ATTACHMENT_TEMPLATES);
-    Il2CppArray::<*mut Il2CppObject>::from_raw(templates_ptr)
-        .is_some_and(|arr| !arr.as_slice().is_empty())
-}
-
-/// Find a wearable `Proto.Item` currently held in `local_char`'s right or left hand.
-unsafe fn find_held_wearable_item(local_char: *mut Il2CppObject) -> Option<*mut Il2CppObject> {
-    if !is_unity_object_alive(local_char) {
-        return None;
-    }
-    for op_offset in [
-        OFFSET_CHARACTER_OP_RIGHT_HAND,
-        OFFSET_CHARACTER_OP_LEFT_HAND,
-    ] {
-        let op_ptr: *mut Il2CppObject = read_field(local_char, op_offset);
-        if !is_unity_object_alive(op_ptr) {
-            continue;
-        }
-        let mut params: [*mut c_void; 1] = [op_ptr as *mut c_void];
-        let Ok(list_ptr) =
-            METHOD_CHAR_GET_ITEMS_ON_OPERATOR.invoke_instance(local_char, &mut params)
-        else {
-            continue;
-        };
-        if let Some(list) = Il2CppList::<*mut Il2CppObject>::from_raw(list_ptr) {
-            for &item in list.as_slice() {
-                if is_wearable_item(item) {
-                    return Some(item);
-                }
-            }
-        }
-    }
-    None
-}
-
-/// Resolve the cleanest wear attachment params for `item` by inspecting its own `"add"`
-/// `OperationTemplate[]` (`Operable.operations +0x368`) entries (e.g. `["mouth"]`/`["neck"]`/
-/// `["back"]`/`["body"]`), falling back to `["body"]`.
-unsafe fn resolve_wear_params_for_item(item: *mut Il2CppObject) -> Vec<String> {
-    let ops_ptr: *mut Il2CppObject = read_field(item, OFFSET_OPERABLE_OPERATIONS);
-    if let Some(ops) = Il2CppArray::<*mut Il2CppObject>::from_raw(ops_ptr) {
-        for &tmpl in ops.as_slice() {
-            if !is_unity_object_alive(tmpl) {
-                continue;
-            }
-            let cmd_ptr: *mut RawIl2CppString = read_field(tmpl, OFFSET_OP_TMPL_COMMAND);
-            let is_add = Il2CppString::from_raw(cmd_ptr)
-                .is_some_and(|s| s.to_rust_string().trim().eq_ignore_ascii_case("add"));
-            if !is_add {
-                continue;
-            }
-            let param_ptr: *mut Il2CppObject = read_field(tmpl, OFFSET_OP_TMPL_PARAM);
-            let params = crate::game_sync::methods_items::read_managed_strings_arg(param_ptr);
-            if !params.is_empty() && !params.iter().any(|p| is_non_wear_param(p)) {
-                return params;
-            }
-        }
-    }
-    vec!["body".to_string()]
-}
+use crate::game_sync::sit_melee::{find_held_wearable_item, resolve_wear_params_for_item};
 
 unsafe fn try_set_owner_unsuppressed(
     item: *mut Il2CppObject,
     target_clone: *mut Il2CppObject,
     params: &[String],
 ) -> bool {
-    let str_arr = crate::game_sync::methods_items::build_managed_string_array(params)
-        .unwrap_or(core::ptr::null_mut());
-    let mut level: i32 = 0;
-    let mut sort_type: i32 = 0;
-    let mut args: [*mut c_void; 4] = [
-        target_clone as *mut c_void,
-        str_arr as *mut c_void,
-        (&mut level as *mut i32).cast::<c_void>(),
-        (&mut sort_type as *mut i32).cast::<c_void>(),
-    ];
-    let Ok(returned) =
-        crate::game_sync::methods_items::METHOD_ITEM_SET_OWNER.invoke_instance(item, &mut args)
-    else {
-        return false;
-    };
-    let check_obj = if is_unity_object_alive(returned) {
-        returned
-    } else if is_unity_object_alive(item) {
-        item
-    } else {
-        return false;
-    };
-    let owner: *mut Il2CppObject =
-        read_field(check_obj, offsets::proto::item::instance::CONTAINED_IN);
-    owner == target_clone
+    unsafe {
+        let str_arr = crate::game_sync::methods_items::build_managed_string_array(params)
+            .unwrap_or(core::ptr::null_mut());
+        let mut level: i32 = 0;
+        let mut sort_type: i32 = 0;
+        let mut args: [*mut c_void; 4] = [
+            target_clone as *mut c_void,
+            str_arr as *mut c_void,
+            (&mut level as *mut i32).cast::<c_void>(),
+            (&mut sort_type as *mut i32).cast::<c_void>(),
+        ];
+        let Ok(returned) =
+            crate::game_sync::methods_items::METHOD_ITEM_SET_OWNER.invoke_instance(item, &mut args)
+        else {
+            return false;
+        };
+        let check_obj = if is_unity_object_alive(returned) {
+            returned
+        } else if is_unity_object_alive(item) {
+            item
+        } else {
+            return false;
+        };
+        let owner: *mut Il2CppObject =
+            read_field(check_obj, offsets::proto::item::instance::CONTAINED_IN);
+        owner == target_clone
+    }
 }
 
 /// Read explicit `Operation.operationTemplate (+0x10) -> param (+0x68)` string array (`#386`).
 unsafe fn read_operation_template_params(operation: *mut Il2CppObject) -> Vec<String> {
-    if !is_unity_object_alive(operation) {
-        return Vec::new();
+    unsafe {
+        if !is_unity_object_alive(operation) {
+            return Vec::new();
+        }
+        let tmpl: *mut Il2CppObject = read_field(
+            operation,
+            offsets::proto::operation::instance::OPERATION_TEMPLATE,
+        );
+        if !is_unity_object_alive(tmpl) {
+            return Vec::new();
+        }
+        let param_ptr: *mut Il2CppObject = read_field(tmpl, OFFSET_OP_TMPL_PARAM);
+        crate::game_sync::methods_items::read_managed_strings_arg(param_ptr)
     }
-    let tmpl: *mut Il2CppObject = read_field(
-        operation,
-        offsets::proto::operation::instance::OPERATION_TEMPLATE,
-    );
-    if !is_unity_object_alive(tmpl) {
-        return Vec::new();
-    }
-    let param_ptr: *mut Il2CppObject = read_field(tmpl, OFFSET_OP_TMPL_PARAM);
-    crate::game_sync::methods_items::read_managed_strings_arg(param_ptr)
 }
 
 /// Equip `local_char`'s currently held wearable item onto `target_clone` via unsuppressed
@@ -429,50 +372,56 @@ unsafe fn equip_held_item_onto_peer(
     target_clone: *mut Il2CppObject,
     explicit_params: &[String],
 ) -> bool {
-    let Some(held_item) = find_held_wearable_item(local_char) else {
-        return false;
-    };
-    crate::game_sync::ensure_character_blend_shapes_ready(target_clone);
-    if !explicit_params.is_empty() {
-        return try_set_owner_unsuppressed(held_item, target_clone, explicit_params);
+    unsafe {
+        let Some(held_item) = find_held_wearable_item(local_char) else {
+            return false;
+        };
+        crate::game_sync::ensure_character_blend_shapes_ready(target_clone);
+        if !explicit_params.is_empty() {
+            return try_set_owner_unsuppressed(held_item, target_clone, explicit_params);
+        }
+        let primary = resolve_wear_params_for_item(held_item);
+        if try_set_owner_unsuppressed(held_item, target_clone, &primary) {
+            return true;
+        }
+        let body_fallback = ["body".to_string()];
+        if primary != body_fallback
+            && is_unity_object_alive(held_item)
+            && try_set_owner_unsuppressed(held_item, target_clone, &body_fallback)
+        {
+            return true;
+        }
+        is_unity_object_alive(held_item) && try_set_owner_unsuppressed(held_item, target_clone, &[])
     }
-    let primary = resolve_wear_params_for_item(held_item);
-    if try_set_owner_unsuppressed(held_item, target_clone, &primary) {
-        return true;
-    }
-    let body_fallback = ["body".to_string()];
-    if primary != body_fallback
-        && is_unity_object_alive(held_item)
-        && try_set_owner_unsuppressed(held_item, target_clone, &body_fallback)
-    {
-        return true;
-    }
-    is_unity_object_alive(held_item) && try_set_owner_unsuppressed(held_item, target_clone, &[])
 }
 
 #[inline]
 unsafe fn is_local_player_ptr(character: *mut Il2CppObject) -> bool {
-    !character.is_null() && read_local_character().is_some_and(|local| local == character)
+    unsafe {
+        !character.is_null() && read_local_character().is_some_and(|local| local == character)
+    }
 }
 
 unsafe fn lookup_clip_duration_ms(
     character: *mut Il2CppObject,
     state_name: *mut RawIl2CppString,
 ) -> u16 {
-    if !is_unity_object_alive(character) || state_name.is_null() {
-        return 0;
+    unsafe {
+        if !is_unity_object_alive(character) || state_name.is_null() {
+            return 0;
+        }
+        let mut params: [*mut c_void; 1] = [state_name as *mut c_void];
+        let Ok(clip) = METHOD_CHAR_GET_CLIP.invoke_instance(character, &mut params) else {
+            return 0;
+        };
+        if !is_unity_object_alive(clip) {
+            return 0;
+        }
+        let len = METHOD_ANIMATION_CLIP_GET_LENGTH
+            .call0_unbox::<f32>(clip)
+            .unwrap_or(0.0);
+        secs_to_ms_clamped(len)
     }
-    let mut params: [*mut c_void; 1] = [state_name as *mut c_void];
-    let Ok(clip) = METHOD_CHAR_GET_CLIP.invoke_instance(character, &mut params) else {
-        return 0;
-    };
-    if !is_unity_object_alive(clip) {
-        return 0;
-    }
-    let len = METHOD_ANIMATION_CLIP_GET_LENGTH
-        .call0_unbox::<f32>(clip)
-        .unwrap_or(0.0);
-    secs_to_ms_clamped(len)
 }
 
 unsafe extern "C-unwind" fn detour_operation_play_animation(
@@ -480,105 +429,109 @@ unsafe extern "C-unwind" fn detour_operation_play_animation(
     phase: i32,
     method: *const MethodInfo,
 ) -> f32 {
-    let orig_addr = ORIG_OPERATION_PLAY_ANIMATION.load(Ordering::Acquire);
-    let duration = if orig_addr != 0 {
-        let orig: FnOperationPlayAnimation = core::mem::transmute(orig_addr);
-        orig(this, phase, method)
-    } else {
-        0.0
-    };
+    unsafe {
+        let orig_addr = ORIG_OPERATION_PLAY_ANIMATION.load(Ordering::Acquire);
+        let duration = if orig_addr != 0 {
+            let orig: FnOperationPlayAnimation = core::mem::transmute(orig_addr);
+            orig(this, phase, method)
+        } else {
+            0.0
+        };
 
-    if !is_outbound_sync_enabled()
-        || is_suppressed(SuppressCategory::Anim)
-        || this.is_null()
-        || !(1..=3).contains(&phase)
-    {
-        return duration;
+        if !is_outbound_sync_enabled()
+            || is_suppressed(SuppressCategory::Anim)
+            || this.is_null()
+            || !(1..=3).contains(&phase)
+        {
+            return duration;
+        }
+
+        let op: *mut Il2CppObject = read_field(this, offsets::proto::operation::instance::OP);
+        if op.is_null() {
+            return duration;
+        }
+        let character: *mut Il2CppObject =
+            read_field(op, offsets::proto::operator::instance::CHARACTER);
+        if !is_local_player_ptr(character) {
+            return duration;
+        }
+
+        let op_template: *mut Il2CppObject = read_field(
+            this,
+            offsets::proto::operation::instance::OPERATION_TEMPLATE,
+        );
+        if op_template.is_null() {
+            return duration;
+        }
+        let anim_data: *mut Il2CppObject = read_field(
+            op_template,
+            offsets::proto::operation_template::instance::ANIMATOR_DATA,
+        );
+        if anim_data.is_null() {
+            return duration;
+        }
+
+        let resolved_state = METHOD_OPERATION_GET_ANIMATION_STATE_NAME
+            .invoke_managed_instance(this, &mut [])
+            .ok()
+            .and_then(|raw| Il2CppString::from_raw(raw as *mut RawIl2CppString))
+            .map(|s| s.to_rust_string())
+            .filter(|s| !s.trim().is_empty())
+            .or_else(|| {
+                let raw: *mut RawIl2CppString = read_field(
+                    anim_data,
+                    offsets::proto::animator_data::instance::STATE_NAME,
+                );
+                Il2CppString::from_raw(raw)
+                    .map(|s| s.to_rust_string())
+                    .filter(|s| !s.trim().is_empty())
+            });
+        let Some(state_name) = resolved_state else {
+            return duration;
+        };
+
+        let inverse_mirror: bool = read_field::<u8>(
+            anim_data,
+            offsets::proto::animator_data::instance::INVERSE_MIRROR,
+        ) != 0;
+        let op_tmpl: *mut Il2CppObject =
+            read_field(op, offsets::proto::operator::instance::TEMPLATE);
+        let op_mirror: bool = if !op_tmpl.is_null() {
+            read_field::<u8>(
+                op_tmpl,
+                offsets::proto::operator_template::instance::ANIMATION_MIRROR,
+            ) != 0
+        } else {
+            false
+        };
+        let layer_suffix_raw: i32 = read_field(
+            anim_data,
+            offsets::proto::animator_data::instance::ANIMATOR_LAYER_SUFFIX,
+        );
+        let layer_weight: f32 = read_field(
+            anim_data,
+            offsets::proto::animator_data::instance::LAYER_WEIGHT,
+        );
+        let ease_in: f32 = read_field(anim_data, offsets::proto::animator_data::instance::EASE_IN);
+        let ease_out: f32 =
+            read_field(anim_data, offsets::proto::animator_data::instance::EASE_OUT);
+
+        push_local_event(LocalGameEvent::CharacterAnim(CharacterAnimEventData {
+            peer_id: 0,
+            kind: AnimEventKind::Operation {
+                phase: phase as u8,
+                mirror: op_mirror ^ inverse_mirror,
+            },
+            layer_suffix: layer_suffix_raw.clamp(0, u8::MAX as i32) as u8,
+            state_name,
+            layer_weight: quantize_unit_f32(layer_weight),
+            ease_in_ms: secs_to_ms_clamped(ease_in),
+            ease_out_ms: secs_to_ms_clamped(ease_out),
+            duration_ms: secs_to_ms_clamped(duration),
+        }));
+
+        duration
     }
-
-    let op: *mut Il2CppObject = read_field(this, offsets::proto::operation::instance::OP);
-    if op.is_null() {
-        return duration;
-    }
-    let character: *mut Il2CppObject =
-        read_field(op, offsets::proto::operator::instance::CHARACTER);
-    if !is_local_player_ptr(character) {
-        return duration;
-    }
-
-    let op_template: *mut Il2CppObject = read_field(
-        this,
-        offsets::proto::operation::instance::OPERATION_TEMPLATE,
-    );
-    if op_template.is_null() {
-        return duration;
-    }
-    let anim_data: *mut Il2CppObject = read_field(
-        op_template,
-        offsets::proto::operation_template::instance::ANIMATOR_DATA,
-    );
-    if anim_data.is_null() {
-        return duration;
-    }
-
-    let resolved_state = METHOD_OPERATION_GET_ANIMATION_STATE_NAME
-        .invoke_managed_instance(this, &mut [])
-        .ok()
-        .and_then(|raw| Il2CppString::from_raw(raw as *mut RawIl2CppString))
-        .map(|s| s.to_rust_string())
-        .filter(|s| !s.trim().is_empty())
-        .or_else(|| {
-            let raw: *mut RawIl2CppString = read_field(
-                anim_data,
-                offsets::proto::animator_data::instance::STATE_NAME,
-            );
-            Il2CppString::from_raw(raw)
-                .map(|s| s.to_rust_string())
-                .filter(|s| !s.trim().is_empty())
-        });
-    let Some(state_name) = resolved_state else {
-        return duration;
-    };
-
-    let inverse_mirror: bool = read_field::<u8>(
-        anim_data,
-        offsets::proto::animator_data::instance::INVERSE_MIRROR,
-    ) != 0;
-    let op_tmpl: *mut Il2CppObject = read_field(op, offsets::proto::operator::instance::TEMPLATE);
-    let op_mirror: bool = if !op_tmpl.is_null() {
-        read_field::<u8>(
-            op_tmpl,
-            offsets::proto::operator_template::instance::ANIMATION_MIRROR,
-        ) != 0
-    } else {
-        false
-    };
-    let layer_suffix_raw: i32 = read_field(
-        anim_data,
-        offsets::proto::animator_data::instance::ANIMATOR_LAYER_SUFFIX,
-    );
-    let layer_weight: f32 = read_field(
-        anim_data,
-        offsets::proto::animator_data::instance::LAYER_WEIGHT,
-    );
-    let ease_in: f32 = read_field(anim_data, offsets::proto::animator_data::instance::EASE_IN);
-    let ease_out: f32 = read_field(anim_data, offsets::proto::animator_data::instance::EASE_OUT);
-
-    push_local_event(LocalGameEvent::CharacterAnim(CharacterAnimEventData {
-        peer_id: 0,
-        kind: AnimEventKind::Operation {
-            phase: phase as u8,
-            mirror: op_mirror ^ inverse_mirror,
-        },
-        layer_suffix: layer_suffix_raw.clamp(0, u8::MAX as i32) as u8,
-        state_name,
-        layer_weight: quantize_unit_f32(layer_weight),
-        ease_in_ms: secs_to_ms_clamped(ease_in),
-        ease_out_ms: secs_to_ms_clamped(ease_out),
-        duration_ms: secs_to_ms_clamped(duration),
-    }));
-
-    duration
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -592,30 +545,30 @@ unsafe extern "C-unwind" fn detour_char_play_animation_coro(
     ease_out: f32,
     method: *const MethodInfo,
 ) -> *mut Il2CppObject {
-    let orig_addr = ORIG_CHAR_PLAY_ANIMATION_CORO.load(Ordering::Acquire);
-    let ret = if orig_addr != 0 {
-        let orig: FnCharPlayAnimationCoro = core::mem::transmute(orig_addr);
-        orig(
-            this,
-            layer_prefix,
-            animator_layer_suffix,
-            state_name,
-            layer_weight,
-            ease_in,
-            ease_out,
-            method,
-        )
-    } else {
-        core::ptr::null_mut()
-    };
+    unsafe {
+        let orig_addr = ORIG_CHAR_PLAY_ANIMATION_CORO.load(Ordering::Acquire);
+        let ret = if orig_addr != 0 {
+            let orig: FnCharPlayAnimationCoro = core::mem::transmute(orig_addr);
+            orig(
+                this,
+                layer_prefix,
+                animator_layer_suffix,
+                state_name,
+                layer_weight,
+                ease_in,
+                ease_out,
+                method,
+            )
+        } else {
+            core::ptr::null_mut()
+        };
 
-    if is_outbound_sync_enabled()
-        && !is_suppressed(SuppressCategory::Anim)
-        && is_local_player_ptr(this)
-    {
-        if let Some(state_str) = Il2CppString::from_raw(state_name)
-            .map(|s| s.to_rust_string())
-            .filter(|s| !s.trim().is_empty())
+        if is_outbound_sync_enabled()
+            && !is_suppressed(SuppressCategory::Anim)
+            && is_local_player_ptr(this)
+            && let Some(state_str) = Il2CppString::from_raw(state_name)
+                .map(|s| s.to_rust_string())
+                .filter(|s| !s.trim().is_empty())
         {
             let prefix_str = Il2CppString::from_raw(layer_prefix)
                 .map(|s| s.to_rust_string())
@@ -634,9 +587,9 @@ unsafe extern "C-unwind" fn detour_char_play_animation_coro(
                 duration_ms,
             }));
         }
-    }
 
-    ret
+        ret
+    }
 }
 
 unsafe extern "C-unwind" fn detour_char_anim_event(
@@ -644,13 +597,15 @@ unsafe extern "C-unwind" fn detour_char_anim_event(
     evt: *mut Il2CppObject,
     method: *const MethodInfo,
 ) {
-    if is_protected_avatar_ptr(this) {
-        return;
-    }
-    let orig_addr = ORIG_CHAR_ANIM_EVENT.load(Ordering::Acquire);
-    if orig_addr != 0 {
-        let orig: FnCharAnimEvent = core::mem::transmute(orig_addr);
-        orig(this, evt, method);
+    unsafe {
+        if is_protected_avatar_ptr(this) {
+            return;
+        }
+        let orig_addr = ORIG_CHAR_ANIM_EVENT.load(Ordering::Acquire);
+        if orig_addr != 0 {
+            let orig: FnCharAnimEvent = core::mem::transmute(orig_addr);
+            orig(this, evt, method);
+        }
     }
 }
 
@@ -661,13 +616,15 @@ unsafe extern "C-unwind" fn detour_anim_modify_enter(
     layer_index: i32,
     method: *const MethodInfo,
 ) {
-    if is_protected_avatar_animator_ptr(animator) {
-        return;
-    }
-    let orig_addr = ORIG_ANIM_MODIFY_ENTER.load(Ordering::Acquire);
-    if orig_addr != 0 {
-        let orig: FnStateMachineBehaviour = core::mem::transmute(orig_addr);
-        orig(this, animator, state_info, layer_index, method);
+    unsafe {
+        if is_protected_avatar_animator_ptr(animator) {
+            return;
+        }
+        let orig_addr = ORIG_ANIM_MODIFY_ENTER.load(Ordering::Acquire);
+        if orig_addr != 0 {
+            let orig: FnStateMachineBehaviour = core::mem::transmute(orig_addr);
+            orig(this, animator, state_info, layer_index, method);
+        }
     }
 }
 
@@ -678,13 +635,15 @@ unsafe extern "C-unwind" fn detour_anim_modify_exit(
     layer_index: i32,
     method: *const MethodInfo,
 ) {
-    if is_protected_avatar_animator_ptr(animator) {
-        return;
-    }
-    let orig_addr = ORIG_ANIM_MODIFY_EXIT.load(Ordering::Acquire);
-    if orig_addr != 0 {
-        let orig: FnStateMachineBehaviour = core::mem::transmute(orig_addr);
-        orig(this, animator, state_info, layer_index, method);
+    unsafe {
+        if is_protected_avatar_animator_ptr(animator) {
+            return;
+        }
+        let orig_addr = ORIG_ANIM_MODIFY_EXIT.load(Ordering::Acquire);
+        if orig_addr != 0 {
+            let orig: FnStateMachineBehaviour = core::mem::transmute(orig_addr);
+            orig(this, animator, state_info, layer_index, method);
+        }
     }
 }
 
@@ -695,13 +654,15 @@ unsafe extern "C-unwind" fn detour_anim_root_motion_enter(
     layer_index: i32,
     method: *const MethodInfo,
 ) {
-    if is_protected_avatar_animator_ptr(animator) {
-        return;
-    }
-    let orig_addr = ORIG_ANIM_ROOT_MOTION_ENTER.load(Ordering::Acquire);
-    if orig_addr != 0 {
-        let orig: FnStateMachineBehaviour = core::mem::transmute(orig_addr);
-        orig(this, animator, state_info, layer_index, method);
+    unsafe {
+        if is_protected_avatar_animator_ptr(animator) {
+            return;
+        }
+        let orig_addr = ORIG_ANIM_ROOT_MOTION_ENTER.load(Ordering::Acquire);
+        if orig_addr != 0 {
+            let orig: FnStateMachineBehaviour = core::mem::transmute(orig_addr);
+            orig(this, animator, state_info, layer_index, method);
+        }
     }
 }
 
@@ -712,13 +673,15 @@ unsafe extern "C-unwind" fn detour_anim_collisions_exit(
     layer_index: i32,
     method: *const MethodInfo,
 ) {
-    if is_protected_avatar_animator_ptr(animator) {
-        return;
-    }
-    let orig_addr = ORIG_ANIM_COLLISIONS_EXIT.load(Ordering::Acquire);
-    if orig_addr != 0 {
-        let orig: FnStateMachineBehaviour = core::mem::transmute(orig_addr);
-        orig(this, animator, state_info, layer_index, method);
+    unsafe {
+        if is_protected_avatar_animator_ptr(animator) {
+            return;
+        }
+        let orig_addr = ORIG_ANIM_COLLISIONS_EXIT.load(Ordering::Acquire);
+        if orig_addr != 0 {
+            let orig: FnStateMachineBehaviour = core::mem::transmute(orig_addr);
+            orig(this, animator, state_info, layer_index, method);
+        }
     }
 }
 
@@ -726,59 +689,61 @@ unsafe extern "C-unwind" fn detour_puppet_master_on_late_update(
     this: *mut Il2CppObject,
     method: *const MethodInfo,
 ) {
-    let orig_addr = ORIG_PUPPET_MASTER_ON_LATE_UPDATE.load(Ordering::Acquire);
-    if orig_addr != 0 {
-        let orig: FnPuppetMasterOnLateUpdate = core::mem::transmute(orig_addr);
-        orig(this, method);
-    }
+    unsafe {
+        let orig_addr = ORIG_PUPPET_MASTER_ON_LATE_UPDATE.load(Ordering::Acquire);
+        if orig_addr != 0 {
+            let orig: FnPuppetMasterOnLateUpdate = core::mem::transmute(orig_addr);
+            orig(this, method);
+        }
 
-    if !is_outbound_sync_enabled() || this.is_null() {
-        return;
-    }
-    let Some(local_char) = read_local_character() else {
-        return;
-    };
-    let control_mode: i32 = read_field(
-        local_char,
-        offsets::proto::character::instance::CONTROL_MODE,
-    );
-    if control_mode == 0 {
-        return;
-    }
-    let local_rc: *mut Il2CppObject = read_field(
-        local_char,
-        offsets::proto::character::instance::RAGDOLL_CONTROLLER,
-    );
-    if !is_unity_object_alive(local_rc) {
-        return;
-    }
-    let local_pm: *mut Il2CppObject = read_field(
-        local_rc,
-        offsets::proto::ragdoll_controller::instance::PUPPET_MASTER,
-    );
-    if local_pm != this {
-        return;
-    }
+        if !is_outbound_sync_enabled() || this.is_null() {
+            return;
+        }
+        let Some(local_char) = read_local_character() else {
+            return;
+        };
+        let control_mode: i32 = read_field(
+            local_char,
+            offsets::proto::character::instance::CONTROL_MODE,
+        );
+        if control_mode == 0 {
+            return;
+        }
+        let local_rc: *mut Il2CppObject = read_field(
+            local_char,
+            offsets::proto::character::instance::RAGDOLL_CONTROLLER,
+        );
+        if !is_unity_object_alive(local_rc) {
+            return;
+        }
+        let local_pm: *mut Il2CppObject = read_field(
+            local_rc,
+            offsets::proto::ragdoll_controller::instance::PUPPET_MASTER,
+        );
+        if local_pm != this {
+            return;
+        }
 
-    let now_ms = RAGDOLL_SAMPLE_EPOCH
-        .get_or_init(Instant::now)
-        .elapsed()
-        .as_millis() as u64;
-    let prev_ms = LAST_RAGDOLL_SAMPLE_MS.load(Ordering::Relaxed);
-    if prev_ms != 0 && now_ms.saturating_sub(prev_ms) < RAGDOLL_SAMPLE_MIN_INTERVAL_MS {
-        return;
-    }
-    LAST_RAGDOLL_SAMPLE_MS.store(now_ms, Ordering::Relaxed);
+        let now_ms = RAGDOLL_SAMPLE_EPOCH
+            .get_or_init(Instant::now)
+            .elapsed()
+            .as_millis() as u64;
+        let prev_ms = LAST_RAGDOLL_SAMPLE_MS.load(Ordering::Relaxed);
+        if prev_ms != 0 && now_ms.saturating_sub(prev_ms) < RAGDOLL_SAMPLE_MIN_INTERVAL_MS {
+            return;
+        }
+        LAST_RAGDOLL_SAMPLE_MS.store(now_ms, Ordering::Relaxed);
 
-    let seq = NEXT_RAGDOLL_POSE_SEQ.fetch_add(1, Ordering::Relaxed);
-    let seq = if seq == 0 {
-        NEXT_RAGDOLL_POSE_SEQ.fetch_add(1, Ordering::Relaxed)
-    } else {
-        seq
-    };
-    if let Some(pose) = crate::avatar::sample_local_ragdoll_pose(local_char, 0, seq) {
-        let _: PlayerRagdollPoseData = pose;
-        push_local_event(LocalGameEvent::RagdollPoseSampled(pose));
+        let seq = NEXT_RAGDOLL_POSE_SEQ.fetch_add(1, Ordering::Relaxed);
+        let seq = if seq == 0 {
+            NEXT_RAGDOLL_POSE_SEQ.fetch_add(1, Ordering::Relaxed)
+        } else {
+            seq
+        };
+        if let Some(pose) = crate::avatar::sample_local_ragdoll_pose(local_char, 0, seq) {
+            let _: PlayerRagdollPoseData = pose;
+            push_local_event(LocalGameEvent::RagdollPoseSampled(pose));
+        }
     }
 }
 
@@ -817,15 +782,17 @@ const OPERATION_STATE_SUCCESS: i32 = 2;
 const OPERATION_STATE_FAILURE: i32 = 3;
 
 pub(crate) unsafe fn read_operation_command(op: *mut Il2CppObject) -> Option<String> {
-    if op.is_null() {
-        return None;
+    unsafe {
+        if op.is_null() {
+            return None;
+        }
+        let raw = METHOD_OPERATION_GET_COMMAND
+            .invoke_managed_instance(op, &mut [])
+            .ok()?;
+        Il2CppString::from_raw(raw as *mut RawIl2CppString)
+            .map(|s| s.to_rust_string().trim().to_ascii_lowercase())
+            .filter(|s| !s.is_empty())
     }
-    let raw = METHOD_OPERATION_GET_COMMAND
-        .invoke_managed_instance(op, &mut [])
-        .ok()?;
-    Il2CppString::from_raw(raw as *mut RawIl2CppString)
-        .map(|s| s.to_rust_string().trim().to_ascii_lowercase())
-        .filter(|s| !s.is_empty())
 }
 
 /// Compute a normalized world-space push vector from `local_char` toward `target_char` (preferring
@@ -834,27 +801,29 @@ unsafe fn compute_peer_push_dir(
     local_char: *mut Il2CppObject,
     target_char: *mut Il2CppObject,
 ) -> NetVec3 {
-    let mut horiz = get_component_transform(local_char)
-        .and_then(|tf| get_transform_forward(tf))
-        .map(|f| NetVec3::new(f.x, 0.0, f.z))
-        .unwrap_or(NetVec3::ZERO);
+    unsafe {
+        let mut horiz = get_component_transform(local_char)
+            .and_then(|tf| get_transform_forward(tf))
+            .map(|f| NetVec3::new(f.x, 0.0, f.z))
+            .unwrap_or(NetVec3::ZERO);
 
-    let len_sq = horiz.x * horiz.x + horiz.z * horiz.z;
-    if len_sq < 1e-4 {
-        if let (Some(lp), Some(tp)) = (
-            get_component_transform(local_char).and_then(|tf| get_transform_position(tf)),
-            get_component_transform(target_char).and_then(|tf| get_transform_position(tf)),
-        ) {
+        let len_sq = horiz.x * horiz.x + horiz.z * horiz.z;
+        if len_sq < 1e-4
+            && let (Some(lp), Some(tp)) = (
+                get_component_transform(local_char).and_then(|tf| get_transform_position(tf)),
+                get_component_transform(target_char).and_then(|tf| get_transform_position(tf)),
+            )
+        {
             horiz = NetVec3::new(tp.x - lp.x, 0.0, tp.z - lp.z);
         }
+        let len = (horiz.x * horiz.x + horiz.z * horiz.z).sqrt();
+        let (nx, nz) = if len > 1e-4 {
+            (horiz.x / len, horiz.z / len)
+        } else {
+            (0.0, 1.0)
+        };
+        NetVec3::new(nx, 0.15, nz).normalized()
     }
-    let len = (horiz.x * horiz.x + horiz.z * horiz.z).sqrt();
-    let (nx, nz) = if len > 1e-4 {
-        (horiz.x / len, horiz.z / len)
-    } else {
-        (0.0, 1.0)
-    };
-    NetVec3::new(nx, 0.15, nz).normalized()
 }
 
 unsafe extern "C-unwind" fn detour_char_can_execute_operation(
@@ -863,8 +832,10 @@ unsafe extern "C-unwind" fn detour_char_can_execute_operation(
     reason: *mut *mut RawIl2CppString,
     method: *const MethodInfo,
 ) -> i32 {
-    if let Some(cmd) = read_operation_command(operation) {
-        if is_mp_peer_wheel_cmd(&cmd) {
+    unsafe {
+        if let Some(cmd) = read_operation_command(operation)
+            && is_mp_peer_wheel_cmd(&cmd)
+        {
             let local_char = read_local_character().unwrap_or(core::ptr::null_mut());
             let valid_pair = is_protected_avatar_ptr(this)
                 && is_unity_object_alive(this)
@@ -921,14 +892,14 @@ unsafe extern "C-unwind" fn detour_char_can_execute_operation(
                 UTIL_TER_FALSE
             };
         }
-    }
 
-    let orig_addr = ORIG_CHAR_CAN_EXECUTE_OPERATION.load(Ordering::Acquire);
-    if orig_addr != 0 {
-        let orig: FnCharCanExecuteOperation = core::mem::transmute(orig_addr);
-        orig(this, operation, reason, method)
-    } else {
-        UTIL_TER_FALSE
+        let orig_addr = ORIG_CHAR_CAN_EXECUTE_OPERATION.load(Ordering::Acquire);
+        if orig_addr != 0 {
+            let orig: FnCharCanExecuteOperation = core::mem::transmute(orig_addr);
+            orig(this, operation, reason, method)
+        } else {
+            UTIL_TER_FALSE
+        }
     }
 }
 
@@ -937,8 +908,10 @@ unsafe extern "C-unwind" fn detour_char_execute_operation(
     operation: *mut Il2CppObject,
     method: *const MethodInfo,
 ) -> i32 {
-    if let Some(cmd) = read_operation_command(operation) {
-        if is_mp_peer_wheel_cmd(&cmd) {
+    unsafe {
+        if let Some(cmd) = read_operation_command(operation)
+            && is_mp_peer_wheel_cmd(&cmd)
+        {
             let local_char = read_local_character().unwrap_or(core::ptr::null_mut());
             if is_outbound_sync_enabled()
                 && is_protected_avatar_ptr(this)
@@ -1065,14 +1038,14 @@ unsafe extern "C-unwind" fn detour_char_execute_operation(
             }
             return OPERATION_STATE_FAILURE;
         }
-    }
 
-    let orig_addr = ORIG_CHAR_EXECUTE_OPERATION.load(Ordering::Acquire);
-    if orig_addr != 0 {
-        let orig: FnCharExecuteOperation = core::mem::transmute(orig_addr);
-        orig(this, operation, method)
-    } else {
-        OPERATION_STATE_FAILURE
+        let orig_addr = ORIG_CHAR_EXECUTE_OPERATION.load(Ordering::Acquire);
+        if orig_addr != 0 {
+            let orig: FnCharExecuteOperation = core::mem::transmute(orig_addr);
+            orig(this, operation, method)
+        } else {
+            OPERATION_STATE_FAILURE
+        }
     }
 }
 
@@ -1080,19 +1053,23 @@ unsafe extern "C-unwind" fn detour_action_manager_carry_putdown(
     this: *mut Il2CppObject,
     method: *const MethodInfo,
 ) -> u8 {
-    if is_outbound_sync_enabled() && local_carrying_target_peer_id() != 0 {
-        if let (Some(local_char), Some(style)) = (read_local_character(), local_carrying_style()) {
-            play_local_carry_putdown_anim(local_char, style);
+    unsafe {
+        if is_outbound_sync_enabled() && local_carrying_target_peer_id() != 0 {
+            if let (Some(local_char), Some(style)) =
+                (read_local_character(), local_carrying_style())
+            {
+                play_local_carry_putdown_anim(local_char, style);
+            }
+            push_local_event(LocalGameEvent::CarryPutdownRequested);
+            return 1;
         }
-        push_local_event(LocalGameEvent::CarryPutdownRequested);
-        return 1;
-    }
-    let orig_addr = ORIG_ACTION_MANAGER_CARRY_PUTDOWN.load(Ordering::Acquire);
-    if orig_addr != 0 {
-        let orig: FnActionManagerCarryPutdown = core::mem::transmute(orig_addr);
-        orig(this, method)
-    } else {
-        0
+        let orig_addr = ORIG_ACTION_MANAGER_CARRY_PUTDOWN.load(Ordering::Acquire);
+        if orig_addr != 0 {
+            let orig: FnActionManagerCarryPutdown = core::mem::transmute(orig_addr);
+            orig(this, method)
+        } else {
+            0
+        }
     }
 }
 
@@ -1103,19 +1080,21 @@ unsafe extern "C-unwind" fn detour_char_calculate_list_of_operations(
     operation_templates: *mut Il2CppObject,
     method: *const MethodInfo,
 ) -> *mut Il2CppObject {
-    if is_outbound_sync_enabled() && is_local_player_ptr(this) {
-        crate::game_sync::sit_melee::prepare_root_wheel_operations(
-            this,
-            operable,
-            operation_templates,
-        );
-    }
-    let orig_addr = ORIG_CHAR_CALCULATE_LIST_OF_OPERATIONS.load(Ordering::Acquire);
-    if orig_addr != 0 {
-        let orig: FnCharCalculateListOfOperations = core::mem::transmute(orig_addr);
-        orig(this, operable, test_range, operation_templates, method)
-    } else {
-        core::ptr::null_mut()
+    unsafe {
+        if is_outbound_sync_enabled() && is_local_player_ptr(this) {
+            crate::game_sync::sit_melee::prepare_root_wheel_operations(
+                this,
+                operable,
+                operation_templates,
+            );
+        }
+        let orig_addr = ORIG_CHAR_CALCULATE_LIST_OF_OPERATIONS.load(Ordering::Acquire);
+        if orig_addr != 0 {
+            let orig: FnCharCalculateListOfOperations = core::mem::transmute(orig_addr);
+            orig(this, operable, test_range, operation_templates, method)
+        } else {
+            core::ptr::null_mut()
+        }
     }
 }
 

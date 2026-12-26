@@ -1,7 +1,7 @@
 use super::*;
 use crate::protocol::{
-    ItemLockSyncData, ItemOwnerSyncData, ItemSecuritySyncData, SpawnEntityData, TargetRef,
-    HOST_PEER_ID,
+    HOST_PEER_ID, ItemLockSyncData, ItemOwnerSyncData, ItemSecuritySyncData, SpawnEntityData,
+    TargetRef,
 };
 use std::net::{IpAddr, Ipv4Addr};
 use std::time::Instant;
@@ -476,7 +476,7 @@ fn loose_item_transform_rejects_stale_seq_after_settled_and_allows_regrab_or_new
 #[test]
 fn join_catchup_packets_replay_existing_peer_clothes_and_restraints_in_causal_order() {
     use crate::ownership::OwnershipTable;
-    use crate::protocol::{Packet, TetherSyncData, STATE_HEAL_PEER_ID};
+    use crate::protocol::{Packet, STATE_HEAL_PEER_ID, TetherSyncData};
 
     let mut ledger = HostEntityLedger::new();
     let mut ownership = OwnershipTable::new();

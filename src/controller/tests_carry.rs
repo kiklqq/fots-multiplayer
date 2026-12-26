@@ -1,5 +1,5 @@
 use super::*;
-use crate::protocol::{CarryStyle, PeerActionKind, HOST_PEER_ID};
+use crate::protocol::{CarryStyle, HOST_PEER_ID, PeerActionKind};
 use crate::transport::{CarryTable, GameToNet};
 use crate::ui_state::MpCommand;
 use std::fs;

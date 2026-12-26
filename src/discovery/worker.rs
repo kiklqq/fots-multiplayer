@@ -6,14 +6,14 @@
 
 use crate::discovery::http::DiscoveryHttpClient;
 use crate::discovery::types::{
-    resolve_host_port, CreateRoomReq, CreateRoomResp, HeartbeatReq, HeartbeatResp, HostReadyReq,
-    JoinRoomReq, JoinRoomResp, LeaveRoomReq, RoomSummary,
+    CreateRoomReq, CreateRoomResp, HeartbeatReq, HeartbeatResp, HostReadyReq, JoinRoomReq,
+    JoinRoomResp, LeaveRoomReq, RoomSummary, resolve_host_port,
 };
 use crate::transport::relay_socket::measure_udp_ping_ms;
 use crossbeam_channel::{Receiver, RecvTimeoutError, Sender};
 use std::net::SocketAddr;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -396,16 +396,15 @@ fn poll_rooms_and_ping(
                 if let Ok(addr) = first.resolve_relay_addr() {
                     *cached_relay_udp = Some(addr);
                 }
-            } else if cached_relay_udp.is_none() {
-                if let Ok((health, _)) = client.get_health() {
-                    if let Ok(addr) = crate::discovery::resolve_host_port_for_discovery(
-                        client.base_url(),
-                        &health.relay_udp_host,
-                        health.relay_udp_port,
-                    ) {
-                        *cached_relay_udp = Some(addr);
-                    }
-                }
+            } else if cached_relay_udp.is_none()
+                && let Ok((health, _)) = client.get_health()
+                && let Ok(addr) = crate::discovery::resolve_host_port_for_discovery(
+                    client.base_url(),
+                    &health.relay_udp_host,
+                    health.relay_udp_port,
+                )
+            {
+                *cached_relay_udp = Some(addr);
             }
 
             let ping_ms = cached_relay_udp

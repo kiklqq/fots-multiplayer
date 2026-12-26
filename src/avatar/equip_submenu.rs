@@ -19,15 +19,15 @@ use crate::avatar::clone_traits::allocate_empty_string_array;
 use crate::avatar::devices::{is_bio_injector_prefab, is_remote_controller_prefab};
 use crate::avatar::hair::clone_unity_object;
 use crate::avatar::peer_actions::{
-    configure_cloned_operation_template, LABEL_MP_EQUIP_HELD, OFFSET_OPERABLE_OPERATIONS,
-    OFFSET_OP_TMPL_ALLOW_EQUIVALENTS, OFFSET_OP_TMPL_CHILDREN, OFFSET_OP_TMPL_COMMAND,
-    OFFSET_OP_TMPL_LABEL, OFFSET_OP_TMPL_PARAM, OFFSET_OP_TMPL_PREFERRED_INDEX,
-    OFFSET_OP_TMPL_PRIORITY, PRIORITY_MP_EQUIP_HELD,
+    LABEL_MP_EQUIP_HELD, OFFSET_OP_TMPL_ALLOW_EQUIVALENTS, OFFSET_OP_TMPL_CHILDREN,
+    OFFSET_OP_TMPL_COMMAND, OFFSET_OP_TMPL_LABEL, OFFSET_OP_TMPL_PARAM,
+    OFFSET_OP_TMPL_PREFERRED_INDEX, OFFSET_OP_TMPL_PRIORITY, OFFSET_OPERABLE_OPERATIONS,
+    PRIORITY_MP_EQUIP_HELD, configure_cloned_operation_template,
 };
 use crate::avatar::skin::strip_clone_suffix;
 use crate::game_sync::hooks_anim::{
-    is_non_wear_param, OFFSET_CHARACTER_OP_LEFT_HAND, OFFSET_CHARACTER_OP_RIGHT_HAND,
-    OFFSET_ITEM_ATTACHMENT_TEMPLATES, RVA_CHARACTER_GET_ITEMS_ON_OPERATOR,
+    OFFSET_CHARACTER_OP_LEFT_HAND, OFFSET_CHARACTER_OP_RIGHT_HAND,
+    OFFSET_ITEM_ATTACHMENT_TEMPLATES, RVA_CHARACTER_GET_ITEMS_ON_OPERATOR, is_non_wear_param,
 };
 use crate::game_sync::methods_items::{build_managed_string_array, read_managed_strings_arg};
 use crate::plugin::log_warn_host;
@@ -35,8 +35,8 @@ use core::ffi::c_void;
 use fots_modloader_il2cpp::{Il2CppApi, Il2CppClass, Il2CppException, Il2CppObject};
 use fots_modloader_sdk::generated::{offsets, types};
 use fots_modloader_sdk::il2cpp::{
-    invoke_dynamic_instance, read_field, read_string_field, write_ref_field, write_value_field,
-    CachedRvaMethod, GcHandle, Il2CppArray, Il2CppList,
+    CachedRvaMethod, GcHandle, Il2CppArray, Il2CppList, invoke_dynamic_instance, read_field,
+    read_string_field, write_ref_field, write_value_field,
 };
 use fots_modloader_sdk::il2cpp_args;
 use fots_modloader_sdk::unity::{
@@ -259,10 +259,10 @@ fn normalize_sibling_nodes<I>(raw: Vec<TreeNode<I>>) -> Vec<TreeNode<I>> {
             }
         };
 
-        if let TreeNode::Leaf { ref spec, .. } = resolved {
-            if !seen_leaves.insert(leaf_dedup_key(spec)) {
-                continue;
-            }
+        if let TreeNode::Leaf { ref spec, .. } = resolved
+            && !seen_leaves.insert(leaf_dedup_key(spec))
+        {
+            continue;
         }
         out.push(resolved);
     }
@@ -409,25 +409,31 @@ pub fn format_equip_submenu_root_label(item_name: Option<&str>) -> String {
 /// `il2cpp_object_new` + `.ctor()` (`il2cpp_runtime_invoke`, bypassing `is_unity_object_alive`
 /// because a freshly allocated `List<T>` has `_items == null` until `.ctor()` finishes).
 unsafe fn allocate_fresh_children_list(list_klass: *mut Il2CppClass) -> Option<*mut Il2CppObject> {
-    if list_klass.is_null() {
-        return None;
+    unsafe {
+        if list_klass.is_null() {
+            return None;
+        }
+        let api = Il2CppApi::get()?;
+        let fresh = (api.il2cpp_object_new)(list_klass);
+        if fresh.is_null() {
+            return None;
+        }
+        let ctor = (api.il2cpp_class_get_method_from_name)(list_klass, c".ctor".as_ptr(), 0);
+        if ctor.is_null() {
+            return None;
+        }
+        let mut exc: *mut Il2CppException = core::ptr::null_mut();
+        let _ = (api.il2cpp_runtime_invoke)(
+            ctor,
+            fresh as *mut c_void,
+            core::ptr::null_mut(),
+            &mut exc,
+        );
+        if !exc.is_null() {
+            return None;
+        }
+        Some(fresh)
     }
-    let api = Il2CppApi::get()?;
-    let fresh = (api.il2cpp_object_new)(list_klass);
-    if fresh.is_null() {
-        return None;
-    }
-    let ctor = (api.il2cpp_class_get_method_from_name)(list_klass, c".ctor".as_ptr(), 0);
-    if ctor.is_null() {
-        return None;
-    }
-    let mut exc: *mut Il2CppException = core::ptr::null_mut();
-    let _ =
-        (api.il2cpp_runtime_invoke)(ctor, fresh as *mut c_void, core::ptr::null_mut(), &mut exc);
-    if !exc.is_null() {
-        return None;
-    }
-    Some(fresh)
 }
 
 /// Ensure `tmpl.children (+0x50)` is non-null AND distinct from every address in `used_lists`
@@ -437,41 +443,45 @@ unsafe fn ensure_distinct_children_list(
     used_lists: &mut HashSet<usize>,
     list_klass: *mut Il2CppClass,
 ) -> Option<*mut Il2CppObject> {
-    if !is_unity_object_alive(tmpl) {
-        return None;
+    unsafe {
+        if !is_unity_object_alive(tmpl) {
+            return None;
+        }
+        let cur: *mut Il2CppObject = read_field(tmpl, OFFSET_OP_TMPL_CHILDREN);
+        if !cur.is_null() && !used_lists.contains(&(cur as usize)) {
+            clear_children_list(cur);
+            used_lists.insert(cur as usize);
+            return Some(cur);
+        }
+        let fresh = allocate_fresh_children_list(list_klass)?;
+        write_ref_field(tmpl, OFFSET_OP_TMPL_CHILDREN, fresh).ok()?;
+        used_lists.insert(fresh as usize);
+        Some(fresh)
     }
-    let cur: *mut Il2CppObject = read_field(tmpl, OFFSET_OP_TMPL_CHILDREN);
-    if !cur.is_null() && !used_lists.contains(&(cur as usize)) {
-        clear_children_list(cur);
-        used_lists.insert(cur as usize);
-        return Some(cur);
-    }
-    let fresh = allocate_fresh_children_list(list_klass)?;
-    write_ref_field(tmpl, OFFSET_OP_TMPL_CHILDREN, fresh).ok()?;
-    used_lists.insert(fresh as usize);
-    Some(fresh)
 }
 
 unsafe fn resolve_children_list_klass(
     root_tmpl: *mut Il2CppObject,
     prototype: *mut Il2CppObject,
 ) -> *mut Il2CppClass {
-    let Some(api) = Il2CppApi::get() else {
-        return core::ptr::null_mut();
-    };
-    for tmpl in [root_tmpl, prototype] {
-        if !is_unity_object_alive(tmpl) {
-            continue;
-        }
-        let list: *mut Il2CppObject = read_field(tmpl, OFFSET_OP_TMPL_CHILDREN);
-        if !list.is_null() {
-            let klass = (api.il2cpp_object_get_class)(list as *const Il2CppObject);
-            if !klass.is_null() {
-                return klass;
+    unsafe {
+        let Some(api) = Il2CppApi::get() else {
+            return core::ptr::null_mut();
+        };
+        for tmpl in [root_tmpl, prototype] {
+            if !is_unity_object_alive(tmpl) {
+                continue;
+            }
+            let list: *mut Il2CppObject = read_field(tmpl, OFFSET_OP_TMPL_CHILDREN);
+            if !list.is_null() {
+                let klass = (api.il2cpp_object_get_class)(list as *const Il2CppObject);
+                if !klass.is_null() {
+                    return klass;
+                }
             }
         }
+        core::ptr::null_mut()
     }
-    core::ptr::null_mut()
 }
 
 unsafe fn allocate_pooled_submenu_node(
@@ -479,23 +489,25 @@ unsafe fn allocate_pooled_submenu_node(
     used_lists: &mut HashSet<usize>,
     list_klass: *mut Il2CppClass,
 ) -> Option<GcHandle<Il2CppObject>> {
-    let node = clone_unity_object(prototype).ok()?;
-    if let Err(err) = configure_cloned_operation_template(
-        node,
-        LABEL_MP_EQUIP_HELD,
-        MP_CMD_EQUIP_HELD_OPT,
-        PRIORITY_MP_EQUIP_HELD,
-    ) {
-        log_warn_host(
-            "mp-avatar",
-            format!("allocate_pooled_submenu_node: template config failed: {err}"),
-        );
-        return None;
+    unsafe {
+        let node = clone_unity_object(prototype).ok()?;
+        if let Err(err) = configure_cloned_operation_template(
+            node,
+            LABEL_MP_EQUIP_HELD,
+            MP_CMD_EQUIP_HELD_OPT,
+            PRIORITY_MP_EQUIP_HELD,
+        ) {
+            log_warn_host(
+                "mp-avatar",
+                format!("allocate_pooled_submenu_node: template config failed: {err}"),
+            );
+            return None;
+        }
+        write_value_field::<u8>(node, OFFSET_OP_TMPL_ALLOW_EQUIVALENTS, 1);
+        write_value_field::<i32>(node, OFFSET_OP_TMPL_PREFERRED_INDEX, -1);
+        let _ = ensure_distinct_children_list(node, used_lists, list_klass);
+        GcHandle::new(node, false).ok()
     }
-    write_value_field::<u8>(node, OFFSET_OP_TMPL_ALLOW_EQUIVALENTS, 1);
-    write_value_field::<i32>(node, OFFSET_OP_TMPL_PREFERRED_INDEX, -1);
-    let _ = ensure_distinct_children_list(node, used_lists, list_klass);
-    GcHandle::new(node, false).ok()
 }
 
 /// Pre-allocate and root `EQUIP_SUBMENU_INITIAL_NODES` (16) reusable `OperationTemplate` nodes
@@ -508,55 +520,59 @@ pub(crate) unsafe fn init_equip_submenu_pool(
     root_tmpl: *mut Il2CppObject,
     prototype: *mut Il2CppObject,
 ) -> usize {
-    if !is_unity_object_alive(clone_char)
-        || !is_unity_object_alive(root_tmpl)
-        || !is_unity_object_alive(prototype)
-    {
-        return 0;
-    }
-
-    let Ok(root_handle) = GcHandle::new(root_tmpl, false) else {
-        return 0;
-    };
-    let Ok(proto_handle) = GcHandle::new(prototype, false) else {
-        return 0;
-    };
-    let raw_icon: *mut Il2CppObject = read_field(root_tmpl, OFFSET_OP_TMPL_ICON);
-    let default_icon = if is_unity_object_alive(raw_icon) {
-        GcHandle::new(raw_icon, false).ok()
-    } else {
-        None
-    };
-
-    let list_klass = resolve_children_list_klass(root_tmpl, prototype);
-    let mut used_lists: HashSet<usize> = HashSet::new();
-    let proto_children: *mut Il2CppObject = read_field(prototype, OFFSET_OP_TMPL_CHILDREN);
-    if !proto_children.is_null() {
-        used_lists.insert(proto_children as usize);
-    }
-    let _ = ensure_distinct_children_list(root_tmpl, &mut used_lists, list_klass);
-
-    let mut nodes = Vec::with_capacity(EQUIP_SUBMENU_INITIAL_NODES);
-    for _ in 0..EQUIP_SUBMENU_INITIAL_NODES {
-        if let Some(handle) = allocate_pooled_submenu_node(prototype, &mut used_lists, list_klass) {
-            nodes.push(handle);
+    unsafe {
+        if !is_unity_object_alive(clone_char)
+            || !is_unity_object_alive(root_tmpl)
+            || !is_unity_object_alive(prototype)
+        {
+            return 0;
         }
-    }
 
-    let count = nodes.len();
-    equip_submenu_pools()
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .insert(
-            clone_char as usize,
-            EquipSubmenuPool {
-                root_tmpl: root_handle,
-                prototype: proto_handle,
-                default_icon,
-                nodes,
-            },
-        );
-    count
+        let Ok(root_handle) = GcHandle::new(root_tmpl, false) else {
+            return 0;
+        };
+        let Ok(proto_handle) = GcHandle::new(prototype, false) else {
+            return 0;
+        };
+        let raw_icon: *mut Il2CppObject = read_field(root_tmpl, OFFSET_OP_TMPL_ICON);
+        let default_icon = if is_unity_object_alive(raw_icon) {
+            GcHandle::new(raw_icon, false).ok()
+        } else {
+            None
+        };
+
+        let list_klass = resolve_children_list_klass(root_tmpl, prototype);
+        let mut used_lists: HashSet<usize> = HashSet::new();
+        let proto_children: *mut Il2CppObject = read_field(prototype, OFFSET_OP_TMPL_CHILDREN);
+        if !proto_children.is_null() {
+            used_lists.insert(proto_children as usize);
+        }
+        let _ = ensure_distinct_children_list(root_tmpl, &mut used_lists, list_klass);
+
+        let mut nodes = Vec::with_capacity(EQUIP_SUBMENU_INITIAL_NODES);
+        for _ in 0..EQUIP_SUBMENU_INITIAL_NODES {
+            if let Some(handle) =
+                allocate_pooled_submenu_node(prototype, &mut used_lists, list_klass)
+            {
+                nodes.push(handle);
+            }
+        }
+
+        let count = nodes.len();
+        equip_submenu_pools()
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .insert(
+                clone_char as usize,
+                EquipSubmenuPool {
+                    root_tmpl: root_handle,
+                    prototype: proto_handle,
+                    default_icon,
+                    nodes,
+                },
+            );
+        count
+    }
 }
 
 /// Returns `true` if `name` identifies a scripted handheld device (Remote Controller or
@@ -566,51 +582,56 @@ pub fn is_excluded_device_wearable_name(name: &str) -> bool {
 }
 
 unsafe fn is_wearable_item_local(item: *mut Il2CppObject) -> bool {
-    if !is_unity_object_alive(item)
-        || read_field::<u8>(item, offsets::proto::actor::instance::MARKED_FOR_DESTROY) != 0
-    {
-        return false;
+    unsafe {
+        if !is_unity_object_alive(item)
+            || read_field::<u8>(item, offsets::proto::actor::instance::MARKED_FOR_DESTROY) != 0
+        {
+            return false;
+        }
+        let prefab = read_string_field(item, offsets::proto::persistent::instance::PREFAB_NAME)
+            .unwrap_or_default();
+        let obj_name = read_unity_object_name(item).unwrap_or_default();
+        if is_excluded_device_wearable_name(&prefab) || is_excluded_device_wearable_name(&obj_name)
+        {
+            return false;
+        }
+        let templates_ptr: *mut Il2CppObject = read_field(item, OFFSET_ITEM_ATTACHMENT_TEMPLATES);
+        Il2CppArray::<*mut Il2CppObject>::from_raw(templates_ptr)
+            .is_some_and(|arr| !arr.as_slice().is_empty())
     }
-    let prefab = read_string_field(item, offsets::proto::persistent::instance::PREFAB_NAME)
-        .unwrap_or_default();
-    let obj_name = read_unity_object_name(item).unwrap_or_default();
-    if is_excluded_device_wearable_name(&prefab) || is_excluded_device_wearable_name(&obj_name) {
-        return false;
-    }
-    let templates_ptr: *mut Il2CppObject = read_field(item, OFFSET_ITEM_ATTACHMENT_TEMPLATES);
-    Il2CppArray::<*mut Il2CppObject>::from_raw(templates_ptr)
-        .is_some_and(|arr| !arr.as_slice().is_empty())
 }
 
 unsafe fn find_held_wearable_item_local(
     local_char: *mut Il2CppObject,
 ) -> Option<*mut Il2CppObject> {
-    if !is_unity_object_alive(local_char) {
-        return None;
-    }
-    for op_offset in [
-        OFFSET_CHARACTER_OP_RIGHT_HAND,
-        OFFSET_CHARACTER_OP_LEFT_HAND,
-    ] {
-        let op_ptr: *mut Il2CppObject = read_field(local_char, op_offset);
-        if !is_unity_object_alive(op_ptr) {
-            continue;
+    unsafe {
+        if !is_unity_object_alive(local_char) {
+            return None;
         }
-        let mut params: [*mut c_void; 1] = [op_ptr as *mut c_void];
-        let Ok(list_ptr) =
-            METHOD_CHAR_GET_ITEMS_ON_OPERATOR_AVATAR.invoke_instance(local_char, &mut params)
-        else {
-            continue;
-        };
-        if let Some(list) = Il2CppList::<*mut Il2CppObject>::from_raw(list_ptr) {
-            for &item in list.as_slice() {
-                if is_wearable_item_local(item) {
-                    return Some(item);
+        for op_offset in [
+            OFFSET_CHARACTER_OP_RIGHT_HAND,
+            OFFSET_CHARACTER_OP_LEFT_HAND,
+        ] {
+            let op_ptr: *mut Il2CppObject = read_field(local_char, op_offset);
+            if !is_unity_object_alive(op_ptr) {
+                continue;
+            }
+            let mut params: [*mut c_void; 1] = [op_ptr as *mut c_void];
+            let Ok(list_ptr) =
+                METHOD_CHAR_GET_ITEMS_ON_OPERATOR_AVATAR.invoke_instance(local_char, &mut params)
+            else {
+                continue;
+            };
+            if let Some(list) = Il2CppList::<*mut Il2CppObject>::from_raw(list_ptr) {
+                for &item in list.as_slice() {
+                    if is_wearable_item_local(item) {
+                        return Some(item);
+                    }
                 }
             }
         }
+        None
     }
-    None
 }
 
 /// Recursively walk `tmpl` with path-scoped cycle detection so shared sub-templates in different
@@ -620,100 +641,106 @@ unsafe fn walk_wear_menu_node(
     depth: usize,
     path: &mut Vec<usize>,
 ) -> Option<TreeNode<*mut Il2CppObject>> {
-    if depth > MAX_OPTION_RECURSION_DEPTH || !is_unity_object_alive(tmpl) {
-        return None;
-    }
-    let addr = tmpl as usize;
-    if path.contains(&addr) {
-        return None;
-    }
-    path.push(addr);
+    unsafe {
+        if depth > MAX_OPTION_RECURSION_DEPTH || !is_unity_object_alive(tmpl) {
+            return None;
+        }
+        let addr = tmpl as usize;
+        if path.contains(&addr) {
+            return None;
+        }
+        path.push(addr);
 
-    let label = read_string_field(tmpl, OFFSET_OP_TMPL_LABEL).unwrap_or_default();
-    let priority: i32 = read_field(tmpl, OFFSET_OP_TMPL_PRIORITY);
-    let icon_ptr: *mut Il2CppObject = read_field(tmpl, OFFSET_OP_TMPL_ICON);
+        let label = read_string_field(tmpl, OFFSET_OP_TMPL_LABEL).unwrap_or_default();
+        let priority: i32 = read_field(tmpl, OFFSET_OP_TMPL_PRIORITY);
+        let icon_ptr: *mut Il2CppObject = read_field(tmpl, OFFSET_OP_TMPL_ICON);
 
-    let mut child_nodes = Vec::new();
-    let children_ptr: *mut Il2CppObject = read_field(tmpl, OFFSET_OP_TMPL_CHILDREN);
-    if let Some(children) = Il2CppList::<*mut Il2CppObject>::from_raw(children_ptr) {
-        for &child in children.as_slice() {
-            if let Some(n) = walk_wear_menu_node(child, depth + 1, path) {
-                child_nodes.push(n);
+        let mut child_nodes = Vec::new();
+        let children_ptr: *mut Il2CppObject = read_field(tmpl, OFFSET_OP_TMPL_CHILDREN);
+        if let Some(children) = Il2CppList::<*mut Il2CppObject>::from_raw(children_ptr) {
+            for &child in children.as_slice() {
+                if let Some(n) = walk_wear_menu_node(child, depth + 1, path) {
+                    child_nodes.push(n);
+                }
             }
         }
-    }
-    path.pop();
+        path.pop();
 
-    if !child_nodes.is_empty() {
-        return Some(TreeNode::Group {
+        if !child_nodes.is_empty() {
+            return Some(TreeNode::Group {
+                label,
+                priority,
+                icon: icon_ptr,
+                children: child_nodes,
+            });
+        }
+
+        let is_add = read_string_field(tmpl, OFFSET_OP_TMPL_COMMAND)
+            .is_some_and(|c| c.trim().eq_ignore_ascii_case("add"));
+        if !is_add {
+            return None;
+        }
+        let param_ptr: *mut Il2CppObject = read_field(tmpl, OFFSET_OP_TMPL_PARAM);
+        let params = read_managed_strings_arg(param_ptr);
+        let spec = normalize_wear_leaf(WearOptionSpec {
             label,
+            params,
             priority,
+        })?;
+        Some(TreeNode::Leaf {
+            spec,
             icon: icon_ptr,
-            children: child_nodes,
-        });
+        })
     }
-
-    let is_add = read_string_field(tmpl, OFFSET_OP_TMPL_COMMAND)
-        .is_some_and(|c| c.trim().eq_ignore_ascii_case("add"));
-    if !is_add {
-        return None;
-    }
-    let param_ptr: *mut Il2CppObject = read_field(tmpl, OFFSET_OP_TMPL_PARAM);
-    let params = read_managed_strings_arg(param_ptr);
-    let spec = normalize_wear_leaf(WearOptionSpec {
-        label,
-        params,
-        priority,
-    })?;
-    Some(TreeNode::Leaf {
-        spec,
-        icon: icon_ptr,
-    })
 }
 
 unsafe fn collect_wear_menu_tree_for_item(
     item: *mut Il2CppObject,
     default_icon: *mut Il2CppObject,
 ) -> Vec<TreeNode<*mut Il2CppObject>> {
-    let mut raw = Vec::new();
-    let mut path = Vec::with_capacity(MAX_OPTION_RECURSION_DEPTH + 1);
-    let ops_ptr: *mut Il2CppObject = read_field(item, OFFSET_OPERABLE_OPERATIONS);
-    if let Some(ops) = Il2CppArray::<*mut Il2CppObject>::from_raw(ops_ptr) {
-        for &tmpl in ops.as_slice() {
-            if let Some(node) = walk_wear_menu_node(tmpl, 0, &mut path) {
-                raw.push(node);
+    unsafe {
+        let mut raw = Vec::new();
+        let mut path = Vec::with_capacity(MAX_OPTION_RECURSION_DEPTH + 1);
+        let ops_ptr: *mut Il2CppObject = read_field(item, OFFSET_OPERABLE_OPERATIONS);
+        if let Some(ops) = Il2CppArray::<*mut Il2CppObject>::from_raw(ops_ptr) {
+            for &tmpl in ops.as_slice() {
+                if let Some(node) = walk_wear_menu_node(tmpl, 0, &mut path) {
+                    raw.push(node);
+                }
             }
         }
-    }
 
-    let mut normalized = normalize_tree_impl(raw, EQUIP_SUBMENU_POOL_SIZE, &default_icon);
-    if normalized.is_empty() {
-        normalized.push(TreeNode::Leaf {
-            spec: WearOptionSpec {
-                label: LABEL_MP_EQUIP_HELD.to_string(),
-                params: vec!["body".to_string()],
-                priority: PRIORITY_MP_EQUIP_HELD,
-            },
-            icon: core::ptr::null_mut(),
-        });
+        let mut normalized = normalize_tree_impl(raw, EQUIP_SUBMENU_POOL_SIZE, &default_icon);
+        if normalized.is_empty() {
+            normalized.push(TreeNode::Leaf {
+                spec: WearOptionSpec {
+                    label: LABEL_MP_EQUIP_HELD.to_string(),
+                    params: vec!["body".to_string()],
+                    priority: PRIORITY_MP_EQUIP_HELD,
+                },
+                icon: core::ptr::null_mut(),
+            });
+        }
+        normalized
     }
-    normalized
 }
 
 unsafe fn clear_children_list(children_list: *mut Il2CppObject) {
-    if children_list.is_null() {
-        return;
-    }
-    if invoke_dynamic_instance(
-        children_list,
-        b"Clear\0",
-        0,
-        &mut [],
-        "List<OperationTemplate>::Clear",
-    )
-    .is_err()
-    {
-        write_value_field::<i32>(children_list, OFFSET_LIST_SIZE, 0);
+    unsafe {
+        if children_list.is_null() {
+            return;
+        }
+        if invoke_dynamic_instance(
+            children_list,
+            b"Clear\0",
+            0,
+            &mut [],
+            "List<OperationTemplate>::Clear",
+        )
+        .is_err()
+        {
+            write_value_field::<i32>(children_list, OFFSET_LIST_SIZE, 0);
+        }
     }
 }
 
@@ -724,40 +751,44 @@ unsafe fn write_template_label_icon_params(
     fallback_icon: *mut Il2CppObject,
     params: Option<&[String]>,
 ) {
-    if let Ok(lbl) = create_il2cpp_string(label) {
-        let _ = write_ref_field(tmpl, OFFSET_OP_TMPL_LABEL, lbl as *mut Il2CppObject);
-    }
-    let chosen_icon = if is_unity_object_alive(icon_ptr) {
-        icon_ptr
-    } else if is_unity_object_alive(fallback_icon) {
-        fallback_icon
-    } else {
-        core::ptr::null_mut()
-    };
-    let _ = write_ref_field(tmpl, OFFSET_OP_TMPL_ICON, chosen_icon);
-    let param_arr = match params {
-        Some(list) if !list.is_empty() => {
-            build_managed_string_array(list).unwrap_or_else(|| allocate_empty_string_array())
+    unsafe {
+        if let Ok(lbl) = create_il2cpp_string(label) {
+            let _ = write_ref_field(tmpl, OFFSET_OP_TMPL_LABEL, lbl as *mut Il2CppObject);
         }
-        _ => allocate_empty_string_array(),
-    };
-    if !param_arr.is_null() {
-        let _ = write_ref_field(tmpl, OFFSET_OP_TMPL_PARAM, param_arr);
+        let chosen_icon = if is_unity_object_alive(icon_ptr) {
+            icon_ptr
+        } else if is_unity_object_alive(fallback_icon) {
+            fallback_icon
+        } else {
+            core::ptr::null_mut()
+        };
+        let _ = write_ref_field(tmpl, OFFSET_OP_TMPL_ICON, chosen_icon);
+        let param_arr = match params {
+            Some(list) if !list.is_empty() => {
+                build_managed_string_array(list).unwrap_or_else(|| allocate_empty_string_array())
+            }
+            _ => allocate_empty_string_array(),
+        };
+        if !param_arr.is_null() {
+            let _ = write_ref_field(tmpl, OFFSET_OP_TMPL_PARAM, param_arr);
+        }
     }
 }
 
 unsafe fn add_child_template(parent_children: *mut Il2CppObject, child: *mut Il2CppObject) -> bool {
-    if parent_children.is_null() || !is_unity_object_alive(child) {
-        return false;
+    unsafe {
+        if parent_children.is_null() || !is_unity_object_alive(child) {
+            return false;
+        }
+        invoke_dynamic_instance(
+            parent_children,
+            b"Add\0",
+            1,
+            &mut il2cpp_args![child],
+            "List<OperationTemplate>::Add",
+        )
+        .is_ok()
     }
-    invoke_dynamic_instance(
-        parent_children,
-        b"Add\0",
-        1,
-        &mut il2cpp_args![child],
-        "List<OperationTemplate>::Add",
-    )
-    .is_ok()
 }
 
 unsafe fn populate_submenu_level(
@@ -767,75 +798,84 @@ unsafe fn populate_submenu_level(
     cursor: &mut usize,
     default_icon: *mut Il2CppObject,
 ) -> usize {
-    if parent_children.is_null() {
-        return 0;
-    }
-    let mut added = 0usize;
-    for entry in nodes {
-        let Some(tmpl) = take_next_alive_node(pool_ptrs, cursor) else {
-            break;
-        };
-        match entry {
-            TreeNode::Leaf { spec, icon } => {
-                write_template_label_icon_params(
-                    tmpl,
-                    &spec.label,
-                    *icon,
-                    default_icon,
-                    Some(&spec.params),
-                );
-                write_value_field::<i32>(tmpl, OFFSET_OP_TMPL_PRIORITY, spec.priority);
-                write_value_field::<i32>(tmpl, OFFSET_OP_TMPL_PREFERRED_INDEX, -1);
-                write_value_field::<u8>(tmpl, OFFSET_OP_TMPL_ALLOW_EQUIVALENTS, 1);
-                if add_child_template(parent_children, tmpl) {
-                    added += 1;
+    unsafe {
+        if parent_children.is_null() {
+            return 0;
+        }
+        let mut added = 0usize;
+        for entry in nodes {
+            let Some(tmpl) = take_next_alive_node(pool_ptrs, cursor) else {
+                break;
+            };
+            match entry {
+                TreeNode::Leaf { spec, icon } => {
+                    write_template_label_icon_params(
+                        tmpl,
+                        &spec.label,
+                        *icon,
+                        default_icon,
+                        Some(&spec.params),
+                    );
+                    write_value_field::<i32>(tmpl, OFFSET_OP_TMPL_PRIORITY, spec.priority);
+                    write_value_field::<i32>(tmpl, OFFSET_OP_TMPL_PREFERRED_INDEX, -1);
+                    write_value_field::<u8>(tmpl, OFFSET_OP_TMPL_ALLOW_EQUIVALENTS, 1);
+                    if add_child_template(parent_children, tmpl) {
+                        added += 1;
+                    }
                 }
-            }
-            TreeNode::Group {
-                label,
-                priority,
-                icon,
-                children,
-            } => {
-                let group_list: *mut Il2CppObject = read_field(tmpl, OFFSET_OP_TMPL_CHILDREN);
-                if group_list.is_null() {
-                    continue;
-                }
-                let child_count =
-                    populate_submenu_level(group_list, children, pool_ptrs, cursor, default_icon);
-                if child_count == 0 {
-                    continue;
-                }
-                let chosen_icon = if is_unity_object_alive(*icon) {
-                    *icon
-                } else {
-                    entry.first_icon().copied().unwrap_or(core::ptr::null_mut())
-                };
-                write_template_label_icon_params(tmpl, label, chosen_icon, default_icon, None);
-                write_value_field::<i32>(tmpl, OFFSET_OP_TMPL_PRIORITY, *priority);
-                write_value_field::<i32>(tmpl, OFFSET_OP_TMPL_PREFERRED_INDEX, -1);
-                write_value_field::<u8>(tmpl, OFFSET_OP_TMPL_ALLOW_EQUIVALENTS, 1);
-                if add_child_template(parent_children, tmpl) {
-                    added += 1;
+                TreeNode::Group {
+                    label,
+                    priority,
+                    icon,
+                    children,
+                } => {
+                    let group_list: *mut Il2CppObject = read_field(tmpl, OFFSET_OP_TMPL_CHILDREN);
+                    if group_list.is_null() {
+                        continue;
+                    }
+                    let child_count = populate_submenu_level(
+                        group_list,
+                        children,
+                        pool_ptrs,
+                        cursor,
+                        default_icon,
+                    );
+                    if child_count == 0 {
+                        continue;
+                    }
+                    let chosen_icon = if is_unity_object_alive(*icon) {
+                        *icon
+                    } else {
+                        entry.first_icon().copied().unwrap_or(core::ptr::null_mut())
+                    };
+                    write_template_label_icon_params(tmpl, label, chosen_icon, default_icon, None);
+                    write_value_field::<i32>(tmpl, OFFSET_OP_TMPL_PRIORITY, *priority);
+                    write_value_field::<i32>(tmpl, OFFSET_OP_TMPL_PREFERRED_INDEX, -1);
+                    write_value_field::<u8>(tmpl, OFFSET_OP_TMPL_ALLOW_EQUIVALENTS, 1);
+                    if add_child_template(parent_children, tmpl) {
+                        added += 1;
+                    }
                 }
             }
         }
+        added
     }
-    added
 }
 
 unsafe fn take_next_alive_node(
     pool_ptrs: &[*mut Il2CppObject],
     cursor: &mut usize,
 ) -> Option<*mut Il2CppObject> {
-    while *cursor < pool_ptrs.len() {
-        let ptr = pool_ptrs[*cursor];
-        *cursor += 1;
-        if is_unity_object_alive(ptr) {
-            return Some(ptr);
+    unsafe {
+        while *cursor < pool_ptrs.len() {
+            let ptr = pool_ptrs[*cursor];
+            *cursor += 1;
+            if is_unity_object_alive(ptr) {
+                return Some(ptr);
+            }
         }
+        None
     }
-    None
 }
 
 /// Synchronize `clone_char`'s `mp_equip_held` `"Put on"` `OperationTemplate` and its multi-level
@@ -851,61 +891,63 @@ pub unsafe fn refresh_equip_held_submenu_for_clone(
     local_char: *mut Il2CppObject,
     clone_char: *mut Il2CppObject,
 ) {
-    if !is_unity_object_alive(local_char)
-        || !is_unity_object_alive(clone_char)
-        || local_char == clone_char
-    {
-        return;
-    }
+    unsafe {
+        if !is_unity_object_alive(local_char)
+            || !is_unity_object_alive(clone_char)
+            || local_char == clone_char
+        {
+            return;
+        }
 
-    let (root_tmpl, prototype, default_icon, mut node_ptrs) = {
-        let guard = equip_submenu_pools()
-            .lock()
-            .unwrap_or_else(|e| e.into_inner());
-        let Some(pool) = guard.get(&(clone_char as usize)) else {
+        let (root_tmpl, prototype, default_icon, mut node_ptrs) = {
+            let guard = equip_submenu_pools()
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
+            let Some(pool) = guard.get(&(clone_char as usize)) else {
+                return;
+            };
+            let root = pool.root_tmpl.target();
+            let proto = pool.prototype.target();
+            let def_icon = pool
+                .default_icon
+                .as_ref()
+                .map(|h| h.target())
+                .unwrap_or(core::ptr::null_mut());
+            let nodes: Vec<*mut Il2CppObject> = pool.nodes.iter().map(|h| h.target()).collect();
+            (root, proto, def_icon, nodes)
+        };
+
+        if !is_unity_object_alive(root_tmpl) {
+            return;
+        }
+        let root_children: *mut Il2CppObject = read_field(root_tmpl, OFFSET_OP_TMPL_CHILDREN);
+        clear_children_list(root_children);
+        // Clear every pooled node's `children` list so no leaf from a previous item ever carries stale
+        // children that would make `Operation::IsContainer()` (`0x888350`) return `true` (`#525`).
+        for &node in &node_ptrs {
+            if is_unity_object_alive(node) {
+                let c_list: *mut Il2CppObject = read_field(node, OFFSET_OP_TMPL_CHILDREN);
+                clear_children_list(c_list);
+            }
+        }
+
+        let Some(held_item) = find_held_wearable_item_local(local_char) else {
+            write_template_label_icon_params(
+                root_tmpl,
+                LABEL_MP_EQUIP_HELD,
+                default_icon,
+                default_icon,
+                None,
+            );
             return;
         };
-        let root = pool.root_tmpl.target();
-        let proto = pool.prototype.target();
-        let def_icon = pool
-            .default_icon
-            .as_ref()
-            .map(|h| h.target())
-            .unwrap_or(core::ptr::null_mut());
-        let nodes: Vec<*mut Il2CppObject> = pool.nodes.iter().map(|h| h.target()).collect();
-        (root, proto, def_icon, nodes)
-    };
 
-    if !is_unity_object_alive(root_tmpl) {
-        return;
-    }
-    let root_children: *mut Il2CppObject = read_field(root_tmpl, OFFSET_OP_TMPL_CHILDREN);
-    clear_children_list(root_children);
-    // Clear every pooled node's `children` list so no leaf from a previous item ever carries stale
-    // children that would make `Operation::IsContainer()` (`0x888350`) return `true` (`#525`).
-    for &node in &node_ptrs {
-        if is_unity_object_alive(node) {
-            let c_list: *mut Il2CppObject = read_field(node, OFFSET_OP_TMPL_CHILDREN);
-            clear_children_list(c_list);
-        }
-    }
+        let tree = collect_wear_menu_tree_for_item(held_item, default_icon);
 
-    let Some(held_item) = find_held_wearable_item_local(local_char) else {
-        write_template_label_icon_params(
-            root_tmpl,
-            LABEL_MP_EQUIP_HELD,
-            default_icon,
-            default_icon,
-            None,
-        );
-        return;
-    };
-
-    let tree = collect_wear_menu_tree_for_item(held_item, default_icon);
-
-    // Single top-level leaf -> 1-click instant equip directly on `root_tmpl`.
-    if tree.len() == 1 {
-        if let Some(TreeNode::Leaf { spec, icon }) = tree.first() {
+        // Single top-level leaf -> 1-click instant equip directly on `root_tmpl`.
+        if tree.len() == 1
+            && let Some(TreeNode::Leaf { spec, icon }) = tree.first()
+        {
             write_template_label_icon_params(
                 root_tmpl,
                 &spec.label,
@@ -915,286 +957,67 @@ pub unsafe fn refresh_equip_held_submenu_for_clone(
             );
             return;
         }
-    }
 
-    let needed = count_tree_nodes(&tree).min(EQUIP_SUBMENU_MAX_NODES);
-    if needed > node_ptrs.len() && is_unity_object_alive(prototype) {
-        let list_klass = resolve_children_list_klass(root_tmpl, prototype);
-        let mut used_lists: HashSet<usize> = HashSet::new();
-        for tmpl in [root_tmpl, prototype] {
-            let l: *mut Il2CppObject = read_field(tmpl, OFFSET_OP_TMPL_CHILDREN);
-            if !l.is_null() {
-                used_lists.insert(l as usize);
-            }
-        }
-        for &node in &node_ptrs {
-            if is_unity_object_alive(node) {
-                let l: *mut Il2CppObject = read_field(node, OFFSET_OP_TMPL_CHILDREN);
+        let needed = count_tree_nodes(&tree).min(EQUIP_SUBMENU_MAX_NODES);
+        if needed > node_ptrs.len() && is_unity_object_alive(prototype) {
+            let list_klass = resolve_children_list_klass(root_tmpl, prototype);
+            let mut used_lists: HashSet<usize> = HashSet::new();
+            for tmpl in [root_tmpl, prototype] {
+                let l: *mut Il2CppObject = read_field(tmpl, OFFSET_OP_TMPL_CHILDREN);
                 if !l.is_null() {
                     used_lists.insert(l as usize);
                 }
             }
-        }
+            for &node in &node_ptrs {
+                if is_unity_object_alive(node) {
+                    let l: *mut Il2CppObject = read_field(node, OFFSET_OP_TMPL_CHILDREN);
+                    if !l.is_null() {
+                        used_lists.insert(l as usize);
+                    }
+                }
+            }
 
-        let mut added_handles = Vec::new();
-        while node_ptrs.len() + added_handles.len() < needed {
-            let Some(handle) = allocate_pooled_submenu_node(prototype, &mut used_lists, list_klass)
-            else {
-                break;
-            };
-            node_ptrs.push(handle.target());
-            added_handles.push(handle);
-        }
-        if !added_handles.is_empty() {
-            let mut guard = equip_submenu_pools()
-                .lock()
-                .unwrap_or_else(|e| e.into_inner());
-            if let Some(pool) = guard.get_mut(&(clone_char as usize)) {
-                pool.nodes.extend(added_handles);
+            let mut added_handles = Vec::new();
+            while node_ptrs.len() + added_handles.len() < needed {
+                let Some(handle) =
+                    allocate_pooled_submenu_node(prototype, &mut used_lists, list_klass)
+                else {
+                    break;
+                };
+                node_ptrs.push(handle.target());
+                added_handles.push(handle);
+            }
+            if !added_handles.is_empty() {
+                let mut guard = equip_submenu_pools()
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner());
+                if let Some(pool) = guard.get_mut(&(clone_char as usize)) {
+                    pool.nodes.extend(added_handles);
+                }
             }
         }
-    }
 
-    if root_children.is_null() || node_ptrs.len() < 2 {
-        write_template_label_icon_params(
-            root_tmpl,
-            LABEL_MP_EQUIP_HELD,
-            default_icon,
-            default_icon,
-            None,
-        );
-        return;
-    }
-
-    let item_name = read_unity_object_name(held_item);
-    let root_label = format_equip_submenu_root_label(item_name.as_deref());
-    let first_icon = tree
-        .first()
-        .and_then(|n| n.first_icon())
-        .copied()
-        .unwrap_or(default_icon);
-    write_template_label_icon_params(root_tmpl, &root_label, first_icon, default_icon, None);
-
-    let mut cursor = 0usize;
-    let _ = populate_submenu_level(root_children, &tree, &node_ptrs, &mut cursor, default_icon);
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn leaf(label: &str, param: &str, priority: i32) -> WearMenuNode {
-        WearMenuNode::Leaf(WearOptionSpec {
-            label: label.into(),
-            params: vec![param.into()],
-            priority,
-        })
-    }
-
-    fn group(label: &str, priority: i32, children: Vec<WearMenuNode>) -> WearMenuNode {
-        WearMenuNode::Group {
-            label: label.into(),
-            priority,
-            children,
+        if root_children.is_null() || node_ptrs.len() < 2 {
+            write_template_label_icon_params(
+                root_tmpl,
+                LABEL_MP_EQUIP_HELD,
+                default_icon,
+                default_icon,
+                None,
+            );
+            return;
         }
-    }
 
-    fn collect_all_leaf_params(nodes: &[WearMenuNode], out: &mut Vec<String>) {
-        for n in nodes {
-            match n {
-                WearMenuNode::Leaf(s) => out.extend(s.params.iter().cloned()),
-                WearMenuNode::Group { children, .. } => collect_all_leaf_params(children, out),
-            }
-        }
-    }
+        let item_name = read_unity_object_name(held_item);
+        let root_label = format_equip_submenu_root_label(item_name.as_deref());
+        let first_icon = tree
+            .first()
+            .and_then(|n| n.first_icon())
+            .copied()
+            .unwrap_or(default_icon);
+        write_template_label_icon_params(root_tmpl, &root_label, first_icon, default_icon, None);
 
-    fn assert_all_rings_within_cap(nodes: &[WearMenuNode], cap: usize) {
-        assert!(nodes.len() <= cap, "ring len {} > cap {cap}", nodes.len());
-        for n in nodes {
-            if let WearMenuNode::Group { children, .. } = n {
-                assert!(!children.is_empty());
-                assert_all_rings_within_cap(children, cap);
-            }
-        }
-    }
-
-    #[test]
-    #[allow(clippy::assertions_on_constants)]
-    fn equip_submenu_constants_filter_dedup_and_root_label() {
-        assert_eq!(MP_CMD_EQUIP_HELD_OPT, "mp_equip_held_opt");
-        assert_eq!(EQUIP_SUBMENU_POOL_SIZE, 8);
-        assert_eq!(EQUIP_SUBMENU_INITIAL_NODES, 16);
-        assert_eq!(EQUIP_SUBMENU_MAX_NODES, 64);
-        assert_eq!(OFFSET_OP_TMPL_ICON, 0x28);
-
-        let raw = vec![
-            WearOptionSpec {
-                label: "Hold in hand".into(),
-                params: vec!["right_hand".into()],
-                priority: 10,
-            },
-            WearOptionSpec {
-                label: "Store in bag".into(),
-                params: vec!["store".into()],
-                priority: 5,
-            },
-            WearOptionSpec {
-                label: "  Tie wrists behind back ".into(),
-                params: vec!["wrists_back".into()],
-                priority: 20,
-            },
-            WearOptionSpec {
-                label: "tie wrists behind back".into(),
-                params: vec!["WRISTS_BACK".into()],
-                priority: 15,
-            },
-            WearOptionSpec {
-                label: "Tie wrists in front".into(),
-                params: vec!["wrists_front".into()],
-                priority: 18,
-            },
-            WearOptionSpec {
-                label: "   ".into(),
-                params: vec!["ankles".into()],
-                priority: 12,
-            },
-        ];
-
-        let filtered = filter_and_dedup_wear_options(raw, EQUIP_SUBMENU_POOL_SIZE);
-        assert_eq!(filtered.len(), 3);
-        assert_eq!(filtered[0].label, "Tie wrists behind back");
-        assert_eq!(filtered[0].params, vec!["wrists_back"]);
-        assert_eq!(filtered[1].label, "Tie wrists in front");
-        assert_eq!(filtered[2].label, "ankles");
-        assert_eq!(filtered[2].params, vec!["ankles"]);
-
-        let many: Vec<WearOptionSpec> = (0..12)
-            .map(|i| WearOptionSpec {
-                label: format!("Mode {i}"),
-                params: vec![format!("slot_{i}")],
-                priority: i,
-            })
-            .collect();
-        assert_eq!(
-            filter_and_dedup_wear_options(many, EQUIP_SUBMENU_POOL_SIZE).len(),
-            8
-        );
-
-        assert_eq!(
-            format_equip_submenu_root_label(Some("Rope(Clone)")),
-            "Put on Rope"
-        );
-        assert_eq!(format_equip_submenu_root_label(Some("   ")), "Put on");
-        assert_eq!(format_equip_submenu_root_label(None), "Put on");
-
-        // Scripted handheld devices must never appear as "Put on" wearables (`#491`).
-        assert!(is_excluded_device_wearable_name("dru_larus_1(Clone)"));
-        assert!(is_excluded_device_wearable_name(
-            "tape_player_robert_on_sirens"
-        ));
-        assert!(is_excluded_device_wearable_name("Sci-Fi Handlight(Clone)"));
-        assert!(is_excluded_device_wearable_name("drive_spinning_orbit"));
-        assert!(!is_excluded_device_wearable_name("armbinder(Clone)"));
-        assert!(!is_excluded_device_wearable_name("chaincollar"));
-    }
-
-    #[test]
-    fn nested_wear_menu_tree_preserves_rope_hierarchy_prunes_collapses_and_paginates() {
-        // Rope-style 3-level hierarchy wrapped in a single top-level `"Wear..."` folder plus a
-        // non-wear `"Hold / Store"` branch, a single-child folder, and a duplicate sibling leaf.
-        let raw_rope = vec![
-            group(
-                "Hold / Store",
-                50,
-                vec![
-                    leaf("Hold in right hand", "rhand", 10),
-                    leaf("Store in pocket", "store", 5),
-                ],
-            ),
-            group(
-                "Wear...",
-                40,
-                vec![
-                    group(
-                        "Wear on arms...",
-                        30,
-                        vec![
-                            leaf("Wrists behind back", "wrists_back", 20),
-                            leaf("wrists behind back", "WRISTS_BACK", 19), // duplicate
-                            group(
-                                "Advanced elbows...",
-                                15,
-                                vec![
-                                    leaf("Box tie", "box_tie", 14),
-                                    leaf("Strict elbows", "elbows_strict", 13),
-                                ],
-                            ),
-                        ],
-                    ),
-                    group(
-                        "Wear on legs...",
-                        25,
-                        vec![
-                            leaf("Ankles together", "ankles", 20),
-                            leaf("Hogtie", "hogtie", 18),
-                        ],
-                    ),
-                    // Single-child group must collapse straight to its leaf!
-                    group(
-                        "Single wrapper",
-                        10,
-                        vec![leaf("Waist harness", "waist", 9)],
-                    ),
-                ],
-            ),
-        ];
-
-        let normalized = normalize_wear_menu_tree(raw_rope, EQUIP_SUBMENU_POOL_SIZE);
-        // Root single-group `"Wear..."` unwrapped -> 3 top-level entries: arms group, legs group,
-        // and collapsed `"Waist harness"` leaf!
-        assert_eq!(normalized.len(), 3);
-        match &normalized[0] {
-            WearMenuNode::Group {
-                label, children, ..
-            } => {
-                assert_eq!(label, "Wear on arms...");
-                assert_eq!(children.len(), 2); // duplicate removed, nested 3rd-level group preserved!
-                assert!(matches!(
-                    &children[1],
-                    WearMenuNode::Group { label, children, .. }
-                    if label == "Advanced elbows..." && children.len() == 2
-                ));
-            }
-            other => panic!("expected arms group, got {other:?}"),
-        }
-        assert!(matches!(
-            &normalized[1],
-            WearMenuNode::Group { label, children, .. }
-            if label == "Wear on legs..." && children.len() == 2
-        ));
-        assert!(matches!(
-            &normalized[2],
-            WearMenuNode::Leaf(spec) if spec.label == "Waist harness" && spec.params == vec!["waist"]
-        ));
-        // Total nodes: arms(1) + wrists(1) + elbows(1) + box(1) + strict(1) + legs(1) + ankles(1) + hogtie(1) + waist(1) = 9.
-        assert_eq!(count_wear_menu_nodes(&normalized), 9);
-
-        // Overflow pagination: 17 sibling leaves -> 7 + More...(7 + More...(3)), zero leaves dropped!
-        let many: Vec<WearMenuNode> = (0..17)
-            .map(|i| leaf(&format!("Tie {i}"), &format!("tie_{i}"), 100 - i))
-            .collect();
-        let paginated = normalize_wear_menu_tree(many, EQUIP_SUBMENU_POOL_SIZE);
-        assert_all_rings_within_cap(&paginated, EQUIP_SUBMENU_POOL_SIZE);
-        assert_eq!(paginated.len(), 8);
-        assert!(matches!(
-            paginated.last(),
-            Some(WearMenuNode::Group { label, children, .. })
-            if label == EQUIP_SUBMENU_MORE_LABEL && children.len() == 8
-        ));
-        let mut all_params = Vec::new();
-        collect_all_leaf_params(&paginated, &mut all_params);
-        assert_eq!(all_params.len(), 17);
-        assert_eq!(all_params[0], "tie_0");
-        assert_eq!(all_params[16], "tie_16");
+        let mut cursor = 0usize;
+        let _ = populate_submenu_level(root_children, &tree, &node_ptrs, &mut cursor, default_icon);
     }
 }

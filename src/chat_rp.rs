@@ -5,7 +5,7 @@
 //! All string transforms operate strictly on Unicode scalar values (`char`), guaranteeing
 //! 100% UTF-8 safety with zero byte-slicing panics on Cyrillic or other multi-byte input.
 
-use crate::protocol::{character_status, dequantize_unit_u8, CharacterVitalsData, InjectorMode};
+use crate::protocol::{CharacterVitalsData, InjectorMode, character_status, dequantize_unit_u8};
 
 /// Maximum hearing distance (meters) for IC `/w` whispers before fading to an inaudible emote.
 pub const WHISPER_MAX_RANGE_M: f32 = 6.5;
@@ -447,11 +447,12 @@ fn apply_stutter_pass(text: &str, state: &SpeechState, rng: &mut DeterministicRn
             }
         }
 
-        if let Some(target_word) = huff_after_word {
-            if !inserted_huff && word_count == target_word {
-                out.push_str(" ... *huff* ...");
-                inserted_huff = true;
-            }
+        if let Some(target_word) = huff_after_word
+            && !inserted_huff
+            && word_count == target_word
+        {
+            out.push_str(" ... *huff* ...");
+            inserted_huff = true;
         }
     }
 
@@ -666,11 +667,7 @@ pub fn format_outgoing_rp_chat(
 ) -> OutgoingRpChat {
     let name = {
         let t = speaker_name.trim();
-        if t.is_empty() {
-            "Player"
-        } else {
-            t
-        }
+        if t.is_empty() { "Player" } else { t }
     };
 
     match parse_rp_command(raw_input) {
@@ -786,12 +783,12 @@ fn extract_ic_speech_parts(line: &str) -> Option<(RpLineKind, &str)> {
         (" mumbles: ", RpLineKind::Say),
     ];
     for &(verb, kind) in VERBS {
-        if let Some(idx) = t.find(verb) {
-            if idx > 0 {
-                let body = t[idx + verb.len()..].trim();
-                if !body.is_empty() {
-                    return Some((kind, body));
-                }
+        if let Some(idx) = t.find(verb)
+            && idx > 0
+        {
+            let body = t[idx + verb.len()..].trim();
+            if !body.is_empty() {
+                return Some((kind, body));
             }
         }
     }
@@ -994,10 +991,11 @@ pub fn clean_rp_item_display_name(raw: &str) -> String {
     let mut spaced = String::with_capacity(replaced.len() + 8);
     let mut prev: Option<char> = None;
     for ch in replaced.chars() {
-        if let Some(p) = prev {
-            if p.is_ascii_lowercase() && ch.is_ascii_uppercase() {
-                spaced.push(' ');
-            }
+        if let Some(p) = prev
+            && p.is_ascii_lowercase()
+            && ch.is_ascii_uppercase()
+        {
+            spaced.push(' ');
         }
         spaced.push(ch);
         prev = Some(ch);
@@ -1023,11 +1021,7 @@ pub fn clean_rp_item_display_name(raw: &str) -> String {
 pub fn format_auto_rp_action(actor: &str, action: AutoRpInteraction<'_>) -> String {
     let actor_clean = {
         let t = actor.trim();
-        if t.is_empty() {
-            "Someone"
-        } else {
-            t
-        }
+        if t.is_empty() { "Someone" } else { t }
     };
     fn clean_target(t: &str) -> &str {
         let trimmed = t.trim();

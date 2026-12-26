@@ -254,11 +254,13 @@ fn local_char_clone_guard_overwrites_and_restores_on_drop_and_unwind() {
                 read_field::<u8>(ptr, offsets::proto::actor::instance::USE),
                 0
             );
-            assert!(read_field::<*mut Il2CppObject>(
-                ptr,
-                offsets::proto::generic_controller::instance::PLAYER
-            )
-            .is_null());
+            assert!(
+                read_field::<*mut Il2CppObject>(
+                    ptr,
+                    offsets::proto::generic_controller::instance::PLAYER
+                )
+                .is_null()
+            );
             assert_eq!(
                 read_field::<i32>(
                     ptr,
@@ -838,4 +840,211 @@ fn mp_character_voice_mute_flag_speech_filter_and_audio_rvas() {
         resolve_override_arms_layer_weight(1.0, 0.6, true),
         Some(1.0)
     );
+}
+
+fn wear_leaf(label: &str, param: &str, priority: i32) -> WearMenuNode {
+    WearMenuNode::Leaf(WearOptionSpec {
+        label: label.into(),
+        params: vec![param.into()],
+        priority,
+    })
+}
+
+fn wear_group(label: &str, priority: i32, children: Vec<WearMenuNode>) -> WearMenuNode {
+    WearMenuNode::Group {
+        label: label.into(),
+        priority,
+        children,
+    }
+}
+
+fn collect_all_leaf_params(nodes: &[WearMenuNode], out: &mut Vec<String>) {
+    for n in nodes {
+        match n {
+            WearMenuNode::Leaf(s) => out.extend(s.params.iter().cloned()),
+            WearMenuNode::Group { children, .. } => collect_all_leaf_params(children, out),
+        }
+    }
+}
+
+fn assert_all_rings_within_cap(nodes: &[WearMenuNode], cap: usize) {
+    assert!(nodes.len() <= cap, "ring len {} > cap {cap}", nodes.len());
+    for n in nodes {
+        if let WearMenuNode::Group { children, .. } = n {
+            assert!(!children.is_empty());
+            assert_all_rings_within_cap(children, cap);
+        }
+    }
+}
+
+#[test]
+#[allow(clippy::assertions_on_constants)]
+fn equip_submenu_constants_filter_dedup_and_root_label() {
+    assert_eq!(MP_CMD_EQUIP_HELD_OPT, "mp_equip_held_opt");
+    assert_eq!(EQUIP_SUBMENU_POOL_SIZE, 8);
+    assert_eq!(EQUIP_SUBMENU_INITIAL_NODES, 16);
+    assert_eq!(EQUIP_SUBMENU_MAX_NODES, 64);
+    assert_eq!(OFFSET_OP_TMPL_ICON, 0x28);
+
+    let raw = vec![
+        WearOptionSpec {
+            label: "Hold in hand".into(),
+            params: vec!["right_hand".into()],
+            priority: 10,
+        },
+        WearOptionSpec {
+            label: "Store in bag".into(),
+            params: vec!["store".into()],
+            priority: 5,
+        },
+        WearOptionSpec {
+            label: "  Tie wrists behind back ".into(),
+            params: vec!["wrists_back".into()],
+            priority: 20,
+        },
+        WearOptionSpec {
+            label: "tie wrists behind back".into(),
+            params: vec!["WRISTS_BACK".into()],
+            priority: 15,
+        },
+        WearOptionSpec {
+            label: "Tie wrists in front".into(),
+            params: vec!["wrists_front".into()],
+            priority: 18,
+        },
+        WearOptionSpec {
+            label: "   ".into(),
+            params: vec!["ankles".into()],
+            priority: 12,
+        },
+    ];
+
+    let filtered = filter_and_dedup_wear_options(raw, EQUIP_SUBMENU_POOL_SIZE);
+    assert_eq!(filtered.len(), 3);
+    assert_eq!(filtered[0].label, "Tie wrists behind back");
+    assert_eq!(filtered[0].params, vec!["wrists_back"]);
+    assert_eq!(filtered[1].label, "Tie wrists in front");
+    assert_eq!(filtered[2].label, "ankles");
+    assert_eq!(filtered[2].params, vec!["ankles"]);
+
+    let many: Vec<WearOptionSpec> = (0..12)
+        .map(|i| WearOptionSpec {
+            label: format!("Mode {i}"),
+            params: vec![format!("slot_{i}")],
+            priority: i,
+        })
+        .collect();
+    assert_eq!(
+        filter_and_dedup_wear_options(many, EQUIP_SUBMENU_POOL_SIZE).len(),
+        8
+    );
+
+    assert_eq!(
+        format_equip_submenu_root_label(Some("Rope(Clone)")),
+        "Put on Rope"
+    );
+    assert_eq!(format_equip_submenu_root_label(Some("   ")), "Put on");
+    assert_eq!(format_equip_submenu_root_label(None), "Put on");
+
+    assert!(is_excluded_device_wearable_name("dru_larus_1(Clone)"));
+    assert!(is_excluded_device_wearable_name(
+        "tape_player_robert_on_sirens"
+    ));
+    assert!(is_excluded_device_wearable_name("Sci-Fi Handlight(Clone)"));
+    assert!(is_excluded_device_wearable_name("drive_spinning_orbit"));
+    assert!(!is_excluded_device_wearable_name("armbinder(Clone)"));
+    assert!(!is_excluded_device_wearable_name("chaincollar"));
+}
+
+#[test]
+fn nested_wear_menu_tree_preserves_rope_hierarchy_prunes_collapses_and_paginates() {
+    let raw_rope = vec![
+        wear_group(
+            "Hold / Store",
+            50,
+            vec![
+                wear_leaf("Hold in right hand", "rhand", 10),
+                wear_leaf("Store in pocket", "store", 5),
+            ],
+        ),
+        wear_group(
+            "Wear...",
+            40,
+            vec![
+                wear_group(
+                    "Wear on arms...",
+                    30,
+                    vec![
+                        wear_leaf("Wrists behind back", "wrists_back", 20),
+                        wear_leaf("wrists behind back", "WRISTS_BACK", 19),
+                        wear_group(
+                            "Advanced elbows...",
+                            15,
+                            vec![
+                                wear_leaf("Box tie", "box_tie", 14),
+                                wear_leaf("Strict elbows", "elbows_strict", 13),
+                            ],
+                        ),
+                    ],
+                ),
+                wear_group(
+                    "Wear on legs...",
+                    25,
+                    vec![
+                        wear_leaf("Ankles together", "ankles", 20),
+                        wear_leaf("Hogtie", "hogtie", 18),
+                    ],
+                ),
+                wear_group(
+                    "Single wrapper",
+                    10,
+                    vec![wear_leaf("Waist harness", "waist", 9)],
+                ),
+            ],
+        ),
+    ];
+
+    let normalized = normalize_wear_menu_tree(raw_rope, EQUIP_SUBMENU_POOL_SIZE);
+    assert_eq!(normalized.len(), 3);
+    match &normalized[0] {
+        WearMenuNode::Group {
+            label, children, ..
+        } => {
+            assert_eq!(label, "Wear on arms...");
+            assert_eq!(children.len(), 2);
+            assert!(matches!(
+                &children[1],
+                WearMenuNode::Group { label, children, .. }
+                if label == "Advanced elbows..." && children.len() == 2
+            ));
+        }
+        other => panic!("expected arms group, got {other:?}"),
+    }
+    assert!(matches!(
+        &normalized[1],
+        WearMenuNode::Group { label, children, .. }
+        if label == "Wear on legs..." && children.len() == 2
+    ));
+    assert!(matches!(
+        &normalized[2],
+        WearMenuNode::Leaf(spec) if spec.label == "Waist harness" && spec.params == vec!["waist"]
+    ));
+    assert_eq!(count_wear_menu_nodes(&normalized), 9);
+
+    let many: Vec<WearMenuNode> = (0..17)
+        .map(|i| wear_leaf(&format!("Tie {i}"), &format!("tie_{i}"), 100 - i))
+        .collect();
+    let paginated = normalize_wear_menu_tree(many, EQUIP_SUBMENU_POOL_SIZE);
+    assert_all_rings_within_cap(&paginated, EQUIP_SUBMENU_POOL_SIZE);
+    assert_eq!(paginated.len(), 8);
+    assert!(matches!(
+        paginated.last(),
+        Some(WearMenuNode::Group { label, children, .. })
+        if label == EQUIP_SUBMENU_MORE_LABEL && children.len() == 8
+    ));
+    let mut all_params = Vec::new();
+    collect_all_leaf_params(&paginated, &mut all_params);
+    assert_eq!(all_params.len(), 17);
+    assert_eq!(all_params[0], "tie_0");
+    assert_eq!(all_params[16], "tie_16");
 }

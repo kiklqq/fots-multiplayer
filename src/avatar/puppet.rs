@@ -10,14 +10,14 @@ use core::mem::size_of;
 use fots_modloader_il2cpp::{
     Il2CppApi, Il2CppObject, Il2CppString as RawIl2CppString, Quaternion, Vector3,
 };
-use fots_modloader_sdk::generated::{offsets, TypeMeta};
+use fots_modloader_sdk::generated::{TypeMeta, offsets};
 use fots_modloader_sdk::il2cpp::{
-    invoke_dynamic_instance, read_field, write_ref_field, write_value_field, CachedRvaMethod,
-    Il2CppArray, Il2CppDict, Il2CppList,
+    CachedRvaMethod, Il2CppArray, Il2CppDict, Il2CppList, invoke_dynamic_instance, read_field,
+    write_ref_field, write_value_field,
 };
 use fots_modloader_sdk::il2cpp_args;
 use fots_modloader_sdk::unity::{
-    is_unity_object_alive, Behaviour, Component, GameObject, Transform,
+    Behaviour, Component, GameObject, Transform, is_unity_object_alive,
 };
 
 /// Verified RVA for `RootMotion.Dynamics.PuppetMaster::FixMusclePositions()` (`0` args).
@@ -99,37 +99,42 @@ pub(crate) unsafe fn set_clone_capsule_enabled(
     local_char: *mut Il2CppObject,
     enabled: bool,
 ) {
-    if !is_unity_object_alive(clone_char) || (!local_char.is_null() && clone_char == local_char) {
-        return;
-    }
-    let clone_cap: *mut Il2CppObject = read_field(clone_char, OFFSET_CHARACTER_CAPSULE);
-    if !is_unity_object_alive(clone_cap) {
-        return;
-    }
-    if is_unity_object_alive(local_char) {
-        let local_cap: *mut Il2CppObject = read_field(local_char, OFFSET_CHARACTER_CAPSULE);
-        if clone_cap == local_cap {
+    unsafe {
+        if !is_unity_object_alive(clone_char) || (!local_char.is_null() && clone_char == local_char)
+        {
             return;
         }
+        let clone_cap: *mut Il2CppObject = read_field(clone_char, OFFSET_CHARACTER_CAPSULE);
+        if !is_unity_object_alive(clone_cap) {
+            return;
+        }
+        if is_unity_object_alive(local_char) {
+            let local_cap: *mut Il2CppObject = read_field(local_char, OFFSET_CHARACTER_CAPSULE);
+            if clone_cap == local_cap {
+                return;
+            }
+        }
+        let mut flag = u8::from(enabled);
+        let _ = METHOD_COLLIDER_SET_ENABLED.call1(clone_cap, &mut flag);
     }
-    let mut flag = u8::from(enabled);
-    let _ = METHOD_COLLIDER_SET_ENABLED.call1(clone_cap, &mut flag);
 }
 
 /// Read a character's `RagdollController` if alive, else null.
 #[inline]
 pub(crate) unsafe fn read_character_ragdoll(character: *mut Il2CppObject) -> *mut Il2CppObject {
-    if !is_unity_object_alive(character) {
-        return core::ptr::null_mut();
-    }
-    let ragdoll: *mut Il2CppObject = read_field(
-        character,
-        offsets::proto::character::instance::RAGDOLL_CONTROLLER,
-    );
-    if is_unity_object_alive(ragdoll) {
-        ragdoll
-    } else {
-        core::ptr::null_mut()
+    unsafe {
+        if !is_unity_object_alive(character) {
+            return core::ptr::null_mut();
+        }
+        let ragdoll: *mut Il2CppObject = read_field(
+            character,
+            offsets::proto::character::instance::RAGDOLL_CONTROLLER,
+        );
+        if is_unity_object_alive(ragdoll) {
+            ragdoll
+        } else {
+            core::ptr::null_mut()
+        }
     }
 }
 
@@ -138,18 +143,20 @@ pub(crate) unsafe fn read_character_ragdoll(character: *mut Il2CppObject) -> *mu
 pub(crate) unsafe fn read_character_puppet_master(
     character: *mut Il2CppObject,
 ) -> *mut Il2CppObject {
-    let ragdoll = read_character_ragdoll(character);
-    if ragdoll.is_null() {
-        return core::ptr::null_mut();
-    }
-    let pm: *mut Il2CppObject = read_field(
-        ragdoll,
-        offsets::proto::ragdoll_controller::instance::PUPPET_MASTER,
-    );
-    if is_unity_object_alive(pm) {
-        pm
-    } else {
-        core::ptr::null_mut()
+    unsafe {
+        let ragdoll = read_character_ragdoll(character);
+        if ragdoll.is_null() {
+            return core::ptr::null_mut();
+        }
+        let pm: *mut Il2CppObject = read_field(
+            ragdoll,
+            offsets::proto::ragdoll_controller::instance::PUPPET_MASTER,
+        );
+        if is_unity_object_alive(pm) {
+            pm
+        } else {
+            core::ptr::null_mut()
+        }
     }
 }
 
@@ -164,26 +171,28 @@ pub unsafe fn read_puppet_master_safety_state(
     local_pm: *mut Il2CppObject,
     local_tf: *mut Il2CppObject,
 ) -> PuppetMasterSafetyState {
-    if clone_pm.is_null() {
-        return PuppetMasterSafetyState {
-            clone_pm: 0,
+    unsafe {
+        if clone_pm.is_null() {
+            return PuppetMasterSafetyState {
+                clone_pm: 0,
+                local_pm: local_pm as usize,
+                target_root: 0,
+                local_tf: local_tf as usize,
+                initiated: 0,
+                behaviors: 0,
+            };
+        }
+        let target_root: *mut Il2CppObject = read_field(clone_pm, OFFSET_PUPPET_MASTER_TARGET_ROOT);
+        let behaviors: *mut Il2CppObject = read_field(clone_pm, OFFSET_PUPPET_MASTER_BEHAVIORS);
+        let initiated: u8 = read_field(clone_pm, OFFSET_PUPPET_MASTER_INITIATED);
+        PuppetMasterSafetyState {
+            clone_pm: clone_pm as usize,
             local_pm: local_pm as usize,
-            target_root: 0,
+            target_root: target_root as usize,
             local_tf: local_tf as usize,
-            initiated: 0,
-            behaviors: 0,
-        };
-    }
-    let target_root: *mut Il2CppObject = read_field(clone_pm, OFFSET_PUPPET_MASTER_TARGET_ROOT);
-    let behaviors: *mut Il2CppObject = read_field(clone_pm, OFFSET_PUPPET_MASTER_BEHAVIORS);
-    let initiated: u8 = read_field(clone_pm, OFFSET_PUPPET_MASTER_INITIATED);
-    PuppetMasterSafetyState {
-        clone_pm: clone_pm as usize,
-        local_pm: local_pm as usize,
-        target_root: target_root as usize,
-        local_tf: local_tf as usize,
-        initiated,
-        behaviors: behaviors as usize,
+            initiated,
+            behaviors: behaviors as usize,
+        }
     }
 }
 
@@ -195,11 +204,13 @@ pub(crate) unsafe fn is_puppet_master_live_and_safe(
     local_pm: *mut Il2CppObject,
     local_tf: *mut Il2CppObject,
 ) -> bool {
-    if !is_unity_object_alive(clone_pm) {
-        return false;
+    unsafe {
+        if !is_unity_object_alive(clone_pm) {
+            return false;
+        }
+        let st = read_puppet_master_safety_state(clone_pm, local_pm, local_tf);
+        is_puppet_master_safe_to_enable(&st)
     }
-    let st = read_puppet_master_safety_state(clone_pm, local_pm, local_tf);
-    is_puppet_master_safe_to_enable(&st)
 }
 
 /// Invoke `RootMotion.Dynamics.PuppetMaster::FixMusclePositions()` (`0x60ED40`, 0 args) strictly
@@ -212,38 +223,39 @@ pub(crate) unsafe fn align_cloned_puppet_muscles(
     pm: *mut Il2CppObject,
     local_tf: *mut Il2CppObject,
 ) {
-    if !is_unity_object_alive(pm) {
-        return;
-    }
-    let _guard = SuppressGuard::enter(SuppressCategory::Transforms);
-    let _ = invoke_dynamic_instance(
-        pm,
-        b"FixMusclePositions\0",
-        0,
-        &mut [],
-        "PuppetMaster::FixMusclePositions",
-    );
+    unsafe {
+        if !is_unity_object_alive(pm) {
+            return;
+        }
+        let _guard = SuppressGuard::enter(SuppressCategory::Transforms);
+        let _ = invoke_dynamic_instance(
+            pm,
+            b"FixMusclePositions\0",
+            0,
+            &mut [],
+            "PuppetMaster::FixMusclePositions",
+        );
 
-    let muscles_ptr: *mut Il2CppObject = read_field(pm, OFFSET_PUPPET_MASTER_MUSCLES);
-    let Some(muscles) = Il2CppArray::<*mut Il2CppObject>::from_raw(muscles_ptr) else {
-        return;
-    };
-    for &muscle in muscles.as_slice() {
-        if muscle.is_null() {
-            continue;
-        }
-        let joint: *mut Il2CppObject = read_field(muscle, OFFSET_MUSCLE_JOINT);
-        let target: *mut Il2CppObject = read_field(muscle, OFFSET_MUSCLE_TARGET);
-        if !is_unity_object_alive(joint) || !is_unity_object_alive(target) {
-            continue;
-        }
-        if !local_tf.is_null() && target == local_tf {
-            continue;
-        }
-        if let (Some(joint_tf), Some(target_rot)) =
-            (Component::transform(joint), Transform::rotation(target))
-        {
-            if local_tf.is_null() || joint_tf != local_tf {
+        let muscles_ptr: *mut Il2CppObject = read_field(pm, OFFSET_PUPPET_MASTER_MUSCLES);
+        let Some(muscles) = Il2CppArray::<*mut Il2CppObject>::from_raw(muscles_ptr) else {
+            return;
+        };
+        for &muscle in muscles.as_slice() {
+            if muscle.is_null() {
+                continue;
+            }
+            let joint: *mut Il2CppObject = read_field(muscle, OFFSET_MUSCLE_JOINT);
+            let target: *mut Il2CppObject = read_field(muscle, OFFSET_MUSCLE_TARGET);
+            if !is_unity_object_alive(joint) || !is_unity_object_alive(target) {
+                continue;
+            }
+            if !local_tf.is_null() && target == local_tf {
+                continue;
+            }
+            if let (Some(joint_tf), Some(target_rot)) =
+                (Component::transform(joint), Transform::rotation(target))
+                && (local_tf.is_null() || joint_tf != local_tf)
+            {
                 let _ = Transform::set_rotation(joint_tf, target_rot);
             }
         }
@@ -262,29 +274,32 @@ pub(crate) unsafe fn deactivate_unsafe_puppet_master_go(
     clone_char: *mut Il2CppObject,
     local_pm: *mut Il2CppObject,
 ) {
-    if !is_unity_object_alive(clone_pm) {
-        return;
+    unsafe {
+        if !is_unity_object_alive(clone_pm) {
+            return;
+        }
+        if !local_pm.is_null() && clone_pm == local_pm {
+            return;
+        }
+        let _ = Behaviour::set_enabled(clone_pm, false);
+        let Some(pm_go) = Component::game_object(clone_pm) else {
+            return;
+        };
+        let char_go = Component::game_object(clone_char).unwrap_or(core::ptr::null_mut());
+        let local_pm_go = Component::game_object(local_pm).unwrap_or(core::ptr::null_mut());
+        if !char_go.is_null() && pm_go == char_go {
+            return;
+        }
+        if !local_pm_go.is_null() && pm_go == local_pm_go {
+            return;
+        }
+        // Preserve any GameObject hierarchy containing ReferenceCharacter hover/interaction clickables!
+        if !GameObject::get_components_in_children(pm_go, TYPE_REFERENCE_CHARACTER, true).is_empty()
+        {
+            return;
+        }
+        let _ = GameObject::set_active(pm_go, false);
     }
-    if !local_pm.is_null() && clone_pm == local_pm {
-        return;
-    }
-    let _ = Behaviour::set_enabled(clone_pm, false);
-    let Some(pm_go) = Component::game_object(clone_pm) else {
-        return;
-    };
-    let char_go = Component::game_object(clone_char).unwrap_or(core::ptr::null_mut());
-    let local_pm_go = Component::game_object(local_pm).unwrap_or(core::ptr::null_mut());
-    if !char_go.is_null() && pm_go == char_go {
-        return;
-    }
-    if !local_pm_go.is_null() && pm_go == local_pm_go {
-        return;
-    }
-    // Preserve any GameObject hierarchy containing ReferenceCharacter hover/interaction clickables!
-    if !GameObject::get_components_in_children(pm_go, TYPE_REFERENCE_CHARACTER, true).is_empty() {
-        return;
-    }
-    let _ = GameObject::set_active(pm_go, false);
 }
 
 /// Re-enforce `PuppetMaster` safety on `clone_char` (e.g. after `ItemKit::Unpack` hair swap
@@ -297,23 +312,26 @@ pub(crate) unsafe fn enforce_cloned_puppet_master_safety(
     local_char: *mut Il2CppObject,
     clone_char: *mut Il2CppObject,
 ) {
-    if !is_unity_object_alive(clone_char) || (!local_char.is_null() && clone_char == local_char) {
-        return;
-    }
-    let local_tf = Component::transform(local_char).unwrap_or(core::ptr::null_mut());
-    let local_ragdoll = read_character_ragdoll(local_char);
-    let local_pm = read_character_puppet_master(local_char);
-    let clone_ragdoll = read_character_ragdoll(clone_char);
-    if clone_ragdoll.is_null() || (!local_ragdoll.is_null() && clone_ragdoll == local_ragdoll) {
-        return;
-    }
-    let clone_pm: *mut Il2CppObject = read_field(
-        clone_ragdoll,
-        offsets::proto::ragdoll_controller::instance::PUPPET_MASTER,
-    );
-    if !is_puppet_master_live_and_safe(clone_pm, local_pm, local_tf) {
-        deactivate_unsafe_puppet_master_go(clone_pm, clone_char, local_pm);
-        let _ = Behaviour::set_enabled(clone_ragdoll, false);
+    unsafe {
+        if !is_unity_object_alive(clone_char) || (!local_char.is_null() && clone_char == local_char)
+        {
+            return;
+        }
+        let local_tf = Component::transform(local_char).unwrap_or(core::ptr::null_mut());
+        let local_ragdoll = read_character_ragdoll(local_char);
+        let local_pm = read_character_puppet_master(local_char);
+        let clone_ragdoll = read_character_ragdoll(clone_char);
+        if clone_ragdoll.is_null() || (!local_ragdoll.is_null() && clone_ragdoll == local_ragdoll) {
+            return;
+        }
+        let clone_pm: *mut Il2CppObject = read_field(
+            clone_ragdoll,
+            offsets::proto::ragdoll_controller::instance::PUPPET_MASTER,
+        );
+        if !is_puppet_master_live_and_safe(clone_pm, local_pm, local_tf) {
+            deactivate_unsafe_puppet_master_go(clone_pm, clone_char, local_pm);
+            let _ = Behaviour::set_enabled(clone_ragdoll, false);
+        }
     }
 }
 
@@ -323,11 +341,13 @@ pub(crate) unsafe fn enforce_cloned_puppet_master_safety(
 /// # Safety
 /// Must be called on the Unity main thread with a live `PuppetMaster` component distinct from Host's.
 pub(crate) unsafe fn call_puppet_master_initiate(pm: *mut Il2CppObject) -> Result<(), String> {
-    if !is_unity_object_alive(pm) {
-        return Err("PuppetMaster is null/destroyed".to_string());
+    unsafe {
+        if !is_unity_object_alive(pm) {
+            return Err("PuppetMaster is null/destroyed".to_string());
+        }
+        let _ = invoke_dynamic_instance(pm, b"Initiate\0", 0, &mut [], "PuppetMaster::Initiate")?;
+        Ok(())
     }
-    let _ = invoke_dynamic_instance(pm, b"Initiate\0", 0, &mut [], "PuppetMaster::Initiate")?;
-    Ok(())
 }
 
 /// Map synced `Proto.Character.controlMode` to `(PuppetMaster.mode, RagdollController.enabled)`.
@@ -353,46 +373,52 @@ pub(crate) unsafe fn call_puppet_master_teleport(
     rot: NetQuat,
     move_to_target: bool,
 ) -> Result<(), String> {
-    if !is_unity_object_alive(pm) {
-        return Err("PuppetMaster is null/destroyed".to_string());
+    unsafe {
+        if !is_unity_object_alive(pm) {
+            return Err("PuppetMaster is null/destroyed".to_string());
+        }
+        let mut pos_v: Vector3 = pos.into();
+        let mut rot_q: Quaternion = rot.normalized().into();
+        let mut mtt: u8 = u8::from(move_to_target);
+        let _ = invoke_dynamic_instance(
+            pm,
+            b"Teleport\0",
+            3,
+            &mut il2cpp_args![&mut pos_v, &mut rot_q, &mut mtt],
+            "PuppetMaster::Teleport",
+        )?;
+        Ok(())
     }
-    let mut pos_v: Vector3 = pos.into();
-    let mut rot_q: Quaternion = rot.normalized().into();
-    let mut mtt: u8 = u8::from(move_to_target);
-    let _ = invoke_dynamic_instance(
-        pm,
-        b"Teleport\0",
-        3,
-        &mut il2cpp_args![&mut pos_v, &mut rot_q, &mut mtt],
-        "PuppetMaster::Teleport",
-    )?;
-    Ok(())
 }
 
 unsafe fn deactivate_carry_data_handle(carry_data: *mut Il2CppObject) -> bool {
-    if carry_data.is_null() {
-        return false;
+    unsafe {
+        if carry_data.is_null() {
+            return false;
+        }
+        let handle_tf: *mut Il2CppObject = read_field(
+            carry_data,
+            offsets::proto::util_carry_data::instance::HANDLE,
+        );
+        Component::game_object(handle_tf)
+            .is_some_and(|handle_go| GameObject::set_active(handle_go, false).is_ok())
     }
-    let handle_tf: *mut Il2CppObject = read_field(
-        carry_data,
-        offsets::proto::util_carry_data::instance::HANDLE,
-    );
-    Component::game_object(handle_tf)
-        .is_some_and(|handle_go| GameObject::set_active(handle_go, false).is_ok())
 }
 
 unsafe fn resolve_instance_field_offset(obj: *mut Il2CppObject, name_nul: &[u8]) -> Option<usize> {
-    let api = Il2CppApi::get()?;
-    let klass = (api.il2cpp_object_get_class)(obj as *const Il2CppObject);
-    if klass.is_null() {
-        return None;
+    unsafe {
+        let api = Il2CppApi::get()?;
+        let klass = (api.il2cpp_object_get_class)(obj as *const Il2CppObject);
+        if klass.is_null() {
+            return None;
+        }
+        let f = (api.il2cpp_class_get_field_from_name)(klass, name_nul.as_ptr() as *const i8);
+        if f.is_null() {
+            return None;
+        }
+        let off = (api.il2cpp_field_get_offset)(f);
+        (off >= size_of::<Il2CppObject>()).then_some(off)
     }
-    let f = (api.il2cpp_class_get_field_from_name)(klass, name_nul.as_ptr() as *const i8);
-    if f.is_null() {
-        return None;
-    }
-    let off = (api.il2cpp_field_get_offset)(f);
-    (off >= size_of::<Il2CppObject>()).then_some(off)
 }
 
 /// Safely configure `clone_char`'s `RagdollController` and `PuppetMaster` while enforcing all
@@ -414,90 +440,95 @@ pub(crate) unsafe fn configure_cloned_puppet_master(
     initial_pos: NetVec3,
     initial_rot: NetQuat,
 ) -> (bool, bool) {
-    let local_tf = Component::transform(local_char).unwrap_or(core::ptr::null_mut());
-    let clone_tf = Component::transform(clone_char).unwrap_or(core::ptr::null_mut());
-    let local_ragdoll = read_character_ragdoll(local_char);
-    let local_pm = read_character_puppet_master(local_char);
+    unsafe {
+        let local_tf = Component::transform(local_char).unwrap_or(core::ptr::null_mut());
+        let clone_tf = Component::transform(clone_char).unwrap_or(core::ptr::null_mut());
+        let local_ragdoll = read_character_ragdoll(local_char);
+        let local_pm = read_character_puppet_master(local_char);
 
-    let clone_ragdoll = read_character_ragdoll(clone_char);
-    if clone_ragdoll.is_null() {
-        return (false, false);
-    }
-    if clone_ragdoll == local_ragdoll {
-        log_warn_host(
-            "mp-avatar",
-            "cloned dummy RagdollController aliases localChar — skipping all PuppetMaster/Ragdoll writes",
-        );
-        return (false, false);
-    }
-
-    let (pm_mode, ragdoll_enabled) = puppet_master_mode_for_control_mode(0);
-    let clone_pm: *mut Il2CppObject = read_field(
-        clone_ragdoll,
-        offsets::proto::ragdoll_controller::instance::PUPPET_MASTER,
-    );
-
-    // HARD INVARIANT 1: Never touch clone_pm or local_pm if they alias!
-    if !local_pm.is_null() && clone_pm == local_pm {
-        log_warn_host(
-            "mp-avatar",
-            format!(
-                "cloned dummy PuppetMaster 0x{:X} aliases localChar PuppetMaster — refusing all writes and leaving clone ragdoll disabled",
-                clone_pm as usize
-            ),
-        );
-        let _ = Behaviour::set_enabled(clone_ragdoll, false);
-        return (false, false);
-    }
-
-    if !is_unity_object_alive(clone_pm) {
-        let _ = Behaviour::set_enabled(clone_ragdoll, false);
-        return (false, false);
-    }
-
-    // HARD INVARIANT 2: Ensure clone_pm.targetRoot (+0x20) never points to local_tf.
-    let mut target_root: *mut Il2CppObject = read_field(clone_pm, OFFSET_PUPPET_MASTER_TARGET_ROOT);
-    if !local_tf.is_null() && target_root == local_tf {
-        if !clone_tf.is_null() && clone_tf != local_tf {
-            match write_ref_field(clone_pm, OFFSET_PUPPET_MASTER_TARGET_ROOT, clone_tf) {
-                Ok(()) => {
-                    target_root = read_field(clone_pm, OFFSET_PUPPET_MASTER_TARGET_ROOT);
-                    log_warn_host(
-                        "mp-avatar",
-                        format!(
-                            "rebound clone_pm 0x{:X} targetRoot from local_tf to clone_tf 0x{:X}",
-                            clone_pm as usize, clone_tf as usize
-                        ),
-                    );
-                }
-                Err(err) => {
-                    log_warn_host(
-                        "mp-avatar",
-                        format!("failed to rebind clone_pm targetRoot: {err}; disabling clone_pm"),
-                    );
-                    deactivate_unsafe_puppet_master_go(clone_pm, clone_char, local_pm);
-                    let _ = Behaviour::set_enabled(clone_ragdoll, false);
-                    return (false, false);
-                }
-            }
+        let clone_ragdoll = read_character_ragdoll(clone_char);
+        if clone_ragdoll.is_null() {
+            return (false, false);
         }
-        if target_root == local_tf {
+        if clone_ragdoll == local_ragdoll {
             log_warn_host(
                 "mp-avatar",
-                "clone_pm.targetRoot still aliases local_tf; disabling clone_pm to protect Host",
+                "cloned dummy RagdollController aliases localChar — skipping all PuppetMaster/Ragdoll writes",
             );
-            deactivate_unsafe_puppet_master_go(clone_pm, clone_char, local_pm);
+            return (false, false);
+        }
+
+        let (pm_mode, ragdoll_enabled) = puppet_master_mode_for_control_mode(0);
+        let clone_pm: *mut Il2CppObject = read_field(
+            clone_ragdoll,
+            offsets::proto::ragdoll_controller::instance::PUPPET_MASTER,
+        );
+
+        // HARD INVARIANT 1: Never touch clone_pm or local_pm if they alias!
+        if !local_pm.is_null() && clone_pm == local_pm {
+            log_warn_host(
+                "mp-avatar",
+                format!(
+                    "cloned dummy PuppetMaster 0x{:X} aliases localChar PuppetMaster — refusing all writes and leaving clone ragdoll disabled",
+                    clone_pm as usize
+                ),
+            );
             let _ = Behaviour::set_enabled(clone_ragdoll, false);
             return (false, false);
         }
-    }
 
-    // HARD INVARIANT 3: Never enable an uninitiated PuppetMaster (behaviors == null spams FixedUpdate NRE).
-    let initiated: u8 = read_field(clone_pm, OFFSET_PUPPET_MASTER_INITIATED);
-    if initiated == 0 {
-        if !clone_tf.is_null() && clone_tf != local_tf {
-            if let Some(pm_tf) = Component::transform(clone_pm) {
-                if pm_tf != local_tf {
+        if !is_unity_object_alive(clone_pm) {
+            let _ = Behaviour::set_enabled(clone_ragdoll, false);
+            return (false, false);
+        }
+
+        // HARD INVARIANT 2: Ensure clone_pm.targetRoot (+0x20) never points to local_tf.
+        let mut target_root: *mut Il2CppObject =
+            read_field(clone_pm, OFFSET_PUPPET_MASTER_TARGET_ROOT);
+        if !local_tf.is_null() && target_root == local_tf {
+            if !clone_tf.is_null() && clone_tf != local_tf {
+                match write_ref_field(clone_pm, OFFSET_PUPPET_MASTER_TARGET_ROOT, clone_tf) {
+                    Ok(()) => {
+                        target_root = read_field(clone_pm, OFFSET_PUPPET_MASTER_TARGET_ROOT);
+                        log_warn_host(
+                            "mp-avatar",
+                            format!(
+                                "rebound clone_pm 0x{:X} targetRoot from local_tf to clone_tf 0x{:X}",
+                                clone_pm as usize, clone_tf as usize
+                            ),
+                        );
+                    }
+                    Err(err) => {
+                        log_warn_host(
+                            "mp-avatar",
+                            format!(
+                                "failed to rebind clone_pm targetRoot: {err}; disabling clone_pm"
+                            ),
+                        );
+                        deactivate_unsafe_puppet_master_go(clone_pm, clone_char, local_pm);
+                        let _ = Behaviour::set_enabled(clone_ragdoll, false);
+                        return (false, false);
+                    }
+                }
+            }
+            if target_root == local_tf {
+                log_warn_host(
+                    "mp-avatar",
+                    "clone_pm.targetRoot still aliases local_tf; disabling clone_pm to protect Host",
+                );
+                deactivate_unsafe_puppet_master_go(clone_pm, clone_char, local_pm);
+                let _ = Behaviour::set_enabled(clone_ragdoll, false);
+                return (false, false);
+            }
+        }
+
+        // HARD INVARIANT 3: Never enable an uninitiated PuppetMaster (behaviors == null spams FixedUpdate NRE).
+        let initiated: u8 = read_field(clone_pm, OFFSET_PUPPET_MASTER_INITIATED);
+        if initiated == 0 {
+            if !clone_tf.is_null() && clone_tf != local_tf {
+                if let Some(pm_tf) = Component::transform(clone_pm)
+                    && pm_tf != local_tf
+                {
                     let _guard = SuppressGuard::enter(SuppressCategory::Transforms);
                     if let Some(pos) = Transform::position(clone_tf) {
                         let _ = Transform::set_position(pm_tf, pos);
@@ -506,43 +537,43 @@ pub(crate) unsafe fn configure_cloned_puppet_master(
                         let _ = Transform::set_rotation(pm_tf, rot);
                     }
                 }
+                if target_root != clone_tf {
+                    let _ = write_ref_field(clone_pm, OFFSET_PUPPET_MASTER_TARGET_ROOT, clone_tf);
+                }
             }
-            if target_root != clone_tf {
-                let _ = write_ref_field(clone_pm, OFFSET_PUPPET_MASTER_TARGET_ROOT, clone_tf);
+            // Align every muscle position & rotation to its target bone before calling Initiate().
+            align_cloned_puppet_muscles(clone_pm, local_tf);
+            write_value_field::<u8>(clone_pm, OFFSET_PUPPET_MASTER_AWAKE_FAILED, 0);
+            if let Err(err) = call_puppet_master_initiate(clone_pm) {
+                log_warn_host(
+                    "mp-avatar",
+                    format!("PuppetMaster::Initiate failed on clone_pm: {err}"),
+                );
             }
         }
-        // Align every muscle position & rotation to its target bone before calling Initiate().
-        align_cloned_puppet_muscles(clone_pm, local_tf);
-        write_value_field::<u8>(clone_pm, OFFSET_PUPPET_MASTER_AWAKE_FAILED, 0);
-        if let Err(err) = call_puppet_master_initiate(clone_pm) {
+
+        let safety = read_puppet_master_safety_state(clone_pm, local_pm, local_tf);
+        if !is_puppet_master_safe_to_enable(&safety) {
             log_warn_host(
                 "mp-avatar",
-                format!("PuppetMaster::Initiate failed on clone_pm: {err}"),
+                format!(
+                    "clone_pm 0x{:X} failed safety check (initiated={}, behaviors=0x{:X}, targetRoot=0x{:X}); keeping disabled/inactive for zero NREs",
+                    safety.clone_pm, safety.initiated, safety.behaviors, safety.target_root
+                ),
             );
+            deactivate_unsafe_puppet_master_go(clone_pm, clone_char, local_pm);
+            let _ = Behaviour::set_enabled(clone_ragdoll, false);
+            return (false, false);
         }
-    }
 
-    let safety = read_puppet_master_safety_state(clone_pm, local_pm, local_tf);
-    if !is_puppet_master_safe_to_enable(&safety) {
-        log_warn_host(
-            "mp-avatar",
-            format!(
-                "clone_pm 0x{:X} failed safety check (initiated={}, behaviors=0x{:X}, targetRoot=0x{:X}); keeping disabled/inactive for zero NREs",
-                safety.clone_pm, safety.initiated, safety.behaviors, safety.target_root
-            ),
-        );
-        deactivate_unsafe_puppet_master_go(clone_pm, clone_char, local_pm);
-        let _ = Behaviour::set_enabled(clone_ragdoll, false);
-        return (false, false);
+        write_value_field::<u8>(clone_pm, OFFSET_PUPPET_MASTER_FIX_TARGET_TRANSFORMS, 0);
+        write_value_field::<i32>(clone_pm, OFFSET_PUPPET_MASTER_MODE, pm_mode);
+        let _ = Behaviour::set_enabled(clone_pm, true);
+        let pm_teleported =
+            call_puppet_master_teleport(clone_pm, initial_pos, initial_rot, true).is_ok();
+        let _ = Behaviour::set_enabled(clone_ragdoll, ragdoll_enabled);
+        (true, pm_teleported)
     }
-
-    write_value_field::<u8>(clone_pm, OFFSET_PUPPET_MASTER_FIX_TARGET_TRANSFORMS, 0);
-    write_value_field::<i32>(clone_pm, OFFSET_PUPPET_MASTER_MODE, pm_mode);
-    let _ = Behaviour::set_enabled(clone_pm, true);
-    let pm_teleported =
-        call_puppet_master_teleport(clone_pm, initial_pos, initial_rot, true).is_ok();
-    let _ = Behaviour::set_enabled(clone_ragdoll, ragdoll_enabled);
-    (true, pm_teleported)
 }
 
 /// Deactivate `Proto.Character`'s RGB XYZ carrier handle gizmos and debug GOs cleanly so they can
@@ -550,53 +581,55 @@ pub(crate) unsafe fn configure_cloned_puppet_master(
 pub(crate) unsafe fn deactivate_carrier_handles_and_debug_gos(
     clone_char: *mut Il2CppObject,
 ) -> (usize, usize) {
-    let _ = METHOD_CHARACTER_DEACTIVATE_CARRIER_HANDLES.invoke_instance(clone_char, &mut []);
+    unsafe {
+        let _ = METHOD_CHARACTER_DEACTIVATE_CARRIER_HANDLES.invoke_instance(clone_char, &mut []);
 
-    let mut debug_deactivated = 0usize;
-    for off in [
-        offsets::proto::character::instance::DEBUG_GO,
-        offsets::proto::character::instance::DEBUG_DESTINATION,
-    ] {
-        let go: *mut Il2CppObject = read_field(clone_char, off);
-        if is_unity_object_alive(go) && GameObject::set_active(go, false).is_ok() {
-            debug_deactivated += 1;
+        let mut debug_deactivated = 0usize;
+        for off in [
+            offsets::proto::character::instance::DEBUG_GO,
+            offsets::proto::character::instance::DEBUG_DESTINATION,
+        ] {
+            let go: *mut Il2CppObject = read_field(clone_char, off);
+            if is_unity_object_alive(go) && GameObject::set_active(go, false).is_ok() {
+                debug_deactivated += 1;
+            }
         }
-    }
 
-    let mut handles_deactivated = 0usize;
-    let carriers_data: *mut Il2CppObject = read_field(
-        clone_char,
-        offsets::proto::character::instance::CARRIERS_DATA,
-    );
-    if !carriers_data.is_null() {
-        let dict_off = resolve_instance_field_offset(carriers_data, b"dict\0").unwrap_or(0x18);
-        let dict_ptr: *mut Il2CppObject = read_field(carriers_data, dict_off);
-        if let Some(dict) =
-            Il2CppDict::<*mut RawIl2CppString, *mut Il2CppObject>::from_raw(dict_ptr)
-        {
-            for (_, &carry_data) in dict.iter() {
-                if deactivate_carry_data_handle(carry_data) {
-                    handles_deactivated += 1;
+        let mut handles_deactivated = 0usize;
+        let carriers_data: *mut Il2CppObject = read_field(
+            clone_char,
+            offsets::proto::character::instance::CARRIERS_DATA,
+        );
+        if !carriers_data.is_null() {
+            let dict_off = resolve_instance_field_offset(carriers_data, b"dict\0").unwrap_or(0x18);
+            let dict_ptr: *mut Il2CppObject = read_field(carriers_data, dict_off);
+            if let Some(dict) =
+                Il2CppDict::<*mut RawIl2CppString, *mut Il2CppObject>::from_raw(dict_ptr)
+            {
+                for (_, &carry_data) in dict.iter() {
+                    if deactivate_carry_data_handle(carry_data) {
+                        handles_deactivated += 1;
+                    }
+                }
+            }
+
+            let init_off = resolve_instance_field_offset(carriers_data, b"initialDictionary\0")
+                .unwrap_or(0x10);
+            let list_ptr: *mut Il2CppObject = read_field(carriers_data, init_off);
+            if let Some(list) = Il2CppList::<*mut Il2CppObject>::from_raw(list_ptr) {
+                for &pair in list.as_slice() {
+                    if pair.is_null() {
+                        continue;
+                    }
+                    let val_off = resolve_instance_field_offset(pair, b"value\0").unwrap_or(0x18);
+                    let carry_data: *mut Il2CppObject = read_field(pair, val_off);
+                    if deactivate_carry_data_handle(carry_data) {
+                        handles_deactivated += 1;
+                    }
                 }
             }
         }
 
-        let init_off =
-            resolve_instance_field_offset(carriers_data, b"initialDictionary\0").unwrap_or(0x10);
-        let list_ptr: *mut Il2CppObject = read_field(carriers_data, init_off);
-        if let Some(list) = Il2CppList::<*mut Il2CppObject>::from_raw(list_ptr) {
-            for &pair in list.as_slice() {
-                if pair.is_null() {
-                    continue;
-                }
-                let val_off = resolve_instance_field_offset(pair, b"value\0").unwrap_or(0x18);
-                let carry_data: *mut Il2CppObject = read_field(pair, val_off);
-                if deactivate_carry_data_handle(carry_data) {
-                    handles_deactivated += 1;
-                }
-            }
-        }
+        (handles_deactivated, debug_deactivated)
     }
-
-    (handles_deactivated, debug_deactivated)
 }

@@ -10,13 +10,13 @@
 use crate::protocol::{CharacterSpeechData, CharacterVocalEvent};
 use crate::suppress::{SuppressCategory, SuppressGuard};
 use fots_modloader_il2cpp::{Il2CppApi, Il2CppArrayHeader, Il2CppObject};
-use fots_modloader_sdk::generated::{types, TypeMeta};
+use fots_modloader_sdk::generated::{TypeMeta, types};
 use fots_modloader_sdk::il2cpp::{
-    read_field, resolve_class, write_value_field, CachedMethod, CachedRvaMethod, Il2CppList,
-    Il2CppString,
+    CachedMethod, CachedRvaMethod, Il2CppList, Il2CppString, read_field, resolve_class,
+    write_value_field,
 };
 use fots_modloader_sdk::unity::{
-    get_game_manager_instance, is_unity_object_alive, read_repository, Component, Transform,
+    Component, Transform, get_game_manager_instance, is_unity_object_alive, read_repository,
 };
 use std::collections::VecDeque;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -307,42 +307,45 @@ pub fn should_block_remote_speech_for_voice_mute(voices_muted: bool, node_full_n
 /// # Safety
 /// Must be called on the Unity main thread.
 pub unsafe fn sync_character_voice_audio_mute(character: *mut Il2CppObject, muted: bool) -> usize {
-    if !is_unity_object_alive(character) {
-        return 0;
-    }
-    let conv_src: *mut Il2CppObject = {
-        let raw: *mut Il2CppObject = read_field(character, OFFSET_ACTOR_AUDIO_SOURCE_CONVERSATION);
-        if is_unity_object_alive(raw) {
-            raw
-        } else {
-            METHOD_ACTOR_GET_AUDIO_SOURCE_CONV
-                .call0(character)
-                .ok()
-                .filter(|&p| is_unity_object_alive(p))
-                .unwrap_or(core::ptr::null_mut())
+    unsafe {
+        if !is_unity_object_alive(character) {
+            return 0;
         }
-    };
-    let breath_src: *mut Il2CppObject =
-        read_field(character, OFFSET_CHARACTER_AUDIO_SOURCE_BREATHING);
+        let conv_src: *mut Il2CppObject = {
+            let raw: *mut Il2CppObject =
+                read_field(character, OFFSET_ACTOR_AUDIO_SOURCE_CONVERSATION);
+            if is_unity_object_alive(raw) {
+                raw
+            } else {
+                METHOD_ACTOR_GET_AUDIO_SOURCE_CONV
+                    .call0(character)
+                    .ok()
+                    .filter(|&p| is_unity_object_alive(p))
+                    .unwrap_or(core::ptr::null_mut())
+            }
+        };
+        let breath_src: *mut Il2CppObject =
+            read_field(character, OFFSET_CHARACTER_AUDIO_SOURCE_BREATHING);
 
-    let mut updated = 0usize;
-    if is_unity_object_alive(conv_src) {
-        let mut mute_flag: u8 = u8::from(muted);
-        if METHOD_AUDIO_SET_MUTE
-            .call1(conv_src, &mut mute_flag)
-            .is_ok()
-        {
-            updated += 1;
+        let mut updated = 0usize;
+        if is_unity_object_alive(conv_src) {
+            let mut mute_flag: u8 = u8::from(muted);
+            if METHOD_AUDIO_SET_MUTE
+                .call1(conv_src, &mut mute_flag)
+                .is_ok()
+            {
+                updated += 1;
+            }
+            if muted {
+                let _ = METHOD_AUDIO_STOP.call0(conv_src);
+            }
         }
-        if muted {
-            let _ = METHOD_AUDIO_STOP.call0(conv_src);
+        if is_unity_object_alive(breath_src) && breath_src != conv_src {
+            let mut unmuted: u8 = 0;
+            let _ = METHOD_AUDIO_SET_MUTE.call1(breath_src, &mut unmuted);
         }
+        updated
     }
-    if is_unity_object_alive(breath_src) && breath_src != conv_src {
-        let mut unmuted: u8 = 0;
-        let _ = METHOD_AUDIO_SET_MUTE.call1(breath_src, &mut unmuted);
-    }
-    updated
 }
 
 /// Pure-Rust timer queue for delayed `DamageComment` vocalizations (avoids Unity coroutines on
@@ -436,21 +439,23 @@ pub fn format_remote_subtitle_for_peer(
 /// # Safety
 /// Must be called on the Unity main thread with a live cloned `Proto.Character`.
 pub unsafe fn refresh_clone_audio_muffling(clone_char: *mut Il2CppObject) {
-    if !is_unity_object_alive(clone_char) {
-        return;
-    }
-    let _ = METHOD_RECALC_OUTERMOST_BREATHING.call0(clone_char);
-    let _ = METHOD_RECALC_MIXER_GROUPS.call0(clone_char);
+    unsafe {
+        if !is_unity_object_alive(clone_char) {
+            return;
+        }
+        let _ = METHOD_RECALC_OUTERMOST_BREATHING.call0(clone_char);
+        let _ = METHOD_RECALC_MIXER_GROUPS.call0(clone_char);
 
-    let mut spatial_3d: f32 = 1.0;
-    for off in [
-        OFFSET_ACTOR_AUDIO_SOURCE_CONVERSATION,
-        OFFSET_CHARACTER_AUDIO_SOURCE_BODY,
-        OFFSET_CHARACTER_AUDIO_SOURCE_BREATHING,
-    ] {
-        let src: *mut Il2CppObject = read_field(clone_char, off);
-        if is_unity_object_alive(src) {
-            let _ = METHOD_AUDIO_SET_SPATIAL_BLEND.call1(src, &mut spatial_3d);
+        let mut spatial_3d: f32 = 1.0;
+        for off in [
+            OFFSET_ACTOR_AUDIO_SOURCE_CONVERSATION,
+            OFFSET_CHARACTER_AUDIO_SOURCE_BODY,
+            OFFSET_CHARACTER_AUDIO_SOURCE_BREATHING,
+        ] {
+            let src: *mut Il2CppObject = read_field(clone_char, off);
+            if is_unity_object_alive(src) {
+                let _ = METHOD_AUDIO_SET_SPATIAL_BLEND.call1(src, &mut spatial_3d);
+            }
         }
     }
 }
@@ -475,65 +480,71 @@ pub(crate) unsafe fn play_clip_on_audio_source(
     volume: f32,
     pitch: f32,
 ) -> bool {
-    if !is_unity_object_alive(clone_src) || !is_unity_object_alive(clip) {
-        return false;
+    unsafe {
+        if !is_unity_object_alive(clone_src) || !is_unity_object_alive(clip) {
+            return false;
+        }
+        if !local_src.is_null() && clone_src == local_src {
+            return false;
+        }
+        let mut unmuted: u8 = 0;
+        let mut spatial_3d: f32 = 1.0;
+        let mut vol = if volume.is_finite() {
+            volume.clamp(0.0, 1.0)
+        } else {
+            0.7
+        };
+        let mut pit = if pitch.is_finite() {
+            pitch.clamp(0.25, 2.5)
+        } else {
+            1.0
+        };
+        let _ = METHOD_AUDIO_SET_MUTE.call1(clone_src, &mut unmuted);
+        let _ = METHOD_AUDIO_SET_SPATIAL_BLEND.call1(clone_src, &mut spatial_3d);
+        if METHOD_AUDIO_SET_CLIP.call1(clone_src, clip).is_err() {
+            return false;
+        }
+        let _ = METHOD_AUDIO_SET_VOLUME.call1(clone_src, &mut vol);
+        let _ = METHOD_AUDIO_SET_PITCH.call1(clone_src, &mut pit);
+        METHOD_AUDIO_PLAY.call0(clone_src).is_ok()
     }
-    if !local_src.is_null() && clone_src == local_src {
-        return false;
-    }
-    let mut unmuted: u8 = 0;
-    let mut spatial_3d: f32 = 1.0;
-    let mut vol = if volume.is_finite() {
-        volume.clamp(0.0, 1.0)
-    } else {
-        0.7
-    };
-    let mut pit = if pitch.is_finite() {
-        pitch.clamp(0.25, 2.5)
-    } else {
-        1.0
-    };
-    let _ = METHOD_AUDIO_SET_MUTE.call1(clone_src, &mut unmuted);
-    let _ = METHOD_AUDIO_SET_SPATIAL_BLEND.call1(clone_src, &mut spatial_3d);
-    if METHOD_AUDIO_SET_CLIP.call1(clone_src, clip).is_err() {
-        return false;
-    }
-    let _ = METHOD_AUDIO_SET_VOLUME.call1(clone_src, &mut vol);
-    let _ = METHOD_AUDIO_SET_PITCH.call1(clone_src, &mut pit);
-    METHOD_AUDIO_PLAY.call0(clone_src).is_ok()
 }
 
 unsafe fn build_tag_array(tags: &[*mut Il2CppObject]) -> *mut Il2CppObject {
-    let Some(api) = Il2CppApi::get() else {
-        return core::ptr::null_mut();
-    };
-    let Ok(tag_cls) = resolve_class(TYPE_PROTO_TAG) else {
-        return core::ptr::null_mut();
-    };
-    let arr = (api.il2cpp_array_new)(tag_cls, tags.len());
-    if arr.is_null() {
-        return core::ptr::null_mut();
+    unsafe {
+        let Some(api) = Il2CppApi::get() else {
+            return core::ptr::null_mut();
+        };
+        let Ok(tag_cls) = resolve_class(TYPE_PROTO_TAG) else {
+            return core::ptr::null_mut();
+        };
+        let arr = (api.il2cpp_array_new)(tag_cls, tags.len());
+        if arr.is_null() {
+            return core::ptr::null_mut();
+        }
+        let base = (arr as *mut u8).add(core::mem::size_of::<Il2CppArrayHeader>())
+            as *mut *mut core::ffi::c_void;
+        for (idx, &t) in tags.iter().enumerate() {
+            (api.il2cpp_gc_wbarrier_set_field)(arr, base.add(idx), t as *mut core::ffi::c_void);
+        }
+        arr
     }
-    let base = (arr as *mut u8).add(core::mem::size_of::<Il2CppArrayHeader>())
-        as *mut *mut core::ffi::c_void;
-    for (idx, &t) in tags.iter().enumerate() {
-        (api.il2cpp_gc_wbarrier_set_field)(arr, base.add(idx), t as *mut core::ffi::c_void);
-    }
-    arr
 }
 
 unsafe fn resolve_string_tag(repo: *mut Il2CppObject, name: &str) -> *mut Il2CppObject {
-    if !is_unity_object_alive(repo) || name.trim().is_empty() {
-        return core::ptr::null_mut();
+    unsafe {
+        if !is_unity_object_alive(repo) || name.trim().is_empty() {
+            return core::ptr::null_mut();
+        }
+        let Ok(s) = Il2CppString::new(name.trim()) else {
+            return core::ptr::null_mut();
+        };
+        METHOD_REPO_STRING_TO_TAG
+            .call1(repo, s)
+            .ok()
+            .filter(|&t| is_unity_object_alive(t))
+            .unwrap_or(core::ptr::null_mut())
     }
-    let Ok(s) = Il2CppString::new(name.trim()) else {
-        return core::ptr::null_mut();
-    };
-    METHOD_REPO_STRING_TO_TAG
-        .call1(repo, s)
-        .ok()
-        .filter(|&t| is_unity_object_alive(t))
-        .unwrap_or(core::ptr::null_mut())
 }
 
 /// Play a replicated damage comment, impact SFX, or breathing vocalization directly on
@@ -547,144 +558,149 @@ pub unsafe fn play_remote_vocal_on_clone(
     local_char: *mut Il2CppObject,
     event: &CharacterVocalEvent,
 ) -> bool {
-    if !is_unity_object_alive(clone_char) || (!local_char.is_null() && clone_char == local_char) {
-        return false;
-    }
-    let _guard = SuppressGuard::enter(SuppressCategory::Speech);
-    let Some(repo) = read_repository() else {
-        return false;
-    };
-
-    let race_tag = METHOD_GET_RACE_FACTION
-        .call0(clone_char)
-        .ok()
-        .and_then(|fac| {
-            (!fac.is_null())
-                .then(|| METHOD_GET_RACE_TAG.call1(clone_char, fac).ok())
-                .flatten()
-        })
-        .unwrap_or(core::ptr::null_mut());
-    let breath_tag = METHOD_GET_OUTERMOST_BREATHING_TAG
-        .call0(clone_char)
-        .unwrap_or(core::ptr::null_mut());
-
-    let (entries_off, target_audio_off, tags_vec, volume_mul, use_voice_pitch) = match event {
-        CharacterVocalEvent::DamageComment {
-            type_str,
-            intensity,
-            ..
-        } => {
-            let type_tag = resolve_string_tag(repo, type_str);
-            // When spoken story voice-over mutes `audioSourceConversation (+0x1A8)`, play remote
-            // hit/pain vocal reactions on unmuted `audioSourceBreathing (+0x938)` (`#499`).
-            let audio_off = if are_character_voices_muted() {
-                OFFSET_CHARACTER_AUDIO_SOURCE_BREATHING
-            } else {
-                OFFSET_ACTOR_AUDIO_SOURCE_CONVERSATION
-            };
-            (
-                OFFSET_REPOSITORY_HIT_COMMENT_SOUNDS,
-                audio_off,
-                vec![race_tag, type_tag, core::ptr::null_mut(), breath_tag],
-                intensity.clamp(0.25, 1.0),
-                true,
-            )
+    unsafe {
+        if !is_unity_object_alive(clone_char) || (!local_char.is_null() && clone_char == local_char)
+        {
+            return false;
         }
-        CharacterVocalEvent::DamageSound {
-            type_str,
-            intensity,
-            ..
-        } => {
-            let type_tag = resolve_string_tag(repo, type_str);
-            (
-                OFFSET_REPOSITORY_HIT_SOUNDS,
-                OFFSET_CHARACTER_AUDIO_SOURCE_BODY,
-                vec![race_tag, type_tag, core::ptr::null_mut()],
-                intensity.clamp(0.25, 1.0),
-                false,
-            )
-        }
-        CharacterVocalEvent::Breathing {
-            type_str,
-            direction_str,
-        } => {
-            let type_tag = resolve_string_tag(repo, type_str);
-            let dir_tag = resolve_string_tag(repo, direction_str);
-            (
-                OFFSET_REPOSITORY_BREATHING_SOUNDS,
-                OFFSET_CHARACTER_AUDIO_SOURCE_BREATHING,
-                vec![race_tag, type_tag, breath_tag, dir_tag],
-                0.7,
-                false,
-            )
-        }
-    };
+        let _guard = SuppressGuard::enter(SuppressCategory::Speech);
+        let Some(repo) = read_repository() else {
+            return false;
+        };
 
-    let entries_arr: *mut Il2CppObject = read_field(repo, entries_off);
-    if entries_arr.is_null() {
-        return false;
-    }
-    let tags_arr = build_tag_array(&tags_vec);
-    if tags_arr.is_null() {
-        return false;
-    }
+        let race_tag = METHOD_GET_RACE_FACTION
+            .call0(clone_char)
+            .ok()
+            .and_then(|fac| {
+                (!fac.is_null())
+                    .then(|| METHOD_GET_RACE_TAG.call1(clone_char, fac).ok())
+                    .flatten()
+            })
+            .unwrap_or(core::ptr::null_mut());
+        let breath_tag = METHOD_GET_OUTERMOST_BREATHING_TAG
+            .call0(clone_char)
+            .unwrap_or(core::ptr::null_mut());
 
-    let tmpl =
-        match METHOD_UTIL_GET_DETECTABLE_SOUND.call_static3(clone_char, entries_arr, tags_arr) {
+        let (entries_off, target_audio_off, tags_vec, volume_mul, use_voice_pitch) = match event {
+            CharacterVocalEvent::DamageComment {
+                type_str,
+                intensity,
+                ..
+            } => {
+                let type_tag = resolve_string_tag(repo, type_str);
+                // When spoken story voice-over mutes `audioSourceConversation (+0x1A8)`, play remote
+                // hit/pain vocal reactions on unmuted `audioSourceBreathing (+0x938)` (`#499`).
+                let audio_off = if are_character_voices_muted() {
+                    OFFSET_CHARACTER_AUDIO_SOURCE_BREATHING
+                } else {
+                    OFFSET_ACTOR_AUDIO_SOURCE_CONVERSATION
+                };
+                (
+                    OFFSET_REPOSITORY_HIT_COMMENT_SOUNDS,
+                    audio_off,
+                    vec![race_tag, type_tag, core::ptr::null_mut(), breath_tag],
+                    intensity.clamp(0.25, 1.0),
+                    true,
+                )
+            }
+            CharacterVocalEvent::DamageSound {
+                type_str,
+                intensity,
+                ..
+            } => {
+                let type_tag = resolve_string_tag(repo, type_str);
+                (
+                    OFFSET_REPOSITORY_HIT_SOUNDS,
+                    OFFSET_CHARACTER_AUDIO_SOURCE_BODY,
+                    vec![race_tag, type_tag, core::ptr::null_mut()],
+                    intensity.clamp(0.25, 1.0),
+                    false,
+                )
+            }
+            CharacterVocalEvent::Breathing {
+                type_str,
+                direction_str,
+            } => {
+                let type_tag = resolve_string_tag(repo, type_str);
+                let dir_tag = resolve_string_tag(repo, direction_str);
+                (
+                    OFFSET_REPOSITORY_BREATHING_SOUNDS,
+                    OFFSET_CHARACTER_AUDIO_SOURCE_BREATHING,
+                    vec![race_tag, type_tag, breath_tag, dir_tag],
+                    0.7,
+                    false,
+                )
+            }
+        };
+
+        let entries_arr: *mut Il2CppObject = read_field(repo, entries_off);
+        if entries_arr.is_null() {
+            return false;
+        }
+        let tags_arr = build_tag_array(&tags_vec);
+        if tags_arr.is_null() {
+            return false;
+        }
+
+        let tmpl = match METHOD_UTIL_GET_DETECTABLE_SOUND.call_static3(
+            clone_char,
+            entries_arr,
+            tags_arr,
+        ) {
             Ok(p) if is_unity_object_alive(p) => p,
             _ => return false,
         };
 
-    let clips_ptr: *mut Il2CppObject = read_field(tmpl, OFFSET_SOUND_TEMPLATE_CLIPS);
-    let Some(clips) = Il2CppList::<*mut Il2CppObject>::from_raw(clips_ptr) else {
-        return false;
-    };
-    let live_clips: Vec<*mut Il2CppObject> = clips
-        .as_slice()
-        .iter()
-        .copied()
-        .filter(|&c| is_unity_object_alive(c))
-        .collect();
-    if live_clips.is_empty() {
-        return false;
-    }
-    let clip = live_clips[next_sound_clip_index(live_clips.len())];
+        let clips_ptr: *mut Il2CppObject = read_field(tmpl, OFFSET_SOUND_TEMPLATE_CLIPS);
+        let Some(clips) = Il2CppList::<*mut Il2CppObject>::from_raw(clips_ptr) else {
+            return false;
+        };
+        let live_clips: Vec<*mut Il2CppObject> = clips
+            .as_slice()
+            .iter()
+            .copied()
+            .filter(|&c| is_unity_object_alive(c))
+            .collect();
+        if live_clips.is_empty() {
+            return false;
+        }
+        let clip = live_clips[next_sound_clip_index(live_clips.len())];
 
-    let pitch_min: f32 = read_field(tmpl, OFFSET_SOUND_TEMPLATE_PITCH_RANGE);
-    let pitch_max: f32 = read_field(tmpl, OFFSET_SOUND_TEMPLATE_PITCH_RANGE + 4);
-    let vol_min: f32 = read_field(tmpl, OFFSET_SOUND_TEMPLATE_VOLUME_RANGE);
-    let vol_max: f32 = read_field(tmpl, OFFSET_SOUND_TEMPLATE_VOLUME_RANGE + 4);
-    let mut pitch = if pitch_min.is_finite() && pitch_max.is_finite() && pitch_max > 0.0 {
-        (pitch_min + pitch_max) * 0.5
-    } else {
-        1.0
-    };
-    let base_vol = if vol_min.is_finite() && vol_max.is_finite() && vol_max > 0.0 {
-        (vol_min + vol_max) * 0.5
-    } else {
-        0.7
-    };
+        let pitch_min: f32 = read_field(tmpl, OFFSET_SOUND_TEMPLATE_PITCH_RANGE);
+        let pitch_max: f32 = read_field(tmpl, OFFSET_SOUND_TEMPLATE_PITCH_RANGE + 4);
+        let vol_min: f32 = read_field(tmpl, OFFSET_SOUND_TEMPLATE_VOLUME_RANGE);
+        let vol_max: f32 = read_field(tmpl, OFFSET_SOUND_TEMPLATE_VOLUME_RANGE + 4);
+        let mut pitch = if pitch_min.is_finite() && pitch_max.is_finite() && pitch_max > 0.0 {
+            (pitch_min + pitch_max) * 0.5
+        } else {
+            1.0
+        };
+        let base_vol = if vol_min.is_finite() && vol_max.is_finite() && vol_max > 0.0 {
+            (vol_min + vol_max) * 0.5
+        } else {
+            0.7
+        };
 
-    if use_voice_pitch {
-        let mut allow_imitate: u8 = 1;
-        if let Ok(voice) = METHOD_ACTOR_GET_VOICE.call1(clone_char, &mut allow_imitate) {
-            if !voice.is_null() {
-                if let Ok(vp) = METHOD_REPO_GET_VOICE_PITCH.call1_unbox::<f32, _>(repo, voice) {
-                    if vp.is_finite() && vp > 0.0 {
-                        pitch *= vp;
-                    }
-                }
+        if use_voice_pitch {
+            let mut allow_imitate: u8 = 1;
+            if let Ok(voice) = METHOD_ACTOR_GET_VOICE.call1(clone_char, &mut allow_imitate)
+                && !voice.is_null()
+                && let Ok(vp) = METHOD_REPO_GET_VOICE_PITCH.call1_unbox::<f32, _>(repo, voice)
+                && vp.is_finite()
+                && vp > 0.0
+            {
+                pitch *= vp;
             }
         }
-    }
 
-    let clone_src: *mut Il2CppObject = read_field(clone_char, target_audio_off);
-    let local_src: *mut Il2CppObject = if is_unity_object_alive(local_char) {
-        read_field(local_char, target_audio_off)
-    } else {
-        core::ptr::null_mut()
-    };
-    play_clip_on_audio_source(clone_src, local_src, clip, base_vol * volume_mul, pitch)
+        let clone_src: *mut Il2CppObject = read_field(clone_char, target_audio_off);
+        let local_src: *mut Il2CppObject = if is_unity_object_alive(local_char) {
+            read_field(local_char, target_audio_off)
+        } else {
+            core::ptr::null_mut()
+        };
+        play_clip_on_audio_source(clone_src, local_src, clip, base_vol * volume_mul, pitch)
+    }
 }
 
 /// Compute final floating subtitle readability: MP text-only RP/status bubbles
@@ -715,76 +731,78 @@ unsafe fn display_floating_subtitle_on_character(
     speaker_name: &str,
     speech: &CharacterSpeechData,
 ) -> bool {
-    let formatted = format_remote_subtitle_text(speaker_name, &speech.text);
-    if formatted.is_empty() {
-        return false;
-    }
-    let ui = METHOD_GM_GET_UI
-        .call0(gm_ptr)
-        .ok()
-        .filter(|&p| is_unity_object_alive(p))
-        .unwrap_or_else(|| read_field(gm_ptr, OFFSET_GAME_MANAGER_DEFAULT_UI_MANAGER));
-    if !is_unity_object_alive(ui) {
-        return false;
-    }
+    unsafe {
+        let formatted = format_remote_subtitle_text(speaker_name, &speech.text);
+        if formatted.is_empty() {
+            return false;
+        }
+        let ui = METHOD_GM_GET_UI
+            .call0(gm_ptr)
+            .ok()
+            .filter(|&p| is_unity_object_alive(p))
+            .unwrap_or_else(|| read_field(gm_ptr, OFFSET_GAME_MANAGER_DEFAULT_UI_MANAGER));
+        if !is_unity_object_alive(ui) {
+            return false;
+        }
 
-    // Pass `force_anim = 1` so `Character::GetHead` (`0x732F20`) always returns the live animated
-    // Head bone across Standing, Sitting, Ragdoll, and 0G (`#470`/`#471`).
-    let mut force_anim: u8 = 1;
-    let source_tf = METHOD_GET_HEAD
-        .call1(target_char, &mut force_anim)
-        .ok()
-        .filter(|&t| is_unity_object_alive(t))
-        .or_else(|| Component::transform(target_char));
-    let (Some(src_tf), Ok(text_il)) = (source_tf, Il2CppString::new(&formatted)) else {
-        return false;
-    };
+        // Pass `force_anim = 1` so `Character::GetHead` (`0x732F20`) always returns the live animated
+        // Head bone across Standing, Sitting, Ragdoll, and 0G (`#470`/`#471`).
+        let mut force_anim: u8 = 1;
+        let source_tf = METHOD_GET_HEAD
+            .call1(target_char, &mut force_anim)
+            .ok()
+            .filter(|&t| is_unity_object_alive(t))
+            .or_else(|| Component::transform(target_char));
+        let (Some(src_tf), Ok(text_il)) = (source_tf, Il2CppString::new(&formatted)) else {
+            return false;
+        };
 
-    let local_readability = if speech.node_full_name.trim().is_empty() {
-        1.0
-    } else if is_unity_object_alive(local_char) {
-        let mut st_i32 = i32::from(speech.speech_type);
-        METHOD_GET_SUBTITLE_READABILITY
-            .call1_unbox::<f32, _>(local_char, &mut st_i32)
-            .unwrap_or(1.0)
-    } else {
-        1.0
-    };
-    let mut vol = speech.volume.clamp(0.1, 1.0);
-    let mut dur = speech.duration.clamp(1.0, 15.0);
-    let mut readability = compute_floating_subtitle_readability(
-        &speech.node_full_name,
-        speech.clarity,
-        local_readability,
-    );
-
-    // `UIManager::DisplaySubtitle` (`0x8636A0`) early-returns if `GameManager.subtitlesActive`
-    // (`+0x470`) is 0; temporarily force it to 1 and restore immediately afterward (`#470`/`#471`).
-    let prev_subtitles_active: u8 = read_field(gm_ptr, OFFSET_GAME_MANAGER_SUBTITLES_ACTIVE);
-    if prev_subtitles_active == 0 {
-        write_value_field::<u8>(gm_ptr, OFFSET_GAME_MANAGER_SUBTITLES_ACTIVE, 1);
-    }
-    let ok = METHOD_UI_DISPLAY_SUBTITLE
-        .invoke_instance(
-            ui,
-            &mut fots_modloader_sdk::il2cpp_args![
-                src_tf,
-                target_char,
-                text_il,
-                &mut vol,
-                &mut dur,
-                &mut readability
-            ],
-        )
-        .is_ok();
-    if prev_subtitles_active == 0 {
-        write_value_field::<u8>(
-            gm_ptr,
-            OFFSET_GAME_MANAGER_SUBTITLES_ACTIVE,
-            prev_subtitles_active,
+        let local_readability = if speech.node_full_name.trim().is_empty() {
+            1.0
+        } else if is_unity_object_alive(local_char) {
+            let mut st_i32 = i32::from(speech.speech_type);
+            METHOD_GET_SUBTITLE_READABILITY
+                .call1_unbox::<f32, _>(local_char, &mut st_i32)
+                .unwrap_or(1.0)
+        } else {
+            1.0
+        };
+        let mut vol = speech.volume.clamp(0.1, 1.0);
+        let mut dur = speech.duration.clamp(1.0, 15.0);
+        let mut readability = compute_floating_subtitle_readability(
+            &speech.node_full_name,
+            speech.clarity,
+            local_readability,
         );
+
+        // `UIManager::DisplaySubtitle` (`0x8636A0`) early-returns if `GameManager.subtitlesActive`
+        // (`+0x470`) is 0; temporarily force it to 1 and restore immediately afterward (`#470`/`#471`).
+        let prev_subtitles_active: u8 = read_field(gm_ptr, OFFSET_GAME_MANAGER_SUBTITLES_ACTIVE);
+        if prev_subtitles_active == 0 {
+            write_value_field::<u8>(gm_ptr, OFFSET_GAME_MANAGER_SUBTITLES_ACTIVE, 1);
+        }
+        let ok = METHOD_UI_DISPLAY_SUBTITLE
+            .invoke_instance(
+                ui,
+                &mut fots_modloader_sdk::il2cpp_args![
+                    src_tf,
+                    target_char,
+                    text_il,
+                    &mut vol,
+                    &mut dur,
+                    &mut readability
+                ],
+            )
+            .is_ok();
+        if prev_subtitles_active == 0 {
+            write_value_field::<u8>(
+                gm_ptr,
+                OFFSET_GAME_MANAGER_SUBTITLES_ACTIVE,
+                prev_subtitles_active,
+            );
+        }
+        ok
     }
-    ok
 }
 
 /// Display an MP text-only RP/emote floating world-space subtitle above the local player's own
@@ -797,23 +815,25 @@ pub unsafe fn play_local_speech_bubble(
     speaker_name: &str,
     speech: &CharacterSpeechData,
 ) -> bool {
-    if speech.speech_type == 2 || !speech.node_full_name.trim().is_empty() {
-        return false;
+    unsafe {
+        if speech.speech_type == 2 || !speech.node_full_name.trim().is_empty() {
+            return false;
+        }
+        if !is_unity_object_alive(local_char) {
+            return false;
+        }
+        let _guard = SuppressGuard::enter(SuppressCategory::Speech);
+        let Some(gm) = get_game_manager_instance() else {
+            return false;
+        };
+        display_floating_subtitle_on_character(
+            gm.as_ptr(),
+            local_char,
+            local_char,
+            speaker_name,
+            speech,
+        )
     }
-    if !is_unity_object_alive(local_char) {
-        return false;
-    }
-    let _guard = SuppressGuard::enter(SuppressCategory::Speech);
-    let Some(gm) = get_game_manager_instance() else {
-        return false;
-    };
-    display_floating_subtitle_on_character(
-        gm.as_ptr(),
-        local_char,
-        local_char,
-        speaker_name,
-        speech,
-    )
 }
 
 /// Replay a remote peer's spoken/emoted line on `clone_char` using 3D `AudioSourceConversation`
@@ -829,115 +849,98 @@ pub unsafe fn play_remote_speech_on_clone(
     speaker_name: &str,
     speech: &CharacterSpeechData,
 ) -> bool {
-    if speech.speech_type == 2 {
-        return false;
-    }
-    if should_block_remote_speech_for_voice_mute(
-        are_character_voices_muted(),
-        &speech.node_full_name,
-    ) {
-        return false;
-    }
-    if !is_unity_object_alive(clone_char) || (!local_char.is_null() && clone_char == local_char) {
-        return false;
-    }
-    let _guard = SuppressGuard::enter(SuppressCategory::Speech);
-    let Some(gm) = get_game_manager_instance() else {
-        return false;
-    };
-    let gm_ptr = gm.as_ptr();
-    let mut played_any = false;
-
-    // 1. Optional 3D positional voice clip when within 25m and node_full_name resolves.
-    let within_audio_range = match (
-        Component::transform(clone_char).and_then(|t| Transform::position(t)),
-        Component::transform(local_char).and_then(|t| Transform::position(t)),
-    ) {
-        (Some(a), Some(b)) => {
-            let dx = a.x - b.x;
-            let dy = a.y - b.y;
-            let dz = a.z - b.z;
-            dx * dx + dy * dy + dz * dz
-                <= MAX_REMOTE_SPEECH_AUDIO_DIST_M * MAX_REMOTE_SPEECH_AUDIO_DIST_M
+    unsafe {
+        if speech.speech_type == 2 {
+            return false;
         }
-        _ => true,
-    };
-
-    if !are_character_voices_muted()
-        && within_audio_range
-        && !speech.node_full_name.trim().is_empty()
-    {
-        if let (Ok(node_name), Some(repo)) = (
-            Il2CppString::new(speech.node_full_name.trim()),
-            read_repository(),
+        if should_block_remote_speech_for_voice_mute(
+            are_character_voices_muted(),
+            &speech.node_full_name,
         ) {
-            if let Ok(node) = METHOD_GM_GET_DIALOGUE_NODE.call1(gm_ptr, node_name) {
-                if !node.is_null() {
-                    let mut allow_imitate: u8 = 1;
-                    if let Ok(voice) = METHOD_ACTOR_GET_VOICE.call1(clone_char, &mut allow_imitate)
-                    {
-                        if !voice.is_null() {
-                            if let Ok(folders) = METHOD_REPO_GET_VOICE_FOLDERS.call1(repo, voice) {
-                                if !folders.is_null() {
-                                    let mut dur = speech.duration.clamp(0.5, 30.0);
-                                    if let Ok(vf) = METHOD_NODE_CREATE_VOICE_FILE
-                                        .invoke_managed_instance(
-                                            node,
-                                            &mut fots_modloader_sdk::il2cpp_args![
-                                                folders, &mut dur
-                                            ],
-                                        )
-                                    {
-                                        if !vf.is_null() {
-                                            let clip: *mut Il2CppObject =
-                                                read_field(vf, OFFSET_VOICE_FILE_CLIP);
-                                            let pitch = METHOD_REPO_GET_VOICE_PITCH
-                                                .call1_unbox::<f32, _>(repo, voice)
-                                                .unwrap_or(1.0);
-                                            let clone_src = METHOD_ACTOR_GET_AUDIO_SOURCE_CONV
-                                                .call0(clone_char)
-                                                .unwrap_or_else(|_| {
-                                                    read_field(
-                                                        clone_char,
-                                                        OFFSET_ACTOR_AUDIO_SOURCE_CONVERSATION,
-                                                    )
-                                                });
-                                            let local_src: *mut Il2CppObject =
-                                                if is_unity_object_alive(local_char) {
-                                                    read_field(
-                                                        local_char,
-                                                        OFFSET_ACTOR_AUDIO_SOURCE_CONVERSATION,
-                                                    )
-                                                } else {
-                                                    core::ptr::null_mut()
-                                                };
-                                            if play_clip_on_audio_source(
-                                                clone_src,
-                                                local_src,
-                                                clip,
-                                                speech.volume,
-                                                pitch,
-                                            ) {
-                                                played_any = true;
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
+            return false;
+        }
+        if !is_unity_object_alive(clone_char) || (!local_char.is_null() && clone_char == local_char)
+        {
+            return false;
+        }
+        let _guard = SuppressGuard::enter(SuppressCategory::Speech);
+        let Some(gm) = get_game_manager_instance() else {
+            return false;
+        };
+        let gm_ptr = gm.as_ptr();
+        let mut played_any = false;
+
+        // 1. Optional 3D positional voice clip when within 25m and node_full_name resolves.
+        let within_audio_range = match (
+            Component::transform(clone_char).and_then(|t| Transform::position(t)),
+            Component::transform(local_char).and_then(|t| Transform::position(t)),
+        ) {
+            (Some(a), Some(b)) => {
+                let dx = a.x - b.x;
+                let dy = a.y - b.y;
+                let dz = a.z - b.z;
+                dx * dx + dy * dy + dz * dz
+                    <= MAX_REMOTE_SPEECH_AUDIO_DIST_M * MAX_REMOTE_SPEECH_AUDIO_DIST_M
+            }
+            _ => true,
+        };
+
+        if !are_character_voices_muted()
+            && within_audio_range
+            && !speech.node_full_name.trim().is_empty()
+            && let (Ok(node_name), Some(repo)) = (
+                Il2CppString::new(speech.node_full_name.trim()),
+                read_repository(),
+            )
+            && let Ok(node) = METHOD_GM_GET_DIALOGUE_NODE.call1(gm_ptr, node_name)
+            && !node.is_null()
+        {
+            let mut allow_imitate: u8 = 1;
+            if let Ok(voice) = METHOD_ACTOR_GET_VOICE.call1(clone_char, &mut allow_imitate)
+                && !voice.is_null()
+                && let Ok(folders) = METHOD_REPO_GET_VOICE_FOLDERS.call1(repo, voice)
+                && !folders.is_null()
+            {
+                let mut dur = speech.duration.clamp(0.5, 30.0);
+                if let Ok(vf) = METHOD_NODE_CREATE_VOICE_FILE.invoke_managed_instance(
+                    node,
+                    &mut fots_modloader_sdk::il2cpp_args![folders, &mut dur],
+                ) && !vf.is_null()
+                {
+                    let clip: *mut Il2CppObject = read_field(vf, OFFSET_VOICE_FILE_CLIP);
+                    let pitch = METHOD_REPO_GET_VOICE_PITCH
+                        .call1_unbox::<f32, _>(repo, voice)
+                        .unwrap_or(1.0);
+                    let clone_src = METHOD_ACTOR_GET_AUDIO_SOURCE_CONV
+                        .call0(clone_char)
+                        .unwrap_or_else(|_| {
+                            read_field(clone_char, OFFSET_ACTOR_AUDIO_SOURCE_CONVERSATION)
+                        });
+                    let local_src: *mut Il2CppObject = if is_unity_object_alive(local_char) {
+                        read_field(local_char, OFFSET_ACTOR_AUDIO_SOURCE_CONVERSATION)
+                    } else {
+                        core::ptr::null_mut()
+                    };
+                    if play_clip_on_audio_source(clone_src, local_src, clip, speech.volume, pitch) {
+                        played_any = true;
                     }
                 }
             }
         }
-    }
 
-    // 2. Native 3D floating world-space subtitle above clone_char's head.
-    if display_floating_subtitle_on_character(gm_ptr, clone_char, local_char, speaker_name, speech)
-    {
-        played_any = true;
-    }
+        // 2. Native 3D floating world-space subtitle above clone_char's head.
+        if display_floating_subtitle_on_character(
+            gm_ptr,
+            clone_char,
+            local_char,
+            speaker_name,
+            speech,
+        ) {
+            played_any = true;
+        }
 
-    played_any
+        played_any
+    }
 }
 
 #[cfg(test)]

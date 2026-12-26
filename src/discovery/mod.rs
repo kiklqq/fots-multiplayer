@@ -10,12 +10,12 @@ mod tests;
 
 pub use http::DiscoveryHttpClient;
 pub use types::{
-    resolve_effective_relay_udp_addr, resolve_effective_relay_udp_host, resolve_host_port,
-    resolve_host_port_for_discovery, CreateRoomReq, CreateRoomResp, HealthResponse, HeartbeatReq,
+    CreateRoomReq, CreateRoomResp, DEFAULT_DISCOVERY_URL, HealthResponse, HeartbeatReq,
     HeartbeatResp, HostReadyReq, JoinRoomReq, JoinRoomResp, LeaveRoomReq, PeerIdentity,
-    RoomListResponse, RoomPlayerSummary, RoomStatus, RoomSummary, DEFAULT_DISCOVERY_URL,
+    RoomListResponse, RoomPlayerSummary, RoomStatus, RoomSummary, resolve_effective_relay_udp_addr,
+    resolve_effective_relay_udp_host, resolve_host_port, resolve_host_port_for_discovery,
 };
 pub use worker::{
-    clear_browser_visible, is_browser_recently_visible, mark_browser_visible, DiscoveryCommand,
-    DiscoveryEvent, DiscoveryWorker, BROWSER_VISIBLE_WINDOW_MS, DEFAULT_BROWSER_POLL_INTERVAL,
+    BROWSER_VISIBLE_WINDOW_MS, DEFAULT_BROWSER_POLL_INTERVAL, DiscoveryCommand, DiscoveryEvent,
+    DiscoveryWorker, clear_browser_visible, is_browser_recently_visible, mark_browser_visible,
 };

@@ -26,55 +26,56 @@ mod tests_items;
 pub mod tethers;
 
 pub use doors_elevators::{
-    should_skip_redundant_door_action, DoorActionKind, DoorSyncGuard, DOOR_MOVEMENT_CLOSING,
-    DOOR_MOVEMENT_NONE, DOOR_MOVEMENT_OPENING, DOOR_OPEN_AJAR, DOOR_OPEN_CLOSED, DOOR_OPEN_FULL,
-    DOOR_OUTBOUND_DEDUP_SECS, DOOR_REMOTE_REBOUND_SUPPRESS_SECS, DOOR_REMOTE_SAME_ECHO_SECS,
-    OFFSET_DOOR_ENGAGED, OFFSET_DOOR_MOVEMENT,
+    DOOR_MOVEMENT_CLOSING, DOOR_MOVEMENT_NONE, DOOR_MOVEMENT_OPENING, DOOR_OPEN_AJAR,
+    DOOR_OPEN_CLOSED, DOOR_OPEN_FULL, DOOR_OUTBOUND_DEDUP_SECS, DOOR_REMOTE_REBOUND_SUPPRESS_SECS,
+    DOOR_REMOTE_SAME_ECHO_SECS, DoorActionKind, DoorSyncGuard, OFFSET_DOOR_ENGAGED,
+    OFFSET_DOOR_MOVEMENT, should_skip_redundant_door_action,
 };
 pub use gravity::{
-    apply_gravity_request, gravity_changed_significantly, is_additive_deck_stream,
-    is_game_manager_loading_game, next_in_playable_world, parse_gravity_preset, read_gravity_state,
-    should_restore_collapsed_gravity, GravityState, DEFAULT_GRAVITY_CHANGE_SPEED,
-    GRAVITY_COLLAPSED_ZERO_MAX_LEN, GRAVITY_NONZERO_MIN_LEN, GRAVITY_PRESET_EARTH,
-    GRAVITY_PRESET_SHIP, GRAVITY_PRESET_ZERO, GRAVITY_SYNC_DELTA_EPS, LOAD_SCENE_MODE_ADDITIVE,
-    OFFSET_ACTOR_SCENE_INDEPENDENT, OFFSET_GAME_MANAGER_GRAVITY_MANAGER,
-    OFFSET_GAME_MANAGER_LOADING_GAME, OFFSET_GAME_MANAGER_LOADING_SCENES,
-    OFFSET_GRAVITY_MANAGER_CHANGE_SPEED, OFFSET_GRAVITY_MANAGER_GRAVITY,
-    OFFSET_GRAVITY_MANAGER_TARGET_GRAVITY, RVA_GRAVITY_MANAGER_REQUEST_SET_GRAVITY,
+    DEFAULT_GRAVITY_CHANGE_SPEED, GRAVITY_COLLAPSED_ZERO_MAX_LEN, GRAVITY_NONZERO_MIN_LEN,
+    GRAVITY_PRESET_EARTH, GRAVITY_PRESET_SHIP, GRAVITY_PRESET_ZERO, GRAVITY_SYNC_DELTA_EPS,
+    GravityState, LOAD_SCENE_MODE_ADDITIVE, OFFSET_ACTOR_SCENE_INDEPENDENT,
+    OFFSET_GAME_MANAGER_GRAVITY_MANAGER, OFFSET_GAME_MANAGER_LOADING_GAME,
+    OFFSET_GAME_MANAGER_LOADING_SCENES, OFFSET_GRAVITY_MANAGER_CHANGE_SPEED,
+    OFFSET_GRAVITY_MANAGER_GRAVITY, OFFSET_GRAVITY_MANAGER_TARGET_GRAVITY,
+    RVA_GRAVITY_MANAGER_REQUEST_SET_GRAVITY, apply_gravity_request, gravity_changed_significantly,
+    is_additive_deck_stream, is_game_manager_loading_game, next_in_playable_world,
+    parse_gravity_preset, read_gravity_state, should_restore_collapsed_gravity,
 };
 pub use hook_registry::GameplayHooks;
 pub use hooks::{
-    clamp_mp_time_scale, door_engage_action_for_movement, drain_local_events,
-    filter_mp_fast_forward, is_mp_time_lock_active, is_outbound_sync_enabled,
-    set_mp_time_lock_active, set_outbound_sync_enabled, should_clamp_mp_time_scale,
-    RVA_DOOR_ENGAGE, RVA_PLAYER_MANAGER_SET_FAST_FORWARD,
+    RVA_DOOR_ENGAGE, RVA_PLAYER_MANAGER_SET_FAST_FORWARD, clamp_mp_time_scale,
+    door_engage_action_for_movement, drain_local_events, filter_mp_fast_forward,
+    is_mp_time_lock_active, is_outbound_sync_enabled, set_mp_time_lock_active,
+    set_outbound_sync_enabled, should_clamp_mp_time_scale,
 };
 pub use hooks_items::clear_security_throttle_cache;
 pub use hooks_reactions::{
-    clear_vocal_cooldown_cache, VocalCooldownLimiter, BODY_EXPRESSION_TYPE_VISEME,
-    RVA_CHAR_EXEC_BREATHING, SPEECH_TYPE_THOUGHT, VOCAL_COOLDOWN_MS,
+    BODY_EXPRESSION_TYPE_VISEME, RVA_CHAR_EXEC_BREATHING, SPEECH_TYPE_THOUGHT, VOCAL_COOLDOWN_MS,
+    VocalCooldownLimiter, clear_vocal_cooldown_cache,
 };
 pub use il2cpp_ops::{
-    apply_character_appearance, find_objects_of_type_all, get_component_game_object,
-    get_component_transform, get_rigidbody_velocity, get_time_scale, get_transform_forward,
-    get_transform_parent, get_transform_position, get_transform_rotation, go_to_main_menu,
+    HEAD_LOOK_CAM_FORWARD_MIN_DOT, OFFSET_CHARACTER_EYE_AND_HEAD_ANIMATOR,
+    OFFSET_CHARACTER_IS_TELEPORTING, OFFSET_EHA_HEAD_COMPONENT, apply_character_appearance,
+    find_objects_of_type_all, get_component_game_object, get_component_transform,
+    get_rigidbody_velocity, get_time_scale, get_transform_forward, get_transform_parent,
+    get_transform_position, get_transform_rotation, go_to_main_menu,
     is_local_character_teleporting, load_client_game_from_disk, read_il2cpp_object_class_name,
     read_local_character, read_local_player_pose, read_local_speech_clarity, read_persistent_guid,
     read_unity_object_name, save_host_session_to_disk, select_local_head_look_dir,
     set_character_template, set_game_object_active, set_time_scale, set_transform_position,
-    set_transform_rotation, teleport_local_player, HEAD_LOOK_CAM_FORWARD_MIN_DOT,
-    OFFSET_CHARACTER_EYE_AND_HEAD_ANIMATOR, OFFSET_CHARACTER_IS_TELEPORTING,
-    OFFSET_EHA_HEAD_COMPONENT,
+    set_transform_rotation, teleport_local_player,
 };
 pub use items::{
+    ApplyEntityResult, DecodeTargetError, LOOSE_ITEM_DROP_DIST_UP, LiveSpawnState,
+    LoosePhysicsSample, OFFSET_ATTACHMENT_FORMS, OFFSET_ITEM_ATTACHMENT,
+    OFFSET_ITEM_LOCK_OBJECTS_WHEN_LOCKED, OFFSET_ITEM_LOCK_OBJECTS_WHEN_UNLOCKED,
     canonical_item_key, cleanup_detached_character_attachments, decode_target_ref,
     encode_target_ref, ensure_character_blend_shapes_ready, hide_orphaned_locked_forms,
     inspect_character_arm_override_state, instantiate_item_by_prefab, normalize_prefab_name,
     prefab_names_match, read_canonical_prefab_name, resolve_live_drop_pose,
     resolve_live_spawn_state, sample_loose_item_physics, should_hide_orphaned_lock_go,
-    stabilize_loose_item_rigidbody, ApplyEntityResult, DecodeTargetError, LiveSpawnState,
-    LoosePhysicsSample, LOOSE_ITEM_DROP_DIST_UP, OFFSET_ATTACHMENT_FORMS, OFFSET_ITEM_ATTACHMENT,
-    OFFSET_ITEM_LOCK_OBJECTS_WHEN_LOCKED, OFFSET_ITEM_LOCK_OBJECTS_WHEN_UNLOCKED,
+    stabilize_loose_item_rigidbody,
 };
 pub use methods::{
     ARGS_ACTOR_GET_NAME, ARGS_ANIMATOR_SET_APPLY_ROOT_MOTION, ARGS_ANIMATOR_SET_FLOAT_ID,
@@ -94,7 +95,6 @@ pub use methods::{
     TYPE_SYSTEM_STRING, TYPE_UNITY_MATERIAL,
 };
 pub use methods_items::{
-    game_object_scene_handle, generate_runtime_guid, lookup_actor_by_guid, stamp_canonical_guid,
     ARGS_GAME_MANAGER_GET_ACTOR, ARGS_GAME_MANAGER_INSTANTIATE_ITEM,
     ARGS_GAME_MANAGER_INSTANTIATE_ITEM_GO, ARGS_GAME_MANAGER_INSTANTIATE_PERSISTENT,
     ARGS_ITEM_COPY, ARGS_ITEM_DROP_AT, ARGS_ITEM_LOCK_LOCK, ARGS_ITEM_RESTRAINT_SET_SECURITY,
@@ -105,23 +105,22 @@ pub use methods_items::{
     ARGS_RIGIDBODY_SET_COLLISION_DETECTION_MODE, ARGS_RIGIDBODY_SET_VELOCITY, ARGS_RIGIDBODY_SLEEP,
     ARGS_TETHER_APPLY, ARGS_TETHER_CLEAR, ARGS_TETHER_SET_TETHER_DATA,
     COLLISION_DETECTION_MODE_CONTINUOUS, RVA_ITEM_DROP_AT,
-    RVA_RIGIDBODY_SET_COLLISION_DETECTION_MODE,
+    RVA_RIGIDBODY_SET_COLLISION_DETECTION_MODE, game_object_scene_handle, generate_runtime_guid,
+    lookup_actor_by_guid, stamp_canonical_guid,
 };
 pub use pending_entities::{
-    PendingEntityAction, PendingEntityQueue, MAX_ACTIONS_PER_ENTITY, MAX_ACTIONS_PER_PEER,
-    MAX_PENDING_ENTITIES, PENDING_ENTITY_TTL_SECS, PENDING_PEER_TTL_SECS,
-    REQUEST_STATE_COOLDOWN_SECS,
+    MAX_ACTIONS_PER_ENTITY, MAX_ACTIONS_PER_PEER, MAX_PENDING_ENTITIES, PENDING_ENTITY_TTL_SECS,
+    PENDING_PEER_TTL_SECS, PendingEntityAction, PendingEntityQueue, REQUEST_STATE_COOLDOWN_SECS,
 };
 pub use sit_melee::{
-    can_strike_remote_peer_with_melee, read_held_melee_item_name, sit_state_changed,
-    trigger_held_melee_strike_anim, OFFSET_ITEM_EXTENSION_ADDITIONAL_OPS,
-    OFFSET_ITEM_EXTENSION_ITEM, OFFSET_OPERATION_OPERABLE, OFFSET_OPERATION_STATE,
-    RVA_ITEM_MELEE_WEAPON_ANIMATE, RVA_OPERABLE_CAN_EXECUTE, RVA_OPERATION_EXECUTE,
-    TYPE_PROTO_ITEM_MELEE_WEAPON,
+    OFFSET_ITEM_EXTENSION_ADDITIONAL_OPS, OFFSET_ITEM_EXTENSION_ITEM, OFFSET_OPERATION_OPERABLE,
+    OFFSET_OPERATION_STATE, RVA_ITEM_MELEE_WEAPON_ANIMATE, RVA_OPERABLE_CAN_EXECUTE,
+    RVA_OPERATION_EXECUTE, TYPE_PROTO_ITEM_MELEE_WEAPON, can_strike_remote_peer_with_melee,
+    read_held_melee_item_name, sit_state_changed, trigger_held_melee_strike_anim,
 };
 pub use starter_clothes::{
-    count_visible_worn_items, equip_local_starter_clothes, starter_outfit_for_preset,
-    DEFAULT_STARTER_OUTFIT, FALLBACK_REPO_STARTER_OUTFIT,
+    DEFAULT_STARTER_OUTFIT, FALLBACK_REPO_STARTER_OUTFIT, count_visible_worn_items,
+    equip_local_starter_clothes, starter_outfit_for_preset,
 };
 
 pub(crate) use methods::{
@@ -146,7 +145,7 @@ use crate::protocol::{
 use crate::suppress::PendingDestroySet;
 use core::mem::{align_of, size_of};
 use fots_modloader_il2cpp::Il2CppObject;
-use fots_modloader_sdk::generated::{types, TypeMeta};
+use fots_modloader_sdk::generated::{TypeMeta, types};
 use fots_modloader_sdk::il2cpp::{GcHandle, Il2CppClassRef};
 use std::collections::HashMap;
 
@@ -392,14 +391,16 @@ impl SceneSyncBridge {
         initial_pos: NetVec3,
         initial_rot: NetQuat,
     ) -> Result<String, String> {
-        self.avatars.bind_peer_avatar(
-            peer_id,
-            preferred_preset,
-            appearance,
-            nickname,
-            initial_pos,
-            initial_rot,
-        )
+        unsafe {
+            self.avatars.bind_peer_avatar(
+                peer_id,
+                preferred_preset,
+                appearance,
+                nickname,
+                initial_pos,
+                initial_rot,
+            )
+        }
     }
 
     /// Refresh the in-game nickname override for an already-bound remote peer's `Proto.Character`.
@@ -435,8 +436,10 @@ impl SceneSyncBridge {
         dt_secs: f32,
         force_teleport: bool,
     ) -> bool {
-        self.avatars
-            .update_peer_avatar(peer_id, pose, dt_secs, force_teleport)
+        unsafe {
+            self.avatars
+                .update_peer_avatar(peer_id, pose, dt_secs, force_teleport)
+        }
     }
 
     /// Apply a live skin/preset + tint appearance update to `peer_id`'s cloned dummy avatar.
@@ -448,6 +451,6 @@ impl SceneSyncBridge {
         peer_id: u32,
         appearance: &CharacterAppearance,
     ) -> bool {
-        self.avatars.apply_peer_appearance(peer_id, appearance)
+        unsafe { self.avatars.apply_peer_appearance(peer_id, appearance) }
     }
 }

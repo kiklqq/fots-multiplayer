@@ -4,10 +4,10 @@
 //! unlock, tie/untie, gag, struggle, recoil, hit reactions, ragdoll getup) with zero Unity
 //! coroutines or DOTween allocations.
 
-use crate::protocol::{dequantize_unit_u8, AnimEventKind, CharacterAnimEventData};
+use crate::protocol::{AnimEventKind, CharacterAnimEventData, dequantize_unit_u8};
 use fots_modloader_il2cpp::{Il2CppApi, Il2CppObject};
 use fots_modloader_sdk::generated::{offsets, types};
-use fots_modloader_sdk::il2cpp::{read_field, CachedMethod, CachedRvaMethod, Il2CppString};
+use fots_modloader_sdk::il2cpp::{CachedMethod, CachedRvaMethod, Il2CppString, read_field};
 use fots_modloader_sdk::unity::is_unity_object_alive;
 
 /// Verified Animator RVAs for universal one-shot & operation action replay (`#128`).
@@ -426,20 +426,22 @@ impl RemoteActionAnimPlayer {
         animator: *mut Il2CppObject,
         slot: ActionLayerSlot,
     ) -> Option<i32> {
-        let addr = animator as usize;
-        if self.cached_animator_ptr != addr {
-            self.cached_animator_ptr = addr;
-            self.layer_indices = [None; ActionLayerSlot::COUNT];
+        unsafe {
+            let addr = animator as usize;
+            if self.cached_animator_ptr != addr {
+                self.cached_animator_ptr = addr;
+                self.layer_indices = [None; ActionLayerSlot::COUNT];
+            }
+            if let Some(idx) = self.layer_indices[slot as usize] {
+                return (idx >= 0).then_some(idx);
+            }
+            let name_il = Il2CppString::new(slot.layer_name()).ok()?;
+            let idx = METHOD_ANIMATOR_GET_LAYER_INDEX
+                .call1_unbox::<i32, _>(animator, name_il)
+                .unwrap_or(-1);
+            self.layer_indices[slot as usize] = Some(idx);
+            (idx >= 0).then_some(idx)
         }
-        if let Some(idx) = self.layer_indices[slot as usize] {
-            return (idx >= 0).then_some(idx);
-        }
-        let name_il = Il2CppString::new(slot.layer_name()).ok()?;
-        let idx = METHOD_ANIMATOR_GET_LAYER_INDEX
-            .call1_unbox::<i32, _>(animator, name_il)
-            .unwrap_or(-1);
-        self.layer_indices[slot as usize] = Some(idx);
-        (idx >= 0).then_some(idx)
     }
 
     /// Step this player and apply Animator calls onto `clone_char.animator` (refusing to touch
@@ -454,54 +456,59 @@ impl RemoteActionAnimPlayer {
         control_mode: u8,
         dt_secs: f32,
     ) {
-        if !is_unity_object_alive(clone_char) || Il2CppApi::get().is_none() {
-            return;
-        }
-        let animator: *mut Il2CppObject =
-            read_field(clone_char, offsets::proto::character::instance::ANIMATOR);
-        if !is_unity_object_alive(animator) || (!local_anim.is_null() && animator == local_anim) {
-            return;
-        }
-
-        if control_mode != 0 {
-            for (slot, mut zero) in self.clear_for_ragdoll() {
-                if let Some(mut layer_idx) = self.resolve_layer_index(animator, slot) {
-                    let _ =
-                        METHOD_ANIMATOR_SET_LAYER_WEIGHT.call2(animator, &mut layer_idx, &mut zero);
-                }
+        unsafe {
+            if !is_unity_object_alive(clone_char) || Il2CppApi::get().is_none() {
+                return;
             }
-            return;
-        }
+            let animator: *mut Il2CppObject =
+                read_field(clone_char, offsets::proto::character::instance::ANIMATOR);
+            if !is_unity_object_alive(animator) || (!local_anim.is_null() && animator == local_anim)
+            {
+                return;
+            }
 
-        for item in self.step(dt_secs) {
-            let Some(mut layer_idx) = self.resolve_layer_index(animator, item.slot) else {
-                continue;
-            };
-            if let Some(cmd) = item.cmd {
-                if let (Some(param_name), Some(mut phase_val)) =
-                    (item.slot.phase_param_name(), cmd.set_phase)
-                {
-                    if let Ok(p_il) = Il2CppString::new(param_name) {
+            if control_mode != 0 {
+                for (slot, mut zero) in self.clear_for_ragdoll() {
+                    if let Some(mut layer_idx) = self.resolve_layer_index(animator, slot) {
+                        let _ = METHOD_ANIMATOR_SET_LAYER_WEIGHT.call2(
+                            animator,
+                            &mut layer_idx,
+                            &mut zero,
+                        );
+                    }
+                }
+                return;
+            }
+
+            for item in self.step(dt_secs) {
+                let Some(mut layer_idx) = self.resolve_layer_index(animator, item.slot) else {
+                    continue;
+                };
+                if let Some(cmd) = item.cmd {
+                    if let (Some(param_name), Some(mut phase_val)) =
+                        (item.slot.phase_param_name(), cmd.set_phase)
+                        && let Ok(p_il) = Il2CppString::new(param_name)
+                    {
                         let _ =
                             METHOD_ANIMATOR_SET_INTEGER_STR.call2(animator, p_il, &mut phase_val);
                     }
-                }
-                if let (Some(param_name), Some(mirror_val)) =
-                    (item.slot.mirror_param_name(), cmd.set_mirror)
-                {
-                    if let Ok(p_il) = Il2CppString::new(param_name) {
+                    if let (Some(param_name), Some(mirror_val)) =
+                        (item.slot.mirror_param_name(), cmd.set_mirror)
+                        && let Ok(p_il) = Il2CppString::new(param_name)
+                    {
                         let mut m_u8 = u8::from(mirror_val);
                         let _ = METHOD_ANIMATOR_SET_BOOL_STR.call2(animator, p_il, &mut m_u8);
                     }
-                }
-                if let Some(state_path) = cmd.play_state {
-                    if let Ok(s_il) = Il2CppString::new(&state_path) {
+                    if let Some(state_path) = cmd.play_state
+                        && let Ok(s_il) = Il2CppString::new(&state_path)
+                    {
                         let _ = METHOD_ANIMATOR_PLAY.call2(animator, s_il, &mut layer_idx);
                     }
                 }
-            }
-            if let Some(mut w) = item.layer_weight {
-                let _ = METHOD_ANIMATOR_SET_LAYER_WEIGHT.call2(animator, &mut layer_idx, &mut w);
+                if let Some(mut w) = item.layer_weight {
+                    let _ =
+                        METHOD_ANIMATOR_SET_LAYER_WEIGHT.call2(animator, &mut layer_idx, &mut w);
+                }
             }
         }
     }

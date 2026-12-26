@@ -1,7 +1,7 @@
 use super::ui::{
+    CHAT_ACTION_RGB, PluginUiState, SUBTAB_CHARACTER, SUBTAB_CHAT, SUBTAB_CONNECT, SUBTAB_PLAYERS,
     active_disconnect_button_label, draw_multiplayer_tab_inner, format_chat_entry,
-    parse_chat_action, PluginUiState, CHAT_ACTION_RGB, SUBTAB_CHARACTER, SUBTAB_CHAT,
-    SUBTAB_CONNECT, SUBTAB_PLAYERS,
+    parse_chat_action,
 };
 use super::*;
 use crate::game_sync::GameplayHooks;
@@ -56,19 +56,21 @@ unsafe extern "C" fn mock_create_rva(
     detour: *mut c_void,
     out_orig: *mut *mut c_void,
 ) -> u64 {
-    assert_ne!(rva, 0);
-    assert_eq!(icf_shared, 0);
-    assert!(!detour.is_null());
-    mock_rvas()
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .push(rva);
-    let handle = MOCK_NEXT_HANDLE.fetch_add(1, Ordering::AcqRel);
-    if !out_orig.is_null() {
-        *out_orig = (0x1000_0000usize + handle as usize * 0x10) as *mut c_void;
+    unsafe {
+        assert_ne!(rva, 0);
+        assert_eq!(icf_shared, 0);
+        assert!(!detour.is_null());
+        mock_rvas()
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .push(rva);
+        let handle = MOCK_NEXT_HANDLE.fetch_add(1, Ordering::AcqRel);
+        if !out_orig.is_null() {
+            *out_orig = (0x1000_0000usize + handle as usize * 0x10) as *mut c_void;
+        }
+        MOCK_CREATED.fetch_add(1, Ordering::AcqRel);
+        handle
     }
-    MOCK_CREATED.fetch_add(1, Ordering::AcqRel);
-    handle
 }
 
 unsafe extern "C" fn mock_enable(handle: u64) -> i32 {
@@ -265,15 +267,19 @@ struct MockUiRecorder {
 }
 
 unsafe extern "C" fn ui_rec_heading(ui: *mut c_void, text: *const c_char) {
-    let rec = &mut *(ui as *mut MockUiRecorder);
-    rec.headings
-        .push(CStr::from_ptr(text).to_string_lossy().into_owned());
+    unsafe {
+        let rec = &mut *(ui as *mut MockUiRecorder);
+        rec.headings
+            .push(CStr::from_ptr(text).to_string_lossy().into_owned());
+    }
 }
 
 unsafe extern "C" fn ui_rec_label(ui: *mut c_void, text: *const c_char) {
-    let rec = &mut *(ui as *mut MockUiRecorder);
-    rec.labels
-        .push(CStr::from_ptr(text).to_string_lossy().into_owned());
+    unsafe {
+        let rec = &mut *(ui as *mut MockUiRecorder);
+        rec.labels
+            .push(CStr::from_ptr(text).to_string_lossy().into_owned());
+    }
 }
 
 unsafe extern "C" fn ui_rec_colored_label(
@@ -283,26 +289,32 @@ unsafe extern "C" fn ui_rec_colored_label(
     b: u8,
     text: *const c_char,
 ) {
-    let rec = &mut *(ui as *mut MockUiRecorder);
-    let s = CStr::from_ptr(text).to_string_lossy().into_owned();
-    rec.labels.push(s.clone());
-    rec.colored_labels.push((s, (r, g, b)));
+    unsafe {
+        let rec = &mut *(ui as *mut MockUiRecorder);
+        let s = CStr::from_ptr(text).to_string_lossy().into_owned();
+        rec.labels.push(s.clone());
+        rec.colored_labels.push((s, (r, g, b)));
+    }
 }
 
 unsafe extern "C" fn ui_rec_separator(_ui: *mut c_void) {}
 
 unsafe extern "C" fn ui_rec_button(ui: *mut c_void, text: *const c_char) -> u8 {
-    let rec = &mut *(ui as *mut MockUiRecorder);
-    rec.buttons
-        .push(CStr::from_ptr(text).to_string_lossy().into_owned());
-    0
+    unsafe {
+        let rec = &mut *(ui as *mut MockUiRecorder);
+        rec.buttons
+            .push(CStr::from_ptr(text).to_string_lossy().into_owned());
+        0
+    }
 }
 
 unsafe extern "C" fn ui_rec_checkbox(ui: *mut c_void, text: *const c_char, _value: *mut u8) -> u8 {
-    let rec = &mut *(ui as *mut MockUiRecorder);
-    rec.checkboxes
-        .push(CStr::from_ptr(text).to_string_lossy().into_owned());
-    0
+    unsafe {
+        let rec = &mut *(ui as *mut MockUiRecorder);
+        rec.checkboxes
+            .push(CStr::from_ptr(text).to_string_lossy().into_owned());
+        0
+    }
 }
 
 unsafe extern "C" fn ui_rec_slider_f32(
@@ -312,10 +324,12 @@ unsafe extern "C" fn ui_rec_slider_f32(
     _min: f32,
     _max: f32,
 ) -> u8 {
-    let rec = &mut *(ui as *mut MockUiRecorder);
-    rec.sliders
-        .push(CStr::from_ptr(label).to_string_lossy().into_owned());
-    0
+    unsafe {
+        let rec = &mut *(ui as *mut MockUiRecorder);
+        rec.sliders
+            .push(CStr::from_ptr(label).to_string_lossy().into_owned());
+        0
+    }
 }
 
 unsafe extern "C" fn ui_rec_slider_i32(
@@ -325,10 +339,12 @@ unsafe extern "C" fn ui_rec_slider_i32(
     _min: i32,
     _max: i32,
 ) -> u8 {
-    let rec = &mut *(ui as *mut MockUiRecorder);
-    rec.sliders
-        .push(CStr::from_ptr(label).to_string_lossy().into_owned());
-    0
+    unsafe {
+        let rec = &mut *(ui as *mut MockUiRecorder);
+        rec.sliders
+            .push(CStr::from_ptr(label).to_string_lossy().into_owned());
+        0
+    }
 }
 
 unsafe extern "C" fn ui_rec_text_input(
@@ -338,10 +354,12 @@ unsafe extern "C" fn ui_rec_text_input(
     _buf_cap: usize,
     _len_out: *mut usize,
 ) -> u8 {
-    let rec = &mut *(ui as *mut MockUiRecorder);
-    rec.text_inputs
-        .push(CStr::from_ptr(label).to_string_lossy().into_owned());
-    0
+    unsafe {
+        let rec = &mut *(ui as *mut MockUiRecorder);
+        rec.text_inputs
+            .push(CStr::from_ptr(label).to_string_lossy().into_owned());
+        0
+    }
 }
 
 unsafe extern "C" fn ui_rec_sparkline(
@@ -358,9 +376,11 @@ unsafe extern "C" fn ui_rec_progress_bar(
     _fraction: f32,
     overlay_text: *const c_char,
 ) {
-    let rec = &mut *(ui as *mut MockUiRecorder);
-    rec.progress_bars
-        .push(CStr::from_ptr(overlay_text).to_string_lossy().into_owned());
+    unsafe {
+        let rec = &mut *(ui as *mut MockUiRecorder);
+        rec.progress_bars
+            .push(CStr::from_ptr(overlay_text).to_string_lossy().into_owned());
+    }
 }
 
 unsafe extern "C" fn ui_rec_selectable_tab(
@@ -368,12 +388,14 @@ unsafe extern "C" fn ui_rec_selectable_tab(
     text: *const c_char,
     selected: u8,
 ) -> u8 {
-    let rec = &mut *(ui as *mut MockUiRecorder);
-    rec.selectable_tabs.push((
-        CStr::from_ptr(text).to_string_lossy().into_owned(),
-        selected != 0,
-    ));
-    0
+    unsafe {
+        let rec = &mut *(ui as *mut MockUiRecorder);
+        rec.selectable_tabs.push((
+            CStr::from_ptr(text).to_string_lossy().into_owned(),
+            selected != 0,
+        ));
+        0
+    }
 }
 
 unsafe extern "C" fn ui_rec_combo_box(
@@ -383,15 +405,17 @@ unsafe extern "C" fn ui_rec_combo_box(
     item_count: usize,
     selected_idx: *mut usize,
 ) -> u8 {
-    let rec = &mut *(ui as *mut MockUiRecorder);
-    let label = CStr::from_ptr(id_and_label).to_string_lossy().into_owned();
-    let slice = core::slice::from_raw_parts(items, item_count);
-    let names = slice
-        .iter()
-        .map(|&p| CStr::from_ptr(p).to_string_lossy().into_owned())
-        .collect();
-    rec.combo_boxes.push((label, names, *selected_idx));
-    0
+    unsafe {
+        let rec = &mut *(ui as *mut MockUiRecorder);
+        let label = CStr::from_ptr(id_and_label).to_string_lossy().into_owned();
+        let slice = core::slice::from_raw_parts(items, item_count);
+        let names = slice
+            .iter()
+            .map(|&p| CStr::from_ptr(p).to_string_lossy().into_owned())
+            .collect();
+        rec.combo_boxes.push((label, names, *selected_idx));
+        0
+    }
 }
 
 unsafe extern "C" fn ui_rec_draw_native_texture(
@@ -412,13 +436,17 @@ unsafe extern "C" fn ui_rec_columns(
     cb: UiColumnFn,
     user_data: *mut c_void,
 ) {
-    for col in 0..count.clamp(1, 8) {
-        cb(ui, &MOCK_UI_API as *const UiApi, col, user_data);
+    unsafe {
+        for col in 0..count.clamp(1, 8) {
+            cb(ui, &MOCK_UI_API as *const UiApi, col, user_data);
+        }
     }
 }
 
 unsafe extern "C" fn ui_rec_card_begin(ui: *mut c_void, cb: UiChildFn, user_data: *mut c_void) {
-    cb(ui, &MOCK_UI_API as *const UiApi, user_data);
+    unsafe {
+        cb(ui, &MOCK_UI_API as *const UiApi, user_data);
+    }
 }
 
 static MOCK_UI_API: UiApi = UiApi {
@@ -445,7 +473,9 @@ static MOCK_UI_API: UiApi = UiApi {
 };
 
 unsafe extern "C" fn ui_rec_horizontal(ui: *mut c_void, cb: UiChildFn, user_data: *mut c_void) {
-    cb(ui, &MOCK_UI_API as *const UiApi, user_data);
+    unsafe {
+        cb(ui, &MOCK_UI_API as *const UiApi, user_data);
+    }
 }
 
 unsafe extern "C" fn ui_rec_collapsing(
@@ -455,7 +485,9 @@ unsafe extern "C" fn ui_rec_collapsing(
     cb: UiChildFn,
     user_data: *mut c_void,
 ) {
-    cb(ui, &MOCK_UI_API as *const UiApi, user_data);
+    unsafe {
+        cb(ui, &MOCK_UI_API as *const UiApi, user_data);
+    }
 }
 
 unsafe extern "C" fn ui_rec_zero_f32() -> f32 {
@@ -524,14 +556,16 @@ fn draw_multiplayer_tab_renders_all_four_subtabs_via_ui_api() {
             &mut state,
         );
     }
-    assert!(rec0
-        .selectable_tabs
-        .iter()
-        .any(|(t, sel)| t == "Connect" && *sel));
-    assert!(rec0
-        .selectable_tabs
-        .iter()
-        .any(|(t, sel)| t == "Players" && !*sel));
+    assert!(
+        rec0.selectable_tabs
+            .iter()
+            .any(|(t, sel)| t == "Connect" && *sel)
+    );
+    assert!(
+        rec0.selectable_tabs
+            .iter()
+            .any(|(t, sel)| t == "Players" && !*sel)
+    );
     assert!(rec0.headings.iter().any(|h| h == "Host"));
     assert!(rec0.headings.iter().any(|h| h == "Connect"));
     assert!(rec0.buttons.iter().any(|b| b == "Stop Host"));
@@ -575,10 +609,12 @@ fn draw_multiplayer_tab_renders_all_four_subtabs_via_ui_api() {
     }
     assert!(!rec0_menu.buttons.iter().any(|b| b == "Host Room (Relay)"));
     assert!(!rec0_menu.buttons.iter().any(|b| b == "Start Host"));
-    assert!(rec0_menu
-        .colored_labels
-        .iter()
-        .any(|(t, _)| t.contains("Load a save / enter a level to host a room.")));
+    assert!(
+        rec0_menu
+            .colored_labels
+            .iter()
+            .any(|(t, _)| t.contains("Load a save / enter a level to host a room."))
+    );
     assert!(rec0_menu.buttons.iter().any(|b| b == "Connect"));
 
     // Room Browser cards: open room, locked room, full room, live ping & player roster.
@@ -637,23 +673,31 @@ fn draw_multiplayer_tab_renders_all_four_subtabs_via_ui_api() {
             &mut state,
         );
     }
-    assert!(rec_browser
-        .headings
-        .iter()
-        .any(|h| h == "[Locked] Night Shift"));
+    assert!(
+        rec_browser
+            .headings
+            .iter()
+            .any(|h| h == "[Locked] Night Shift")
+    );
     assert!(rec_browser.headings.iter().any(|h| h == "Full Squad"));
-    assert!(rec_browser
-        .text_inputs
-        .iter()
-        .any(|t| t == "Join Password:"));
-    assert!(rec_browser
-        .labels
-        .iter()
-        .any(|l| l.contains("Alice [Host], Bob")));
-    assert!(rec_browser
-        .labels
-        .iter()
-        .any(|l| l.contains("Alice (Sandy) [Host]")));
+    assert!(
+        rec_browser
+            .text_inputs
+            .iter()
+            .any(|t| t == "Join Password:")
+    );
+    assert!(
+        rec_browser
+            .labels
+            .iter()
+            .any(|l| l.contains("Alice [Host], Bob"))
+    );
+    assert!(
+        rec_browser
+            .labels
+            .iter()
+            .any(|l| l.contains("Alice (Sandy) [Host]"))
+    );
     assert!(rec_browser.buttons.iter().any(|b| b == "Join##room_7"));
     assert!(!rec_browser.buttons.iter().any(|b| b == "Join##room_8"));
 
@@ -667,17 +711,19 @@ fn draw_multiplayer_tab_renders_all_four_subtabs_via_ui_api() {
             &mut state,
         );
     }
-    assert!(rec1
-        .selectable_tabs
-        .iter()
-        .any(|(t, sel)| t == "Players" && *sel));
+    assert!(
+        rec1.selectable_tabs
+            .iter()
+            .any(|(t, sel)| t == "Players" && *sel)
+    );
     assert!(rec1.buttons.iter().any(|b| b == "TP to"));
     assert!(rec1.buttons.iter().any(|b| b == "Leash"));
     assert!(rec1.buttons.iter().any(|b| b == "Reset Physics"));
-    assert!(rec1
-        .labels
-        .iter()
-        .any(|l| l.contains("Avatar bound: Virginia")));
+    assert!(
+        rec1.labels
+            .iter()
+            .any(|l| l.contains("Avatar bound: Virginia"))
+    );
     assert_eq!(rec1.checkboxes.len(), 1);
 
     // In-world Character subtab locks preset selection to read-only (#407).
@@ -691,22 +737,28 @@ fn draw_multiplayer_tab_renders_all_four_subtabs_via_ui_api() {
             &mut state,
         );
     }
-    assert!(rec2_world
-        .selectable_tabs
-        .iter()
-        .any(|(t, sel)| t == "Character" && *sel));
+    assert!(
+        rec2_world
+            .selectable_tabs
+            .iter()
+            .any(|(t, sel)| t == "Character" && *sel)
+    );
     assert!(
         rec2_world.combo_boxes.is_empty(),
         "in-world Character tab must hide preset combo box"
     );
-    assert!(rec2_world
-        .labels
-        .iter()
-        .any(|l| l == "Character Preset: Isabelle"));
-    assert!(rec2_world
-        .colored_labels
-        .iter()
-        .any(|(l, _)| l.contains("only be changed in the Main Menu")));
+    assert!(
+        rec2_world
+            .labels
+            .iter()
+            .any(|l| l == "Character Preset: Isabelle")
+    );
+    assert!(
+        rec2_world
+            .colored_labels
+            .iter()
+            .any(|(l, _)| l.contains("only be changed in the Main Menu"))
+    );
     assert!(rec2_world.buttons.iter().any(|b| b == "Save Profile"));
 
     // Main Menu (!in_playable_world) Character subtab exposes editable preset combo box.
@@ -730,10 +782,11 @@ fn draw_multiplayer_tab_renders_all_four_subtabs_via_ui_api() {
     assert!(rec2.buttons.iter().any(|b| b == "Save Profile"));
     assert!(!rec2.buttons.iter().any(|b| b.contains("[Isabelle]")));
     assert!(rec2.text_inputs.iter().any(|t| t == "Player Name:"));
-    assert!(rec2
-        .labels
-        .iter()
-        .any(|l| l.contains("Player UID: 0123456789abcdef")));
+    assert!(
+        rec2.labels
+            .iter()
+            .any(|l| l.contains("Player UID: 0123456789abcdef"))
+    );
     assert!(
         rec2.sliders.is_empty(),
         "RGB tint sliders must not be present"
@@ -749,24 +802,28 @@ fn draw_multiplayer_tab_renders_all_four_subtabs_via_ui_api() {
             &mut state,
         );
     }
-    assert!(rec3
-        .selectable_tabs
-        .iter()
-        .any(|(t, sel)| t == "Chat" && *sel));
+    assert!(
+        rec3.selectable_tabs
+            .iter()
+            .any(|(t, sel)| t == "Chat" && *sel)
+    );
     assert!(rec3.buttons.iter().any(|b| b == "Send"));
     assert!(rec3.text_inputs.iter().any(|t| t == "Message:"));
-    assert!(rec3
-        .colored_labels
-        .iter()
-        .any(|(l, rgb)| l == "[Guest] Hello!" && *rgb == crate::chat_rp::RGB_SAY));
-    assert!(rec3
-        .colored_labels
-        .iter()
-        .any(|(l, rgb)| l == "* Mina waves" && *rgb == CHAT_ACTION_RGB));
-    assert!(rec3
-        .colored_labels
-        .iter()
-        .any(|(l, rgb)| l == "* Kai opens the door" && *rgb == CHAT_ACTION_RGB));
+    assert!(
+        rec3.colored_labels
+            .iter()
+            .any(|(l, rgb)| l == "[Guest] Hello!" && *rgb == crate::chat_rp::RGB_SAY)
+    );
+    assert!(
+        rec3.colored_labels
+            .iter()
+            .any(|(l, rgb)| l == "* Mina waves" && *rgb == CHAT_ACTION_RGB)
+    );
+    assert!(
+        rec3.colored_labels
+            .iter()
+            .any(|(l, rgb)| l == "* Kai opens the door" && *rgb == CHAT_ACTION_RGB)
+    );
 }
 
 #[test]
@@ -794,7 +851,7 @@ fn mp_chat_rp_action_parser_handles_me_and_asterisk_variants() {
 
 #[test]
 fn chat_utf8_cyrillic_roundtrip_and_text_buf_boundary_handling() {
-    use super::ui::{utf8_valid_prefix, TextBuf};
+    use super::ui::{TextBuf, utf8_valid_prefix};
 
     // Cyrillic normal chat and RP actions must never panic or truncate valid UTF-8.
     assert_eq!(parse_chat_action("Привет мир!"), None);
@@ -837,12 +894,14 @@ fn log_to_host_tagged_forwards_custom_tag_and_utf8_message() {
     }
 
     unsafe extern "C" fn mock_log(level: u32, tag: *const c_char, msg: *const c_char) {
-        let t = CStr::from_ptr(tag).to_string_lossy().into_owned();
-        let m = CStr::from_ptr(msg).to_string_lossy().into_owned();
-        recorded_logs()
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .push((level, t, m));
+        unsafe {
+            let t = CStr::from_ptr(tag).to_string_lossy().into_owned();
+            let m = CStr::from_ptr(msg).to_string_lossy().into_owned();
+            recorded_logs()
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .push((level, t, m));
+        }
     }
     unsafe extern "C" fn mock_ga() -> usize {
         0
@@ -1006,8 +1065,10 @@ fn connect_header_and_active_room_card_always_expose_disconnect_action() {
         );
     }
     assert!(rec_host.buttons.iter().any(|b| b == "Stop Hosting"));
-    assert!(rec_host
-        .buttons
-        .iter()
-        .any(|b| b == "Stop Hosting##room_leave_42"));
+    assert!(
+        rec_host
+            .buttons
+            .iter()
+            .any(|b| b == "Stop Hosting##room_leave_42")
+    );
 }

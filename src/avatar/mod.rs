@@ -39,39 +39,15 @@ mod tests_anim;
 pub mod vitals;
 
 pub use action_anim::{
-    format_action_state_path, ActionAnimPhase, ActionAnimStepOutput, ActionLayerSlot,
-    ActionLayerTrack, PendingActionCmd, RemoteActionAnimPlayer, MAX_ACTION_HOLD_SECS,
-    RVA_ANIMATOR_GET_LAYER_INDEX, RVA_ANIMATOR_PLAY_STATE_LAYER, RVA_ANIMATOR_SET_BOOL_STRING,
-    RVA_ANIMATOR_SET_INTEGER_STRING,
+    ActionAnimPhase, ActionAnimStepOutput, ActionLayerSlot, ActionLayerTrack, MAX_ACTION_HOLD_SECS,
+    PendingActionCmd, RVA_ANIMATOR_GET_LAYER_INDEX, RVA_ANIMATOR_PLAY_STATE_LAYER,
+    RVA_ANIMATOR_SET_BOOL_STRING, RVA_ANIMATOR_SET_INTEGER_STRING, RemoteActionAnimPlayer,
+    format_action_state_path,
 };
-pub use carry::{
-    apply_local_carrier_attachment, apply_root_relative_handle_pose, carried_data_key,
-    carrier_attachment_template_name, carrier_data_key, compute_carry_body_targets,
-    compute_clamped_angular_velocity, compute_clamped_carry_dv, compute_handle_aligned_rb_target,
-    compute_root_relative_handle_pose, has_active_carrier_attachment,
-    remove_local_carrier_attachment, resolve_character_carry_anchor, set_remote_carrier_attachment,
-    stop_local_carried_physics, tick_local_carried_physics, CarrySpringParams, RelativeHandlePose,
-    CARRIED_KEY_CHEST, CARRIED_KEY_HIP, CARRIER_KEY_FRONT, CARRIER_KEY_SHOULDER,
-    CARRY_ANGULAR_GAIN, CARRY_GRAVITY_COMP_MPS2, CARRY_MAX_ACCEL_MPS2, CARRY_MAX_ANGULAR_VEL_RAD_S,
-    CARRY_MAX_DV_PER_FRAME, CARRY_SECONDARY_DAMPING, CARRY_SECONDARY_STIFFNESS,
-    CARRY_SPRING_DAMPING, CARRY_SPRING_STIFFNESS, CARRY_TELEPORT_SNAP_DIST_M,
-    OFFSET_ACTOR_CARRY_DATA, OFFSET_CARRY_DATA_HANDLE, OFFSET_CARRY_DATA_OFFSET_ON_PUTDOWN,
-    OFFSET_CHARACTER_CARRIERS_DATA, OFFSET_CHARACTER_CARRIER_ATTACHMENT,
-    OFFSET_RAGDOLL_CONTROLLER_RB_ABDOMEN_UPPER, OFFSET_RAGDOLL_CONTROLLER_RB_HIP,
-    OFFSET_REPOSITORY_ATTACHMENT_TEMPLATES, RVA_ATTACHMENT_CTOR, RVA_ITEM_ADD_SINGLE_ATTACHMENT,
-    RVA_ITEM_REMOVE_SINGLE_ATTACHMENT, RVA_RIGIDBODY_ADD_FORCE_MODE, RVA_RIGIDBODY_GET_POSITION,
-    RVA_RIGIDBODY_GET_ROTATION, RVA_RIGIDBODY_GET_VELOCITY, RVA_RIGIDBODY_SET_ANGULAR_VELOCITY,
-    TMPL_CARRYING_DOUBLE, TMPL_CARRYING_SHOULDER, TYPE_ATTACHMENT, TYPE_ATTACHMENT_TEMPLATE,
-};
+pub use carry::*;
 pub use clone::{
-    destroy_cloned_root_go, find_lowest_common_ancestor, is_stray_leash_handle_name,
-    mark_clone_contents_scene_independent, mark_item_scene_independent,
-    mark_item_scene_independent_raw, neutralize_brain_slots, neutralize_guid_component,
-    reset_clone_cloth_physics, reset_cloned_model_traits_to_rested, restore_brain_slots,
-    restore_guid_component, set_trait_rested_and_frozen, should_skip_standing_transform_write,
-    should_strip_cloned_dummy_item, verify_and_activate_clone_clickables, LocalCharCloneGuard,
-    SavedBrainSlots, SavedGuidComponent, CHARACTER_ANIMATOR_LAYER_OFFSETS,
-    CHARACTER_CONTROL_MODE_ANIMATED, CHARACTER_MODEL_RESTED_TRAITS, OFFSET_BLEND_SHAPES_CHARACTER,
+    CHARACTER_ANIMATOR_LAYER_OFFSETS, CHARACTER_CONTROL_MODE_ANIMATED,
+    CHARACTER_MODEL_RESTED_TRAITS, LocalCharCloneGuard, OFFSET_BLEND_SHAPES_CHARACTER,
     OFFSET_BLEND_SHAPES_SMR_BODY, OFFSET_BLEND_SHAPES_WRAPPERS, OFFSET_BRAIN_SLOTS,
     OFFSET_CHARACTER_BASE_ANIMATOR_LAYER_INDEX, OFFSET_CHARACTER_CACHED_CROUCH_SPEED_MULTIPLIERS,
     OFFSET_CHARACTER_CACHED_PRONE_SPEED_MULTIPLIERS,
@@ -87,136 +63,107 @@ pub use clone::{
     RVA_CHARACTER_RECALCULATE_CACHED_SPEED_MULTIPLIERS, RVA_CHARACTER_SET_DEFAULT_AOC,
     RVA_GAME_OBJECT_GET_COMPONENTS_INTERNAL, RVA_MAGICA_CLOTH2_IS_VALID,
     RVA_MAGICA_CLOTH2_RESET_CLOTH, RVA_TRANSFORM_SET_PARENT, STANDING_TRANSFORM_POS_DEADZONE_M,
-    STANDING_TRANSFORM_ROT_DOT_MIN, STANDING_TRANSFORM_VEL_MAX_MPS, TEAM_UPDATE_MODE_NORMAL,
-    TYPE_GROVE_BRAIN, TYPE_GUID_COMPONENT, TYPE_MAGICA_BASE_CLOTH, TYPE_MAGICA_CLOTH2,
-    TYPE_MAGICA_MESH_CLOTH, TYPE_REFERENCE_CHARACTER,
+    STANDING_TRANSFORM_ROT_DOT_MIN, STANDING_TRANSFORM_VEL_MAX_MPS, SavedBrainSlots,
+    SavedGuidComponent, TEAM_UPDATE_MODE_NORMAL, TYPE_GROVE_BRAIN, TYPE_GUID_COMPONENT,
+    TYPE_MAGICA_BASE_CLOTH, TYPE_MAGICA_CLOTH2, TYPE_MAGICA_MESH_CLOTH, TYPE_REFERENCE_CHARACTER,
+    destroy_cloned_root_go, find_lowest_common_ancestor, is_stray_leash_handle_name,
+    mark_clone_contents_scene_independent, mark_item_scene_independent,
+    mark_item_scene_independent_raw, neutralize_brain_slots, neutralize_guid_component,
+    reset_clone_cloth_physics, reset_cloned_model_traits_to_rested, restore_brain_slots,
+    restore_guid_component, set_trait_rested_and_frozen, should_skip_standing_transform_write,
+    should_strip_cloned_dummy_item, verify_and_activate_clone_clickables,
 };
 pub use crop_hit::{
+    LABEL_MP_STRIKE_CROP, MP_CMD_STRIKE_CROP, OFFSET_REPOSITORY_SPANK_SOUND,
+    PRIORITY_MP_STRIKE_CROP, RVA_ITEM_MELEE_WEAPON_ANIMATE, TYPE_ITEM_MELEE_WEAPON,
     apply_local_melee_hit_reaction, compute_post_melee_hit_comfort, find_held_melee_weapon,
-    trigger_local_melee_weapon_animate, LABEL_MP_STRIKE_CROP, MP_CMD_STRIKE_CROP,
-    OFFSET_REPOSITORY_SPANK_SOUND, PRIORITY_MP_STRIKE_CROP, RVA_ITEM_MELEE_WEAPON_ANIMATE,
-    TYPE_ITEM_MELEE_WEAPON,
+    trigger_local_melee_weapon_animate,
 };
 pub use devices::{
-    apply_local_injector_effect, apply_local_shock_command, apply_local_vibe_command,
-    apply_remote_device_command_on_clone, clamp_vibe_pattern_index, clear_local_injector_effects,
-    find_held_bio_injector, find_held_remote_controller, is_bio_injector_prefab,
-    is_remote_controller_prefab, tick_local_injector_effects, ActiveInjectorEffects,
-    InjectorTickOutput, MP_CMD_INJECT_APHRODISIAC, MP_CMD_INJECT_SEDATIVE, MP_CMD_INJECT_STIMULANT,
-    MP_CMD_PAIR_REMOTE,
+    ActiveInjectorEffects, InjectorTickOutput, MP_CMD_INJECT_APHRODISIAC, MP_CMD_INJECT_SEDATIVE,
+    MP_CMD_INJECT_STIMULANT, MP_CMD_PAIR_REMOTE, apply_local_injector_effect,
+    apply_local_shock_command, apply_local_vibe_command, apply_remote_device_command_on_clone,
+    clamp_vibe_pattern_index, clear_local_injector_effects, find_held_bio_injector,
+    find_held_remote_controller, is_bio_injector_prefab, is_remote_controller_prefab,
+    tick_local_injector_effects,
 };
 pub use equip_submenu::*;
-pub use expressions::{
-    resolve_expression_descriptor, ExpressionPhase, ExpressionSlot, ExpressionStepOutput,
-    ExpressionTrack, RemoteExpressionPlayer, ResolvedExpressionDesc,
-    OFFSET_EXPR_DESC_EXEC_DURATION, OFFSET_EXPR_DESC_FADE_IN, OFFSET_EXPR_DESC_FADE_OUT,
-    OFFSET_EXPR_DESC_ID, OFFSET_EXPR_DESC_MAX_WEIGHT_UNDER_VISEME, OFFSET_LAYER_BODY_FULL,
-    OFFSET_LAYER_FACIAL_FULL, OFFSET_LAYER_FACIAL_PARTIAL, OFFSET_LAYER_HEAD, OFFSET_LAYER_VISEME,
-    RVA_ANIMATOR_SET_INTEGER_ID, RVA_ANIMATOR_SET_LAYER_WEIGHT,
-    RVA_CHARACTER_GET_BODY_EXPRESSION_DESCRIPTOR, TYPE_BODY_FULL, TYPE_FACIAL_FULL,
-    TYPE_FACIAL_PARTIAL, TYPE_HEAD, TYPE_VISEME,
-};
+pub use expressions::*;
 pub use fots_modloader_sdk::unity::{is_unity_object_alive, read_world_ready_flags};
 pub use hair::is_hair_or_face_attachment_name;
-pub use head_look::{
-    apply_clone_head_look_late_update, clamp_look_dir_to_body_fov, compute_head_look_target,
-    compute_neck_and_head_delta_quats, extract_clamped_local_yaw_pitch,
-    head_look_eye_height_for_stance, quat_from_axis_angle, quat_mul, read_character_head_look_dir,
-    resolve_head_angle_limit, RemoteHeadLookState, ANIMATOR_UPDATE_MODE_NORMAL,
-    EHA_LOOK_TARGET_SPECIFIC_THING, EHA_UPDATE_TYPE_EXTERNAL, EHA_UPDATE_TYPE_LATE_UPDATE,
-    EYE_HEIGHT_CROUCHING_M, EYE_HEIGHT_PRONE_M, EYE_HEIGHT_STANDING_M,
-    HEAD_ANIMATION_TYPE_SMOOTH_DAMPING, HEAD_LOOK_EMA_RATE_HZ, HEAD_LOOK_HEAD_SHARE,
-    HEAD_LOOK_MAX_PITCH_DEG, HEAD_LOOK_MAX_YAW_DEG, HEAD_LOOK_NECK_SHARE,
-    HEAD_LOOK_TARGET_DISTANCE_M, HEAD_LOOK_TRACK_TARGET_SPEED, OFFSET_CHARACTER_CAN_LOOK_AROUND,
-    OFFSET_CHARACTER_CAN_LOOK_IDLY, OFFSET_CHARACTER_CONVERSATION_LOOK_TARGET,
-    OFFSET_CHARACTER_CURRENT_LOOK_TARGET, OFFSET_CHARACTER_EYE_AND_HEAD_ANIMATOR,
-    OFFSET_CHARACTER_IK_COMPONENTS, OFFSET_CHARACTER_LOOK_AT_OVERRIDE,
-    OFFSET_CHARACTER_LOOK_TARGET_CONTROLLER, OFFSET_CHARACTER_MAX_HEAD_PITCH_DOWN,
-    OFFSET_CHARACTER_MAX_HEAD_PITCH_UP, OFFSET_CHARACTER_MAX_HEAD_YAW,
-    OFFSET_EHA_CREATED_TARGET_XFORMS, OFFSET_EHA_CURRENT_EYE_TARGET_POI,
-    OFFSET_EHA_CURRENT_HEAD_TARGET_POI, OFFSET_EHA_EYELIDS_WEIGHT, OFFSET_EHA_EYES_WEIGHT,
-    OFFSET_EHA_HEAD_COMPONENT, OFFSET_EHA_HEAD_TRACK_TARGET_SPEED, OFFSET_EHA_HEAD_WEIGHT,
-    OFFSET_EHA_IS_INITIALIZED, OFFSET_EHA_LOOK_TARGET, OFFSET_EHA_MAIN_WEIGHT,
-    OFFSET_EHA_MAX_HEAD_PITCH_DOWN, OFFSET_EHA_MAX_HEAD_PITCH_UP, OFFSET_EHA_MAX_HEAD_YAW,
-    OFFSET_EHA_ON_CANNOT_GET_TARGET_INTO_VIEW, OFFSET_EHA_ON_TARGET_DESTROYED,
-    OFFSET_EHA_UPDATE_TYPE, OFFSET_EHA_USE_HEAD_JITTER, OFFSET_HEAD_COMPONENT_ANIMATION_TYPE,
-    OFFSET_POSTURE_CORRECTER_ACTIVE, OFFSET_POSTURE_CORRECTER_PUPPET_MASTER,
-    RVA_ANIMATOR_GET_UPDATE_MODE, RVA_ANIMATOR_SET_UPDATE_MODE, RVA_EHA_GET_HEAD_DIRECTION,
-    RVA_EHA_GET_OWN_EYE_CENTER, RVA_EHA_LOOK_AT_SPECIFIC_THING_VEC3, RVA_EHA_UPDATE1,
-    RVA_EHA_UPDATE2, TYPE_EYE_AND_HEAD_ANIMATOR, TYPE_IK_EXECUTION_ORDER,
-};
+pub use head_look::*;
 pub use leash::{
-    character_has_worn_collar, clear_all_visual_leashes, compute_leash_catenary_points,
-    compute_standing_leash_step, ensure_world_operable_tie_leash_op, is_collar_item_name,
-    resolve_leash_anchor_world_pos, sync_visual_leashes, tick_local_leashed_physics,
-    trigger_local_leash_yank, LeashTickResult, MP_CMD_LEASH, MP_CMD_TAKE_LEASH,
-    MP_CMD_TIE_LEASH_HERE, MP_CMD_UNLEASH, MP_CMD_YANK_LEASH,
+    LeashTickResult, MP_CMD_LEASH, MP_CMD_TAKE_LEASH, MP_CMD_TIE_LEASH_HERE, MP_CMD_UNLEASH,
+    MP_CMD_YANK_LEASH, character_has_worn_collar, clear_all_visual_leashes,
+    compute_leash_catenary_points, compute_standing_leash_step, ensure_world_operable_tie_leash_op,
+    is_collar_item_name, resolve_leash_anchor_world_pos, sync_visual_leashes,
+    tick_local_leashed_physics, trigger_local_leash_yank,
 };
 pub use leash_walk::*;
 pub use nicknames::NicknameOverrides;
 pub use peer_actions::*;
 pub use pose::{
-    assert_clone_animated_base_layers, call_character_set_active, call_character_teleport,
-    clickable_target_chest_y, compute_local_animator_input, compute_right_offset_spawn,
-    is_driving_remote_animator, quat_yaw_radians, read_character_override_arms_weight,
-    rotate_vec_by_quat, sanitize_ragdoll_clone_pos, wrap_angle_pi, ClickableAnchorState,
-    DrivingRemoteAnimatorGuard, LocalAnimatorInput, RemoteAnimatorSmoother, SmoothedAnimatorState,
     ANIM_EMA_RATE_HZ, BODY_OVERRIDE_ZONE_ARMS, CLICKABLE_CHEST_Y_CROUCHING,
     CLICKABLE_CHEST_Y_PRONE, CLICKABLE_CHEST_Y_STANDING, CLICKABLE_RAGDOLL_DEADBAND_M,
-    CLICKABLE_RAGDOLL_HIPS_Y_OFFSET, CLICKABLE_SMOOTH_RATE_HZ, OFFSET_CHARACTER_ARMS_ALTERNATE,
+    CLICKABLE_RAGDOLL_HIPS_Y_OFFSET, CLICKABLE_SMOOTH_RATE_HZ, ClickableAnchorState,
+    DrivingRemoteAnimatorGuard, LocalAnimatorInput, OFFSET_CHARACTER_ARMS_ALTERNATE,
     OFFSET_CHARACTER_ARMS_HORIZONTAL, OFFSET_CHARACTER_ARMS_VERTICAL,
     OFFSET_CHARACTER_GUARD_HEIGHT, OFFSET_RAGDOLL_CONTROLLER_BODY_OVERRIDE_INDEXES,
     OFFSET_RAGDOLL_CONTROLLER_IS_USING_ARMS, PACKET_LOSS_IDLE_TIMEOUT_SECS,
-    PUPPET_TELEPORT_SNAP_DIST_M, RVA_ANIMATOR_GET_LAYER_WEIGHT,
+    PUPPET_TELEPORT_SNAP_DIST_M, RVA_ANIMATOR_GET_LAYER_WEIGHT, RemoteAnimatorSmoother,
+    SmoothedAnimatorState, assert_clone_animated_base_layers, call_character_set_active,
+    call_character_teleport, clickable_target_chest_y, compute_local_animator_input,
+    compute_right_offset_spawn, is_driving_remote_animator, quat_yaw_radians,
+    read_character_override_arms_weight, rotate_vec_by_quat, sanitize_ragdoll_clone_pos,
+    wrap_angle_pi,
 };
 pub use puppet::{
-    is_puppet_master_safe_to_enable, puppet_master_mode_for_control_mode,
-    read_puppet_master_safety_state, PuppetMasterSafetyState, OFFSET_CHARACTER_CAPSULE,
-    OFFSET_MUSCLE_JOINT, OFFSET_MUSCLE_TARGET, OFFSET_PUPPET_MASTER_AWAKE_FAILED,
-    OFFSET_PUPPET_MASTER_BEHAVIORS, OFFSET_PUPPET_MASTER_INITIATED, OFFSET_PUPPET_MASTER_MODE,
-    OFFSET_PUPPET_MASTER_MUSCLES, OFFSET_PUPPET_MASTER_TARGET_ROOT, PUPPET_MASTER_MODE_ACTIVE,
-    PUPPET_MASTER_MODE_KINEMATIC, RVA_COLLIDER_SET_ENABLED, RVA_PUPPET_MASTER_FIX_MUSCLE_POSITIONS,
-    RVA_PUPPET_MASTER_INITIATE, RVA_PUPPET_MASTER_TELEPORT,
+    OFFSET_CHARACTER_CAPSULE, OFFSET_MUSCLE_JOINT, OFFSET_MUSCLE_TARGET,
+    OFFSET_PUPPET_MASTER_AWAKE_FAILED, OFFSET_PUPPET_MASTER_BEHAVIORS,
+    OFFSET_PUPPET_MASTER_INITIATED, OFFSET_PUPPET_MASTER_MODE, OFFSET_PUPPET_MASTER_MUSCLES,
+    OFFSET_PUPPET_MASTER_TARGET_ROOT, PUPPET_MASTER_MODE_ACTIVE, PUPPET_MASTER_MODE_KINEMATIC,
+    PuppetMasterSafetyState, RVA_COLLIDER_SET_ENABLED, RVA_PUPPET_MASTER_FIX_MUSCLE_POSITIONS,
+    RVA_PUPPET_MASTER_INITIATE, RVA_PUPPET_MASTER_TELEPORT, is_puppet_master_safe_to_enable,
+    puppet_master_mode_for_control_mode, read_puppet_master_safety_state,
 };
 pub use ragdoll_pose::{
-    resolve_ragdoll_hips_pos, sample_local_ragdoll_pose, slerp_unit_quat, HumanoidBoneCache,
-    RemoteRagdollPoseState, BONE_CHEST, BONE_HEAD, BONE_HIPS, BONE_LEFT_FOOT, BONE_LEFT_HAND,
-    BONE_LEFT_LOWER_ARM, BONE_LEFT_LOWER_LEG, BONE_LEFT_UPPER_ARM, BONE_LEFT_UPPER_LEG, BONE_NECK,
-    BONE_RIGHT_FOOT, BONE_RIGHT_HAND, BONE_RIGHT_LOWER_ARM, BONE_RIGHT_LOWER_LEG,
-    BONE_RIGHT_UPPER_ARM, BONE_RIGHT_UPPER_LEG, BONE_SPINE, OFFSET_CHARACTER_AIM_IK_PRIMARY,
+    BONE_CHEST, BONE_HEAD, BONE_HIPS, BONE_LEFT_FOOT, BONE_LEFT_HAND, BONE_LEFT_LOWER_ARM,
+    BONE_LEFT_LOWER_LEG, BONE_LEFT_UPPER_ARM, BONE_LEFT_UPPER_LEG, BONE_NECK, BONE_RIGHT_FOOT,
+    BONE_RIGHT_HAND, BONE_RIGHT_LOWER_ARM, BONE_RIGHT_LOWER_LEG, BONE_RIGHT_UPPER_ARM,
+    BONE_RIGHT_UPPER_LEG, BONE_SPINE, HumanoidBoneCache, OFFSET_CHARACTER_AIM_IK_PRIMARY,
     OFFSET_CHARACTER_AIM_IK_SECONDARY, OFFSET_CHARACTER_FULL_BODY_BIPED_IK,
     OFFSET_CHARACTER_GROUNDER, OFFSET_CHARACTER_LOOK_AT_IK, OFFSET_RAGDOLL_CONTROLLER_HIP,
     RAGDOLL_CHILD_BONES, RVA_ANIMATOR_GET_BONE_TRANSFORM, RVA_TRANSFORM_GET_LOCAL_ROTATION,
-    RVA_TRANSFORM_SET_LOCAL_ROTATION,
+    RVA_TRANSFORM_SET_LOCAL_ROTATION, RemoteRagdollPoseState, resolve_ragdoll_hips_pos,
+    sample_local_ragdoll_pose, slerp_unit_quat,
 };
 pub use reactions::{
-    are_character_voices_muted, compute_floating_subtitle_readability,
-    format_remote_subtitle_for_peer, format_remote_subtitle_text, play_local_speech_bubble,
-    play_remote_speech_on_clone, play_remote_vocal_on_clone, refresh_clone_audio_muffling,
-    set_character_voices_muted, should_block_remote_speech_for_voice_mute,
-    sync_character_voice_audio_mute, PendingVocalQueue, MP_TEXT_BUBBLE_MIN_READABILITY,
-    OFFSET_ACTOR_AUDIO_SOURCE_CONVERSATION, OFFSET_ACTOR_SUBTITLE,
+    MP_TEXT_BUBBLE_MIN_READABILITY, OFFSET_ACTOR_AUDIO_SOURCE_CONVERSATION, OFFSET_ACTOR_SUBTITLE,
     OFFSET_CHARACTER_AUDIO_SOURCE_BODY, OFFSET_CHARACTER_AUDIO_SOURCE_BREATHING,
     OFFSET_GAME_MANAGER_DEFAULT_UI_MANAGER, OFFSET_GAME_MANAGER_SUBTITLES_ACTIVE,
     OFFSET_REPOSITORY_BREATHING_SOUNDS, OFFSET_REPOSITORY_HIT_COMMENT_SOUNDS,
     OFFSET_REPOSITORY_HIT_SOUNDS, OFFSET_SOUND_TEMPLATE_CLIPS, OFFSET_VOICE_FILE_CLIP,
-    RVA_ACTOR_GET_AUDIO_SOURCE_CONVERSATION, RVA_ACTOR_GET_VOICE, RVA_AUDIO_SOURCE_PLAY,
-    RVA_AUDIO_SOURCE_SET_CLIP, RVA_AUDIO_SOURCE_SET_MUTE, RVA_AUDIO_SOURCE_SET_PITCH,
-    RVA_AUDIO_SOURCE_SET_SPATIAL_BLEND, RVA_AUDIO_SOURCE_SET_VOLUME, RVA_AUDIO_SOURCE_STOP,
-    RVA_CHARACTER_GET_HEAD, RVA_CHARACTER_GET_OUTERMOST_BREATHING_TAG,
+    PendingVocalQueue, RVA_ACTOR_GET_AUDIO_SOURCE_CONVERSATION, RVA_ACTOR_GET_VOICE,
+    RVA_AUDIO_SOURCE_PLAY, RVA_AUDIO_SOURCE_SET_CLIP, RVA_AUDIO_SOURCE_SET_MUTE,
+    RVA_AUDIO_SOURCE_SET_PITCH, RVA_AUDIO_SOURCE_SET_SPATIAL_BLEND, RVA_AUDIO_SOURCE_SET_VOLUME,
+    RVA_AUDIO_SOURCE_STOP, RVA_CHARACTER_GET_HEAD, RVA_CHARACTER_GET_OUTERMOST_BREATHING_TAG,
     RVA_CHARACTER_GET_RACE_FACTION, RVA_CHARACTER_GET_RACE_TAG,
     RVA_CHARACTER_GET_SUBTITLE_READABILITY, RVA_CHARACTER_RECALCULATE_AUDIO_MIXER_GROUPS,
     RVA_CHARACTER_RECALCULATE_OUTERMOST_BREATHING, RVA_GAME_MANAGER_GET_DIALOGUE_NODE,
     RVA_GAME_MANAGER_GET_UI, RVA_NODE_CREATE_VOICE_FILE, RVA_REPOSITORY_GET_VOICE_FOLDERS,
     RVA_REPOSITORY_GET_VOICE_PITCH, RVA_UI_MANAGER_DISPLAY_SUBTITLE,
-    RVA_UTIL_GET_DETECTABLE_SOUND_MATCHING,
+    RVA_UTIL_GET_DETECTABLE_SOUND_MATCHING, are_character_voices_muted,
+    compute_floating_subtitle_readability, format_remote_subtitle_for_peer,
+    format_remote_subtitle_text, play_local_speech_bubble, play_remote_speech_on_clone,
+    play_remote_vocal_on_clone, refresh_clone_audio_muffling, set_character_voices_muted,
+    should_block_remote_speech_for_voice_mute, sync_character_voice_audio_mute,
 };
 pub use sit_pose::{
-    compute_sit_layer_step, read_local_character_sit_state, RemoteSitPoseState, SitLayerStep,
-    OFFSET_SITTABLE_CONFIG_MIRROR, OFFSET_SITTABLE_CONFIG_SPEED, OFFSET_SITTABLE_CONFIG_TEMPLATE,
-    OFFSET_SITTABLE_SPEED_FACTOR, OFFSET_SITTABLE_VARIATIONS, OFFSET_SIT_TEMPLATE_SITTING_ID,
+    OFFSET_SIT_TEMPLATE_SITTING_ID, OFFSET_SITTABLE_CONFIG_MIRROR, OFFSET_SITTABLE_CONFIG_SPEED,
+    OFFSET_SITTABLE_CONFIG_TEMPLATE, OFFSET_SITTABLE_SPEED_FACTOR, OFFSET_SITTABLE_VARIATIONS,
     RVA_ANIMATOR_SET_BOOL_ID, RVA_ANIMATOR_SET_TRIGGER_ID, RVA_SITTABLE_GET_CURRENT_CONFIG,
-    RVA_SITTABLE_GET_CURRENT_TEMPLATE, TYPE_PROTO_SITTABLE,
+    RVA_SITTABLE_GET_CURRENT_TEMPLATE, RemoteSitPoseState, SitLayerStep, TYPE_PROTO_SITTABLE,
+    compute_sit_layer_step, read_local_character_sit_state,
 };
 pub use skin::{
     is_cloned_template_name, is_compatible_template_sex, pad_skin_materials_len, strip_clone_suffix,
@@ -245,10 +192,10 @@ use fots_modloader_sdk::generated::offsets;
 #[cfg(test)]
 use fots_modloader_sdk::generated::rvas;
 use fots_modloader_sdk::il2cpp::{
-    read_field, read_il2cpp_string, read_string_field, GcHandle, Il2CppList,
+    GcHandle, Il2CppList, read_field, read_il2cpp_string, read_string_field,
 };
 use fots_modloader_sdk::unity::{
-    read_il2cpp_object_class_name, read_local_character, Behaviour, GameManager,
+    Behaviour, GameManager, read_il2cpp_object_class_name, read_local_character,
 };
 use std::collections::{HashMap, HashSet};
 use std::sync::{OnceLock, RwLock};
@@ -375,19 +322,19 @@ pub(crate) fn unregister_protected_animator_ptr(ptr: usize) {
 /// # Safety
 /// Must be called on the Unity main thread with a live `Proto.Actor` / `Proto.Character`.
 pub unsafe fn read_actor_name(actor: *mut Il2CppObject) -> Option<String> {
-    if !is_unity_object_alive(actor) {
-        return None;
-    }
-    if Il2CppApi::get().is_some() {
-        if let Ok(raw_obj) = METHOD_ACTOR_GET_NAME.invoke_instance(actor, &mut []) {
-            if let Some(rust) = read_il2cpp_string(raw_obj as *mut RawIl2CppString) {
-                if !rust.trim().is_empty() {
-                    return Some(rust);
-                }
-            }
+    unsafe {
+        if !is_unity_object_alive(actor) {
+            return None;
         }
+        if Il2CppApi::get().is_some()
+            && let Ok(raw_obj) = METHOD_ACTOR_GET_NAME.invoke_instance(actor, &mut [])
+            && let Some(rust) = read_il2cpp_string(raw_obj as *mut RawIl2CppString)
+            && !rust.trim().is_empty()
+        {
+            return Some(rust);
+        }
+        read_string_field(actor, offsets::proto::actor::instance::NAME)
     }
-    read_string_field(actor, offsets::proto::actor::instance::NAME)
 }
 
 /// Enumerate compatible human character preset names from `GameManager::characters (+0x390)`
@@ -397,57 +344,59 @@ pub unsafe fn read_actor_name(actor: *mut Il2CppObject) -> Option<String> {
 /// # Safety
 /// Must be called on the Unity main thread when `Il2CppApi` is initialized; safe offline.
 pub unsafe fn enumerate_available_character_names() -> Vec<String> {
-    let mut discovered = Vec::new();
-    if Il2CppApi::get().is_some() {
-        let expected_sex = read_local_character()
-            .and_then(|c| {
-                let m: *mut Il2CppObject =
-                    read_field(c, offsets::proto::character::instance::MODEL);
-                is_unity_object_alive(m).then(|| {
-                    let t: *mut Il2CppObject =
-                        read_field(m, offsets::proto::character_model::instance::TEMPLATE);
-                    is_unity_object_alive(t).then(|| {
-                        read_field::<i32>(t, offsets::proto::character_template::instance::SEX)
+    unsafe {
+        let mut discovered = Vec::new();
+        if Il2CppApi::get().is_some() {
+            let expected_sex = read_local_character()
+                .and_then(|c| {
+                    let m: *mut Il2CppObject =
+                        read_field(c, offsets::proto::character::instance::MODEL);
+                    is_unity_object_alive(m).then(|| {
+                        let t: *mut Il2CppObject =
+                            read_field(m, offsets::proto::character_model::instance::TEMPLATE);
+                        is_unity_object_alive(t).then(|| {
+                            read_field::<i32>(t, offsets::proto::character_template::instance::SEX)
+                        })
                     })
                 })
-            })
-            .flatten()
-            .filter(|&s| s >= 0);
+                .flatten()
+                .filter(|&s| s >= 0);
 
-        if let Ok(Some(gm)) = GameManager::instance() {
-            let gm_ptr = gm.as_ptr();
-            if is_unity_object_alive(gm_ptr) {
-                let list_ptr: *mut Il2CppObject =
-                    read_field(gm_ptr, offsets::proto::game_manager::instance::CHARACTERS);
-                if let Some(list) = Il2CppList::<*mut Il2CppObject>::from_raw(list_ptr) {
-                    for &ch in list.as_slice() {
-                        if !is_unity_object_alive(ch) {
-                            continue;
-                        }
-                        if read_il2cpp_object_class_name(ch)
-                            .is_some_and(|cls| cls.to_ascii_lowercase().contains("robot"))
-                        {
-                            continue;
-                        }
-                        let model: *mut Il2CppObject =
-                            read_field(ch, offsets::proto::character::instance::MODEL);
-                        if is_unity_object_alive(model) {
-                            let tmpl: *mut Il2CppObject = read_field(
-                                model,
-                                offsets::proto::character_model::instance::TEMPLATE,
-                            );
-                            if is_unity_object_alive(tmpl) {
-                                let sex: i32 = read_field(
-                                    tmpl,
-                                    offsets::proto::character_template::instance::SEX,
+            if let Ok(Some(gm)) = GameManager::instance() {
+                let gm_ptr = gm.as_ptr();
+                if is_unity_object_alive(gm_ptr) {
+                    let list_ptr: *mut Il2CppObject =
+                        read_field(gm_ptr, offsets::proto::game_manager::instance::CHARACTERS);
+                    if let Some(list) = Il2CppList::<*mut Il2CppObject>::from_raw(list_ptr) {
+                        for &ch in list.as_slice() {
+                            if !is_unity_object_alive(ch) {
+                                continue;
+                            }
+                            if read_il2cpp_object_class_name(ch)
+                                .is_some_and(|cls| cls.to_ascii_lowercase().contains("robot"))
+                            {
+                                continue;
+                            }
+                            let model: *mut Il2CppObject =
+                                read_field(ch, offsets::proto::character::instance::MODEL);
+                            if is_unity_object_alive(model) {
+                                let tmpl: *mut Il2CppObject = read_field(
+                                    model,
+                                    offsets::proto::character_model::instance::TEMPLATE,
                                 );
-                                if !is_compatible_template_sex(sex, expected_sex) {
-                                    continue;
+                                if is_unity_object_alive(tmpl) {
+                                    let sex: i32 = read_field(
+                                        tmpl,
+                                        offsets::proto::character_template::instance::SEX,
+                                    );
+                                    if !is_compatible_template_sex(sex, expected_sex) {
+                                        continue;
+                                    }
                                 }
                             }
-                        }
-                        if let Some(name) = read_actor_name(ch) {
-                            if is_compatible_human_preset_name(&name) {
+                            if let Some(name) = read_actor_name(ch)
+                                && is_compatible_human_preset_name(&name)
+                            {
                                 discovered.push(name);
                             }
                         }
@@ -455,8 +404,8 @@ pub unsafe fn enumerate_available_character_names() -> Vec<String> {
                 }
             }
         }
+        merge_available_presets(&discovered)
     }
-    merge_available_presets(&discovered)
 }
 
 /// Apply a compatible character preset (face, morphs, 18-material-safe skin, hair/face items,
@@ -469,7 +418,7 @@ pub unsafe fn apply_character_preset_and_appearance(
     preferred_preset: &str,
     appearance: &CharacterAppearance,
 ) -> Result<String, String> {
-    apply_dummy_skin_and_appearance(target_char, preferred_preset, appearance)
+    unsafe { apply_dummy_skin_and_appearance(target_char, preferred_preset, appearance) }
 }
 
 /// Cleanup callback signature used to destroy a cloned dummy's root `GameObject`.
@@ -610,135 +559,137 @@ impl RemoteAvatarRegistry {
         initial_pos: NetVec3,
         initial_rot: NetQuat,
     ) -> Result<String, String> {
-        if let Some(existing) = self.bound.get(&peer_id) {
-            let ptr = existing.char_ptr();
-            if is_unity_object_alive(ptr) {
-                NicknameOverrides::global().set(existing.char_raw_ptr, nickname);
-                return Ok(existing.preset_name.clone());
+        unsafe {
+            if let Some(existing) = self.bound.get(&peer_id) {
+                let ptr = existing.char_ptr();
+                if is_unity_object_alive(ptr) {
+                    NicknameOverrides::global().set(existing.char_raw_ptr, nickname);
+                    return Ok(existing.preset_name.clone());
+                }
+                self.unbind_peer(peer_id);
             }
-            self.unbind_peer(peer_id);
-        }
 
-        let Some((is_playing, loading_scenes)) = read_world_ready_flags() else {
-            return Err("GameManager not ready".to_string());
-        };
-        if !is_playing || loading_scenes {
-            return Err("world not ready for avatar binding".to_string());
-        }
-
-        let local_char = read_local_character()
-            .ok_or_else(|| "local Proto.Character not ready for cloning".to_string())?;
-        skin::ensure_pristine_local_base_captured(local_char);
-        carry::cache_vanilla_carrier_handle_offsets_from_local(local_char);
-
-        let (clone_root_go, clone_char) =
-            clone_local_character_dummy(local_char, initial_pos, initial_rot)?;
-
-        // Register protection IMMEDIATELY after Object::Instantiate (before any frame tick or
-        // Behaviour::set_enabled(true)) so the 6 non-ICF clone lifecycle hooks block Start/Update/
-        // ExecuteFixedUpdate/LateUpdate/OnEnable/RefreshPuppetActivity from the very first tick.
-        let char_raw_ptr = clone_char as usize;
-        let clone_anim_ptr: usize = {
-            let local_anim: *mut Il2CppObject =
-                read_field(local_char, offsets::proto::character::instance::ANIMATOR);
-            let anim: *mut Il2CppObject =
-                read_field(clone_char, offsets::proto::character::instance::ANIMATOR);
-            if is_unity_object_alive(anim) && anim != local_anim {
-                anim as usize
-            } else {
-                0
+            let Some((is_playing, loading_scenes)) = read_world_ready_flags() else {
+                return Err("GameManager not ready".to_string());
+            };
+            if !is_playing || loading_scenes {
+                return Err("world not ready for avatar binding".to_string());
             }
-        };
-        register_protected_ptr(char_raw_ptr);
-        register_avatar_peer_id(char_raw_ptr, peer_id);
-        register_protected_animator_ptr(clone_anim_ptr);
 
-        if let Err(err) = configure_cloned_dummy(
-            local_char,
-            clone_root_go,
-            clone_char,
-            initial_pos,
-            initial_rot,
-        ) {
-            unregister_protected_ptr(char_raw_ptr);
-            unregister_avatar_peer_id(char_raw_ptr);
-            unregister_protected_animator_ptr(clone_anim_ptr);
-            (self.destroy_root)(clone_root_go);
-            return Err(err);
-        }
+            let local_char = read_local_character()
+                .ok_or_else(|| "local Proto.Character not ready for cloning".to_string())?;
+            skin::ensure_pristine_local_base_captured(local_char);
+            carry::cache_vanilla_carrier_handle_offsets_from_local(local_char);
 
-        let applied_name =
-            apply_dummy_skin_and_appearance(clone_char, preferred_preset, appearance)
-                .unwrap_or_else(|_| preferred_preset.trim().to_string());
+            let (clone_root_go, clone_char) =
+                clone_local_character_dummy(local_char, initial_pos, initial_rot)?;
 
-        // Re-assert native Operable enablement, clickables, stray root item cleanup (`#341`),
-        // PuppetMaster safety, audio muffling, and non-empty BlendShapes wrappers after hair swap.
-        let _ = Behaviour::set_enabled(clone_char, true);
-        let _ = verify_and_activate_clone_clickables(clone_char, local_char);
-        let _ = suppress_stray_root_items(clone_root_go, clone_char, local_char);
-        enforce_cloned_puppet_master_safety(local_char, clone_char);
-        rebuild_cloned_blend_shapes(clone_char, local_char);
-        refresh_clone_audio_muffling(clone_char);
-        if are_character_voices_muted() {
-            let _ = sync_character_voice_audio_mute(clone_char, true);
-        }
+            // Register protection IMMEDIATELY after Object::Instantiate (before any frame tick or
+            // Behaviour::set_enabled(true)) so the 6 non-ICF clone lifecycle hooks block Start/Update/
+            // ExecuteFixedUpdate/LateUpdate/OnEnable/RefreshPuppetActivity from the very first tick.
+            let char_raw_ptr = clone_char as usize;
+            let clone_anim_ptr: usize = {
+                let local_anim: *mut Il2CppObject =
+                    read_field(local_char, offsets::proto::character::instance::ANIMATOR);
+                let anim: *mut Il2CppObject =
+                    read_field(clone_char, offsets::proto::character::instance::ANIMATOR);
+                if is_unity_object_alive(anim) && anim != local_anim {
+                    anim as usize
+                } else {
+                    0
+                }
+            };
+            register_protected_ptr(char_raw_ptr);
+            register_avatar_peer_id(char_raw_ptr, peer_id);
+            register_protected_animator_ptr(clone_anim_ptr);
 
-        let char_handle = match GcHandle::new(clone_char, false) {
-            Ok(h) => h,
-            Err(err) => {
+            if let Err(err) = configure_cloned_dummy(
+                local_char,
+                clone_root_go,
+                clone_char,
+                initial_pos,
+                initial_rot,
+            ) {
                 unregister_protected_ptr(char_raw_ptr);
                 unregister_avatar_peer_id(char_raw_ptr);
                 unregister_protected_animator_ptr(clone_anim_ptr);
                 (self.destroy_root)(clone_root_go);
                 return Err(err);
             }
-        };
-        let root_go_handle = match GcHandle::new(clone_root_go, false) {
-            Ok(h) => h,
-            Err(err) => {
-                drop(char_handle);
-                unregister_protected_ptr(char_raw_ptr);
-                unregister_avatar_peer_id(char_raw_ptr);
-                unregister_protected_animator_ptr(clone_anim_ptr);
-                (self.destroy_root)(clone_root_go);
-                return Err(err);
+
+            let applied_name =
+                apply_dummy_skin_and_appearance(clone_char, preferred_preset, appearance)
+                    .unwrap_or_else(|_| preferred_preset.trim().to_string());
+
+            // Re-assert native Operable enablement, clickables, stray root item cleanup (`#341`),
+            // PuppetMaster safety, audio muffling, and non-empty BlendShapes wrappers after hair swap.
+            let _ = Behaviour::set_enabled(clone_char, true);
+            let _ = verify_and_activate_clone_clickables(clone_char, local_char);
+            let _ = suppress_stray_root_items(clone_root_go, clone_char, local_char);
+            enforce_cloned_puppet_master_safety(local_char, clone_char);
+            rebuild_cloned_blend_shapes(clone_char, local_char);
+            refresh_clone_audio_muffling(clone_char);
+            if are_character_voices_muted() {
+                let _ = sync_character_voice_audio_mute(clone_char, true);
             }
-        };
 
-        let root_go_raw_ptr = clone_root_go as usize;
-        NicknameOverrides::global().set(char_raw_ptr, nickname);
+            let char_handle = match GcHandle::new(clone_char, false) {
+                Ok(h) => h,
+                Err(err) => {
+                    unregister_protected_ptr(char_raw_ptr);
+                    unregister_avatar_peer_id(char_raw_ptr);
+                    unregister_protected_animator_ptr(clone_anim_ptr);
+                    (self.destroy_root)(clone_root_go);
+                    return Err(err);
+                }
+            };
+            let root_go_handle = match GcHandle::new(clone_root_go, false) {
+                Ok(h) => h,
+                Err(err) => {
+                    drop(char_handle);
+                    unregister_protected_ptr(char_raw_ptr);
+                    unregister_avatar_peer_id(char_raw_ptr);
+                    unregister_protected_animator_ptr(clone_anim_ptr);
+                    (self.destroy_root)(clone_root_go);
+                    return Err(err);
+                }
+            };
 
-        let initial_yaw = quat_yaw_radians(initial_rot);
-        self.runtime.insert(
-            peer_id,
-            RemotePeerRuntimeState {
-                animator_raw_ptr: clone_anim_ptr,
-                last_animated_y: Some(initial_pos.y),
-                ..RemotePeerRuntimeState::default()
-            },
-        );
-        self.bound.insert(
-            peer_id,
-            RemoteAvatarSlot {
-                char_gc_handle: Some(char_handle),
-                root_go_gc_handle: Some(root_go_handle),
-                char_raw_ptr,
-                root_go_raw_ptr,
-                preset_name: applied_name.clone(),
-                last_pos: initial_pos,
-                last_yaw: Some(initial_yaw),
-                last_control_mode: Some(0),
-                smoother: RemoteAnimatorSmoother::new(),
-            },
-        );
+            let root_go_raw_ptr = clone_root_go as usize;
+            NicknameOverrides::global().set(char_raw_ptr, nickname);
 
-        log_info_host(
-            "mp-avatar",
-            format!(
-                "cloned dummy avatar for peer #{peer_id} -> '{applied_name}' (requested '{preferred_preset}', nick='{nickname}', char=0x{char_raw_ptr:X}, rootGo=0x{root_go_raw_ptr:X})"
-            ),
-        );
-        Ok(applied_name)
+            let initial_yaw = quat_yaw_radians(initial_rot);
+            self.runtime.insert(
+                peer_id,
+                RemotePeerRuntimeState {
+                    animator_raw_ptr: clone_anim_ptr,
+                    last_animated_y: Some(initial_pos.y),
+                    ..RemotePeerRuntimeState::default()
+                },
+            );
+            self.bound.insert(
+                peer_id,
+                RemoteAvatarSlot {
+                    char_gc_handle: Some(char_handle),
+                    root_go_gc_handle: Some(root_go_handle),
+                    char_raw_ptr,
+                    root_go_raw_ptr,
+                    preset_name: applied_name.clone(),
+                    last_pos: initial_pos,
+                    last_yaw: Some(initial_yaw),
+                    last_control_mode: Some(0),
+                    smoother: RemoteAnimatorSmoother::new(),
+                },
+            );
+
+            log_info_host(
+                "mp-avatar",
+                format!(
+                    "cloned dummy avatar for peer #{peer_id} -> '{applied_name}' (requested '{preferred_preset}', nick='{nickname}', char=0x{char_raw_ptr:X}, rootGo=0x{root_go_raw_ptr:X})"
+                ),
+            );
+            Ok(applied_name)
+        }
     }
 
     /// Swap skin/preset and tint live on an already-bound cloned dummy avatar without destroying
@@ -751,35 +702,37 @@ impl RemoteAvatarRegistry {
         peer_id: u32,
         appearance: &CharacterAppearance,
     ) -> bool {
-        let Some(slot) = self.bound.get_mut(&peer_id) else {
-            return false;
-        };
-        let ptr = slot.char_ptr();
-        if !is_unity_object_alive(ptr) {
-            return false;
-        }
-        let requested = if appearance.template_name.trim().is_empty() {
-            slot.preset_name.clone()
-        } else {
-            appearance.template_name.trim().to_string()
-        };
-        match apply_dummy_skin_and_appearance(ptr, &requested, appearance) {
-            Ok(applied) => {
-                let local_char = read_local_character().unwrap_or(core::ptr::null_mut());
-                let _ = clone::ensure_cloned_speed_multipliers(ptr, false);
-                enforce_cloned_puppet_master_safety(local_char, ptr);
-                rebuild_cloned_blend_shapes(ptr, local_char);
-                if let Some(rt) = self.runtime.get_mut(&peer_id) {
-                    vitals::reapply_clone_attitude_after_appearance(
-                        ptr,
-                        local_char,
-                        &mut rt.vitals,
-                    );
-                }
-                slot.preset_name = applied;
-                true
+        unsafe {
+            let Some(slot) = self.bound.get_mut(&peer_id) else {
+                return false;
+            };
+            let ptr = slot.char_ptr();
+            if !is_unity_object_alive(ptr) {
+                return false;
             }
-            Err(_) => false,
+            let requested = if appearance.template_name.trim().is_empty() {
+                slot.preset_name.clone()
+            } else {
+                appearance.template_name.trim().to_string()
+            };
+            match apply_dummy_skin_and_appearance(ptr, &requested, appearance) {
+                Ok(applied) => {
+                    let local_char = read_local_character().unwrap_or(core::ptr::null_mut());
+                    let _ = clone::ensure_cloned_speed_multipliers(ptr, false);
+                    enforce_cloned_puppet_master_safety(local_char, ptr);
+                    rebuild_cloned_blend_shapes(ptr, local_char);
+                    if let Some(rt) = self.runtime.get_mut(&peer_id) {
+                        vitals::reapply_clone_attitude_after_appearance(
+                            ptr,
+                            local_char,
+                            &mut rt.vitals,
+                        );
+                    }
+                    slot.preset_name = applied;
+                    true
+                }
+                Err(_) => false,
+            }
         }
     }
 
@@ -795,23 +748,25 @@ impl RemoteAvatarRegistry {
     /// # Safety
     /// Must be called on the Unity main thread.
     pub unsafe fn apply_peer_vitals(&mut self, peer_id: u32, vitals: &CharacterVitalsData) -> bool {
-        let Some(slot) = self.bound.get(&peer_id) else {
-            return false;
-        };
-        let ptr = slot.char_ptr();
-        if !is_unity_object_alive(ptr) {
-            return false;
+        unsafe {
+            let Some(slot) = self.bound.get(&peer_id) else {
+                return false;
+            };
+            let ptr = slot.char_ptr();
+            if !is_unity_object_alive(ptr) {
+                return false;
+            }
+            let local_char = read_local_character().unwrap_or(core::ptr::null_mut());
+            let rt = self.runtime.entry(peer_id).or_default();
+            vitals::apply_remote_vitals_with_state(
+                ptr,
+                local_char,
+                vitals,
+                &mut rt.vitals,
+                &mut rt.expressions,
+            );
+            true
         }
-        let local_char = read_local_character().unwrap_or(core::ptr::null_mut());
-        let rt = self.runtime.entry(peer_id).or_default();
-        vitals::apply_remote_vitals_with_state(
-            ptr,
-            local_char,
-            vitals,
-            &mut rt.vitals,
-            &mut rt.expressions,
-        );
-        true
     }
 
     /// Apply a received Phase B [`ExpressionAction`] onto `peer_id`'s cloned dummy avatar.
@@ -823,15 +778,17 @@ impl RemoteAvatarRegistry {
         peer_id: u32,
         action: &ExpressionAction,
     ) -> bool {
-        let Some(slot) = self.bound.get(&peer_id) else {
-            return false;
-        };
-        let ptr = slot.char_ptr();
-        if !is_unity_object_alive(ptr) {
-            return false;
+        unsafe {
+            let Some(slot) = self.bound.get(&peer_id) else {
+                return false;
+            };
+            let ptr = slot.char_ptr();
+            if !is_unity_object_alive(ptr) {
+                return false;
+            }
+            let rt = self.runtime.entry(peer_id).or_default();
+            rt.expressions.apply_action(ptr, action)
         }
-        let rt = self.runtime.entry(peer_id).or_default();
-        rt.expressions.apply_action(ptr, action)
     }
 
     /// Apply a received Phase B skin splats snapshot onto `peer_id`'s cloned dummy avatar.
@@ -839,20 +796,22 @@ impl RemoteAvatarRegistry {
     /// # Safety
     /// Must be called on the Unity main thread.
     pub unsafe fn apply_peer_splats(&mut self, peer_id: u32, serialized_splats: &str) -> bool {
-        let Some(slot) = self.bound.get(&peer_id) else {
-            return false;
-        };
-        let ptr = slot.char_ptr();
-        if !is_unity_object_alive(ptr) {
-            return false;
+        unsafe {
+            let Some(slot) = self.bound.get(&peer_id) else {
+                return false;
+            };
+            let ptr = slot.char_ptr();
+            if !is_unity_object_alive(ptr) {
+                return false;
+            }
+            let ok = apply_remote_splats(ptr, serialized_splats);
+            if ok {
+                let rt = self.runtime.entry(peer_id).or_default();
+                rt.vitals.has_splats = !serialized_splats.trim().is_empty();
+                rt.vitals.splats_tick_secs = 0.0;
+            }
+            ok
         }
-        let ok = apply_remote_splats(ptr, serialized_splats);
-        if ok {
-            let rt = self.runtime.entry(peer_id).or_default();
-            rt.vitals.has_splats = !serialized_splats.trim().is_empty();
-            rt.vitals.splats_tick_secs = 0.0;
-        }
-        ok
     }
 
     /// Replay a received Phase C vocalization/impact SFX on `peer_id`'s cloned dummy avatar
@@ -861,22 +820,25 @@ impl RemoteAvatarRegistry {
     /// # Safety
     /// Must be called on the Unity main thread.
     pub unsafe fn play_peer_vocal(&mut self, peer_id: u32, event: &CharacterVocalEvent) -> bool {
-        let Some(slot) = self.bound.get(&peer_id) else {
-            return false;
-        };
-        let ptr = slot.char_ptr();
-        if !is_unity_object_alive(ptr) {
-            return false;
-        }
-        if let CharacterVocalEvent::DamageComment { delay, .. } = event {
-            if delay.is_finite() && *delay > 1e-3 {
+        unsafe {
+            let Some(slot) = self.bound.get(&peer_id) else {
+                return false;
+            };
+            let ptr = slot.char_ptr();
+            if !is_unity_object_alive(ptr) {
+                return false;
+            }
+            if let CharacterVocalEvent::DamageComment { delay, .. } = event
+                && delay.is_finite()
+                && *delay > 1e-3
+            {
                 let rt = self.runtime.entry(peer_id).or_default();
                 rt.pending_vocals.push(*delay, event.clone());
                 return true;
             }
+            let local_char = read_local_character().unwrap_or(core::ptr::null_mut());
+            play_remote_vocal_on_clone(ptr, local_char, event)
         }
-        let local_char = read_local_character().unwrap_or(core::ptr::null_mut());
-        play_remote_vocal_on_clone(ptr, local_char, event)
     }
 
     /// Replay a received Phase C spoken/emoted line (3D audio + floating subtitle) on `peer_id`'s
@@ -890,31 +852,33 @@ impl RemoteAvatarRegistry {
         speaker_name: &str,
         speech: &CharacterSpeechData,
     ) -> bool {
-        let Some(slot) = self.bound.get(&peer_id) else {
-            return false;
-        };
-        let ptr = slot.char_ptr();
-        if !is_unity_object_alive(ptr) {
-            return false;
+        unsafe {
+            let Some(slot) = self.bound.get(&peer_id) else {
+                return false;
+            };
+            let ptr = slot.char_ptr();
+            if !is_unity_object_alive(ptr) {
+                return false;
+            }
+            let local_char = read_local_character().unwrap_or(core::ptr::null_mut());
+            // `#352`: omit `[speaker_name] ` when it matches this peer's own display name.
+            let peer_display = NicknameOverrides::global().override_text_for(slot.char_raw_ptr);
+            let effective_speaker = if peer_display
+                .as_deref()
+                .map(str::trim)
+                .is_some_and(|p| !p.is_empty() && p.eq_ignore_ascii_case(speaker_name.trim()))
+            {
+                ""
+            } else {
+                speaker_name
+            };
+            let played = play_remote_speech_on_clone(ptr, local_char, effective_speaker, speech);
+            if played && !speech.text.trim().is_empty() {
+                let rt = self.runtime.entry(peer_id).or_default();
+                rt.vitals.note_speech_bubble_active(speech.duration);
+            }
+            played
         }
-        let local_char = read_local_character().unwrap_or(core::ptr::null_mut());
-        // `#352`: omit `[speaker_name] ` when it matches this peer's own display name.
-        let peer_display = NicknameOverrides::global().override_text_for(slot.char_raw_ptr);
-        let effective_speaker = if peer_display
-            .as_deref()
-            .map(str::trim)
-            .is_some_and(|p| !p.is_empty() && p.eq_ignore_ascii_case(speaker_name.trim()))
-        {
-            ""
-        } else {
-            speaker_name
-        };
-        let played = play_remote_speech_on_clone(ptr, local_char, effective_speaker, speech);
-        if played && !speech.text.trim().is_empty() {
-            let rt = self.runtime.entry(peer_id).or_default();
-            rt.vitals.note_speech_bubble_active(speech.duration);
-        }
-        played
     }
 
     /// Store the latest 16-bone ragdoll/limb pose packet for `peer_id` (applied smoothly in
@@ -927,17 +891,19 @@ impl RemoteAvatarRegistry {
         peer_id: u32,
         pose: &PlayerRagdollPoseData,
     ) -> bool {
-        let Some(slot) = self.bound.get(&peer_id) else {
-            return false;
-        };
-        let ptr = slot.char_ptr();
-        if !is_unity_object_alive(ptr) {
-            return false;
+        unsafe {
+            let Some(slot) = self.bound.get(&peer_id) else {
+                return false;
+            };
+            let ptr = slot.char_ptr();
+            if !is_unity_object_alive(ptr) {
+                return false;
+            }
+            let rt = self.runtime.entry(peer_id).or_default();
+            rt.ragdoll_pose.target_pose = Some(*pose);
+            rt.ragdoll_pose.received_count = rt.ragdoll_pose.received_count.saturating_add(1);
+            true
         }
-        let rt = self.runtime.entry(peer_id).or_default();
-        rt.ragdoll_pose.target_pose = Some(*pose);
-        rt.ragdoll_pose.received_count = rt.ragdoll_pose.received_count.saturating_add(1);
-        true
     }
 
     /// Returns `true` if at least one `PlayerRagdollPose` packet has been applied for `peer_id`.
@@ -958,15 +924,17 @@ impl RemoteAvatarRegistry {
         peer_id: u32,
         event: &CharacterAnimEventData,
     ) -> bool {
-        let Some(slot) = self.bound.get(&peer_id) else {
-            return false;
-        };
-        let ptr = slot.char_ptr();
-        if !is_unity_object_alive(ptr) {
-            return false;
+        unsafe {
+            let Some(slot) = self.bound.get(&peer_id) else {
+                return false;
+            };
+            let ptr = slot.char_ptr();
+            if !is_unity_object_alive(ptr) {
+                return false;
+            }
+            let rt = self.runtime.entry(peer_id).or_default();
+            rt.action_anim.apply_event(event)
         }
-        let rt = self.runtime.entry(peer_id).or_default();
-        rt.action_anim.apply_event(event)
     }
 
     /// Returns `true` if at least one `CharacterAnimEventData` has been applied for `peer_id`.
@@ -1016,38 +984,40 @@ impl RemoteAvatarRegistry {
         dt_secs: f32,
         force_teleport: bool,
     ) -> bool {
-        let Some(slot) = self.bound.get_mut(&peer_id) else {
-            return false;
-        };
-        let ptr = slot.char_ptr();
-        if !is_unity_object_alive(ptr) {
-            self.unbind_peer(peer_id);
-            return false;
-        }
+        unsafe {
+            let Some(slot) = self.bound.get_mut(&peer_id) else {
+                return false;
+            };
+            let ptr = slot.char_ptr();
+            if !is_unity_object_alive(ptr) {
+                self.unbind_peer(peer_id);
+                return false;
+            }
 
-        let rt = self.runtime.entry(peer_id).or_default();
-        let (yaw, effective_pos) = drive_dummy_pose(
-            ptr,
-            pose,
-            slot.last_pos,
-            slot.last_yaw,
-            &mut slot.last_control_mode,
-            &mut rt.last_animated_y,
-            &mut slot.smoother,
-            &mut rt.vitals,
-            &mut rt.expressions,
-            &mut rt.pending_vocals,
-            &mut rt.ragdoll_pose,
-            &mut rt.action_anim,
-            &mut rt.clickable_anchor,
-            &mut rt.head_look,
-            &mut rt.sit_pose,
-            dt_secs,
-            force_teleport,
-        );
-        slot.last_pos = effective_pos;
-        slot.last_yaw = Some(yaw);
-        true
+            let rt = self.runtime.entry(peer_id).or_default();
+            let (yaw, effective_pos) = drive_dummy_pose(
+                ptr,
+                pose,
+                slot.last_pos,
+                slot.last_yaw,
+                &mut slot.last_control_mode,
+                &mut rt.last_animated_y,
+                &mut slot.smoother,
+                &mut rt.vitals,
+                &mut rt.expressions,
+                &mut rt.pending_vocals,
+                &mut rt.ragdoll_pose,
+                &mut rt.action_anim,
+                &mut rt.clickable_anchor,
+                &mut rt.head_look,
+                &mut rt.sit_pose,
+                dt_secs,
+                force_teleport,
+            );
+            slot.last_pos = effective_pos;
+            slot.last_yaw = Some(yaw);
+            true
+        }
     }
 
     /// Belt-and-suspenders protection for additive elevator deck streams (`#400`/`#402`):
@@ -1057,17 +1027,19 @@ impl RemoteAvatarRegistry {
     /// # Safety
     /// Must be called on the Unity main thread.
     pub unsafe fn preserve_avatars_for_additive_deck_stream(&self) -> usize {
-        let local_char = read_local_character().unwrap_or(core::ptr::null_mut());
-        let mut marked = 0usize;
-        for slot in self.bound.values() {
-            let ptr = slot.char_ptr();
-            if is_unity_object_alive(ptr) && ptr != local_char {
-                let _ = mark_item_scene_independent_raw(ptr);
-                marked += mark_clone_contents_scene_independent(ptr, local_char);
-                let _ = reset_clone_cloth_physics(slot.root_go_ptr(), local_char);
+        unsafe {
+            let local_char = read_local_character().unwrap_or(core::ptr::null_mut());
+            let mut marked = 0usize;
+            for slot in self.bound.values() {
+                let ptr = slot.char_ptr();
+                if is_unity_object_alive(ptr) && ptr != local_char {
+                    let _ = mark_item_scene_independent_raw(ptr);
+                    marked += mark_clone_contents_scene_independent(ptr, local_char);
+                    let _ = reset_clone_cloth_physics(slot.root_go_ptr(), local_char);
+                }
             }
+            marked
         }
-        marked
     }
 
     /// Reset MagicaCloth V1/V2 hair & breast springs on all bound remote clones (`#511`).
@@ -1075,19 +1047,21 @@ impl RemoteAvatarRegistry {
     /// # Safety
     /// Must be called on the Unity main thread.
     pub unsafe fn reset_all_clone_physics(&self) -> usize {
-        let local_char = read_local_character().unwrap_or(core::ptr::null_mut());
-        let mut reset = 0usize;
-        for slot in self.bound.values() {
-            let root_go = slot.root_go_ptr();
-            if is_unity_object_alive(root_go) {
-                reset += reset_clone_cloth_physics(root_go, local_char);
-            } else if let Some(go) =
-                fots_modloader_sdk::unity::Component::game_object(slot.char_ptr())
-            {
-                reset += reset_clone_cloth_physics(go, local_char);
+        unsafe {
+            let local_char = read_local_character().unwrap_or(core::ptr::null_mut());
+            let mut reset = 0usize;
+            for slot in self.bound.values() {
+                let root_go = slot.root_go_ptr();
+                if is_unity_object_alive(root_go) {
+                    reset += reset_clone_cloth_physics(root_go, local_char);
+                } else if let Some(go) =
+                    fots_modloader_sdk::unity::Component::game_object(slot.char_ptr())
+                {
+                    reset += reset_clone_cloth_physics(go, local_char);
+                }
             }
+            reset
         }
-        reset
     }
 
     /// Mute or unmute voice/breathing `AudioSource`s on all currently bound remote clones (`#414`).
@@ -1095,15 +1069,17 @@ impl RemoteAvatarRegistry {
     /// # Safety
     /// Must be called on the Unity main thread.
     pub unsafe fn sync_all_avatars_voice_mute(&self, muted: bool) -> usize {
-        let local_char = read_local_character().unwrap_or(core::ptr::null_mut());
-        let mut updated = 0usize;
-        for slot in self.bound.values() {
-            let ptr = slot.char_ptr();
-            if is_unity_object_alive(ptr) && ptr != local_char {
-                updated += sync_character_voice_audio_mute(ptr, muted);
+        unsafe {
+            let local_char = read_local_character().unwrap_or(core::ptr::null_mut());
+            let mut updated = 0usize;
+            for slot in self.bound.values() {
+                let ptr = slot.char_ptr();
+                if is_unity_object_alive(ptr) && ptr != local_char {
+                    updated += sync_character_voice_audio_mute(ptr, muted);
+                }
             }
+            updated
         }
-        updated
     }
 
     /// Mirror a Vibe/Shock [`DeviceControlKind`] onto `peer_id`'s remote clone for bystander 3D
@@ -1116,11 +1092,13 @@ impl RemoteAvatarRegistry {
         peer_id: u32,
         cmd: &DeviceControlKind,
     ) -> bool {
-        let Some(slot) = self.bound.get(&peer_id) else {
-            return false;
-        };
-        let local_char = read_local_character().unwrap_or(core::ptr::null_mut());
-        devices::apply_remote_device_command_on_clone(slot.char_ptr(), local_char, cmd)
+        unsafe {
+            let Some(slot) = self.bound.get(&peer_id) else {
+                return false;
+            };
+            let local_char = read_local_character().unwrap_or(core::ptr::null_mut());
+            devices::apply_remote_device_command_on_clone(slot.char_ptr(), local_char, cmd)
+        }
     }
 
     /// Unbind `peer_id`, unregistering protection & nickname override, destroying `cloneRootGo`

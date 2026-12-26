@@ -10,15 +10,15 @@
 //! Detours use `extern "C-unwind"` so managed IL2CPP exceptions unwind cleanly across Rust FFI.
 
 use crate::avatar::{are_character_voices_muted, is_protected_avatar_ptr};
-use crate::game_sync::hooks::{is_outbound_sync_enabled, push_local_event, GameplayHookTarget};
-use crate::game_sync::{read_local_character, LocalGameEvent};
+use crate::game_sync::hooks::{GameplayHookTarget, is_outbound_sync_enabled, push_local_event};
+use crate::game_sync::{LocalGameEvent, read_local_character};
 use crate::protocol::{CharacterSpeechData, CharacterVocalEvent, ExpressionAction};
-use crate::suppress::{is_suppressed, SuppressCategory};
+use crate::suppress::{SuppressCategory, is_suppressed};
 use core::ffi::c_void;
 use fots_modloader_il2cpp::{Il2CppObject, Il2CppString as RawIl2CppString, MethodInfo};
-use fots_modloader_sdk::generated::{offsets, rvas, types, MethodRva};
+use fots_modloader_sdk::generated::{MethodRva, offsets, rvas, types};
 use fots_modloader_sdk::il2cpp::invoke::CachedRvaMethod;
-use fots_modloader_sdk::il2cpp::{read_field, Il2CppString};
+use fots_modloader_sdk::il2cpp::{Il2CppString, read_field};
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Mutex, OnceLock};
@@ -69,10 +69,10 @@ impl VocalCooldownLimiter {
 
     /// Returns `true` if `key` has not been emitted within `cooldown`, recording `now` when allowed.
     pub fn allow_at(&mut self, key: &str, now: Instant, cooldown: Duration) -> bool {
-        if let Some(&prev) = self.last_sent.get(key) {
-            if now.saturating_duration_since(prev) < cooldown {
-                return false;
-            }
+        if let Some(&prev) = self.last_sent.get(key)
+            && now.saturating_duration_since(prev) < cooldown
+        {
+            return false;
         }
         self.last_sent.insert(key.to_string(), now);
         true
@@ -165,31 +165,36 @@ type FnCharExecBreathing = unsafe extern "C-unwind" fn(
 /// Read `convo.node (+0x58).get_FullName()` safely (`Proto.Dialogue.Node` is a plain C# class,
 /// NOT a `UnityEngine.Object`, so `invoke_managed_instance` is required).
 unsafe fn read_dialogue_node_full_name(convo: *mut Il2CppObject) -> Option<String> {
-    if convo.is_null() {
-        return None;
+    unsafe {
+        if convo.is_null() {
+            return None;
+        }
+        let node: *mut Il2CppObject =
+            read_field(convo, offsets::proto::conversation::instance::NODE);
+        if node.is_null() {
+            return None;
+        }
+        let raw_str = METHOD_DIALOGUE_NODE_GET_FULL_NAME
+            .invoke_managed_instance(node, &mut [])
+            .ok()?;
+        Il2CppString::from_raw(raw_str as *mut RawIl2CppString)
+            .map(|s| s.to_rust_string())
+            .filter(|s| !s.trim().is_empty())
     }
-    let node: *mut Il2CppObject = read_field(convo, offsets::proto::conversation::instance::NODE);
-    if node.is_null() {
-        return None;
-    }
-    let raw_str = METHOD_DIALOGUE_NODE_GET_FULL_NAME
-        .invoke_managed_instance(node, &mut [])
-        .ok()?;
-    Il2CppString::from_raw(raw_str as *mut RawIl2CppString)
-        .map(|s| s.to_rust_string())
-        .filter(|s| !s.trim().is_empty())
 }
 
 #[inline]
 unsafe fn is_local_player_ptr(actor: *mut Il2CppObject) -> bool {
-    !actor.is_null() && read_local_character().is_some_and(|local| local == actor)
+    unsafe { !actor.is_null() && read_local_character().is_some_and(|local| local == actor) }
 }
 
 #[inline]
 unsafe fn should_mute_actor_voice(actor: *mut Il2CppObject) -> bool {
-    are_character_voices_muted()
-        && !actor.is_null()
-        && (is_local_player_ptr(actor) || is_protected_avatar_ptr(actor))
+    unsafe {
+        are_character_voices_muted()
+            && !actor.is_null()
+            && (is_local_player_ptr(actor) || is_protected_avatar_ptr(actor))
+    }
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -205,78 +210,80 @@ unsafe extern "C-unwind" fn detour_gm_subtitle(
     duration: *mut f32,
     method: *const MethodInfo,
 ) -> *mut Il2CppObject {
-    if should_mute_actor_voice(actor) {
-        return core::ptr::null_mut();
-    }
-    let orig_addr = ORIG_GM_SUBTITLE.load(Ordering::Acquire);
-    let ret = if orig_addr != 0 {
-        let orig: FnGameManagerSubtitle = core::mem::transmute(orig_addr);
-        orig(
-            this,
-            convo,
-            source,
-            actor,
-            speech_type,
-            text,
-            source_volume,
-            source_clarity,
-            duration,
-            method,
-        )
-    } else {
-        core::ptr::null_mut()
-    };
-
-    // Post-call capture: `GameManager::Subtitle` has already expanded tokens, applied gag text
-    // muffling, and resolved final `speechType` / `sourceVolume` / `sourceClarity` / `duration`.
-    if is_outbound_sync_enabled()
-        && !is_suppressed(SuppressCategory::Speech)
-        && is_local_player_ptr(actor)
-    {
-        let st_raw = if !speech_type.is_null() {
-            *speech_type
+    unsafe {
+        if should_mute_actor_voice(actor) {
+            return core::ptr::null_mut();
+        }
+        let orig_addr = ORIG_GM_SUBTITLE.load(Ordering::Acquire);
+        let ret = if orig_addr != 0 {
+            let orig: FnGameManagerSubtitle = core::mem::transmute(orig_addr);
+            orig(
+                this,
+                convo,
+                source,
+                actor,
+                speech_type,
+                text,
+                source_volume,
+                source_clarity,
+                duration,
+                method,
+            )
         } else {
-            0
+            core::ptr::null_mut()
         };
-        if st_raw != SPEECH_TYPE_THOUGHT {
-            let final_text = if !text.is_null() {
-                Il2CppString::from_raw(*text)
-                    .map(|s| s.to_rust_string())
-                    .unwrap_or_default()
+
+        // Post-call capture: `GameManager::Subtitle` has already expanded tokens, applied gag text
+        // muffling, and resolved final `speechType` / `sourceVolume` / `sourceClarity` / `duration`.
+        if is_outbound_sync_enabled()
+            && !is_suppressed(SuppressCategory::Speech)
+            && is_local_player_ptr(actor)
+        {
+            let st_raw = if !speech_type.is_null() {
+                *speech_type
             } else {
-                String::new()
+                0
             };
-            if !final_text.trim().is_empty() {
-                let vol = if !source_volume.is_null() && (*source_volume).is_finite() {
-                    *source_volume
+            if st_raw != SPEECH_TYPE_THOUGHT {
+                let final_text = if !text.is_null() {
+                    Il2CppString::from_raw(*text)
+                        .map(|s| s.to_rust_string())
+                        .unwrap_or_default()
                 } else {
-                    1.0
+                    String::new()
                 };
-                let clarity = if !source_clarity.is_null() && (*source_clarity).is_finite() {
-                    *source_clarity
-                } else {
-                    1.0
-                };
-                let dur = if !duration.is_null() && (*duration).is_finite() && *duration > 0.0 {
-                    *duration
-                } else {
-                    3.0
-                };
-                let node_full_name = read_dialogue_node_full_name(convo).unwrap_or_default();
-                push_local_event(LocalGameEvent::CharacterSpeech(CharacterSpeechData {
-                    peer_id: 0,
-                    node_full_name,
-                    speech_type: st_raw.clamp(0, u8::MAX as i32) as u8,
-                    text: final_text,
-                    volume: vol,
-                    clarity,
-                    duration: dur,
-                }));
+                if !final_text.trim().is_empty() {
+                    let vol = if !source_volume.is_null() && (*source_volume).is_finite() {
+                        *source_volume
+                    } else {
+                        1.0
+                    };
+                    let clarity = if !source_clarity.is_null() && (*source_clarity).is_finite() {
+                        *source_clarity
+                    } else {
+                        1.0
+                    };
+                    let dur = if !duration.is_null() && (*duration).is_finite() && *duration > 0.0 {
+                        *duration
+                    } else {
+                        3.0
+                    };
+                    let node_full_name = read_dialogue_node_full_name(convo).unwrap_or_default();
+                    push_local_event(LocalGameEvent::CharacterSpeech(CharacterSpeechData {
+                        peer_id: 0,
+                        node_full_name,
+                        speech_type: st_raw.clamp(0, u8::MAX as i32) as u8,
+                        text: final_text,
+                        volume: vol,
+                        clarity,
+                        duration: dur,
+                    }));
+                }
             }
         }
-    }
 
-    ret
+        ret
+    }
 }
 
 unsafe extern "C-unwind" fn detour_char_play_damage_comment(
@@ -288,47 +295,46 @@ unsafe extern "C-unwind" fn detour_char_play_damage_comment(
     can_interrupt_conversation: u8,
     method: *const MethodInfo,
 ) {
-    let orig_addr = ORIG_CHAR_PLAY_DAMAGE_COMMENT.load(Ordering::Acquire);
-    if orig_addr != 0 {
-        let orig: FnCharPlayDamageComment = core::mem::transmute(orig_addr);
-        orig(
-            this,
-            type_str,
-            body_part,
-            intensity,
-            delay,
-            can_interrupt_conversation,
-            method,
-        );
-    }
+    unsafe {
+        let orig_addr = ORIG_CHAR_PLAY_DAMAGE_COMMENT.load(Ordering::Acquire);
+        if orig_addr != 0 {
+            let orig: FnCharPlayDamageComment = core::mem::transmute(orig_addr);
+            orig(
+                this,
+                type_str,
+                body_part,
+                intensity,
+                delay,
+                can_interrupt_conversation,
+                method,
+            );
+        }
 
-    if is_outbound_sync_enabled()
-        && !is_suppressed(SuppressCategory::Speech)
-        && is_local_player_ptr(this)
-    {
-        if let Some(kind) = Il2CppString::from_raw(type_str)
-            .map(|s| s.to_rust_string())
-            .filter(|s| !s.trim().is_empty())
+        if is_outbound_sync_enabled()
+            && !is_suppressed(SuppressCategory::Speech)
+            && is_local_player_ptr(this)
+            && let Some(kind) = Il2CppString::from_raw(type_str)
+                .map(|s| s.to_rust_string())
+                .filter(|s| !s.trim().is_empty())
+            && should_emit_vocal("comment", &kind)
         {
-            if should_emit_vocal("comment", &kind) {
-                push_local_event(LocalGameEvent::CharacterVocal(
-                    CharacterVocalEvent::DamageComment {
-                        type_str: kind,
-                        body_part,
-                        intensity: if intensity.is_finite() {
-                            intensity
-                        } else {
-                            0.5
-                        },
-                        delay: if delay.is_finite() {
-                            delay.max(0.0)
-                        } else {
-                            0.0
-                        },
-                        can_interrupt: can_interrupt_conversation != 0,
+            push_local_event(LocalGameEvent::CharacterVocal(
+                CharacterVocalEvent::DamageComment {
+                    type_str: kind,
+                    body_part,
+                    intensity: if intensity.is_finite() {
+                        intensity
+                    } else {
+                        0.5
                     },
-                ));
-            }
+                    delay: if delay.is_finite() {
+                        delay.max(0.0)
+                    } else {
+                        0.0
+                    },
+                    can_interrupt: can_interrupt_conversation != 0,
+                },
+            ));
         }
     }
 }
@@ -340,33 +346,32 @@ unsafe extern "C-unwind" fn detour_char_play_damage_sound(
     intensity: f32,
     method: *const MethodInfo,
 ) {
-    let orig_addr = ORIG_CHAR_PLAY_DAMAGE_SOUND.load(Ordering::Acquire);
-    if orig_addr != 0 {
-        let orig: FnCharPlayDamageSound = core::mem::transmute(orig_addr);
-        orig(this, type_str, body_part, intensity, method);
-    }
+    unsafe {
+        let orig_addr = ORIG_CHAR_PLAY_DAMAGE_SOUND.load(Ordering::Acquire);
+        if orig_addr != 0 {
+            let orig: FnCharPlayDamageSound = core::mem::transmute(orig_addr);
+            orig(this, type_str, body_part, intensity, method);
+        }
 
-    if is_outbound_sync_enabled()
-        && !is_suppressed(SuppressCategory::Speech)
-        && is_local_player_ptr(this)
-    {
-        if let Some(kind) = Il2CppString::from_raw(type_str)
-            .map(|s| s.to_rust_string())
-            .filter(|s| !s.trim().is_empty())
+        if is_outbound_sync_enabled()
+            && !is_suppressed(SuppressCategory::Speech)
+            && is_local_player_ptr(this)
+            && let Some(kind) = Il2CppString::from_raw(type_str)
+                .map(|s| s.to_rust_string())
+                .filter(|s| !s.trim().is_empty())
+            && should_emit_vocal("sound", &kind)
         {
-            if should_emit_vocal("sound", &kind) {
-                push_local_event(LocalGameEvent::CharacterVocal(
-                    CharacterVocalEvent::DamageSound {
-                        type_str: kind,
-                        body_part,
-                        intensity: if intensity.is_finite() {
-                            intensity
-                        } else {
-                            0.5
-                        },
+            push_local_event(LocalGameEvent::CharacterVocal(
+                CharacterVocalEvent::DamageSound {
+                    type_str: kind,
+                    body_part,
+                    intensity: if intensity.is_finite() {
+                        intensity
+                    } else {
+                        0.5
                     },
-                ));
-            }
+                },
+            ));
         }
     }
 }
@@ -384,31 +389,31 @@ unsafe extern "C-unwind" fn detour_char_start_body_expression(
     unscaled_time: u8,
     method: *const MethodInfo,
 ) {
-    let orig_addr = ORIG_CHAR_START_BODY_EXPRESSION.load(Ordering::Acquire);
-    if orig_addr != 0 {
-        let orig: FnCharStartBodyExpression = core::mem::transmute(orig_addr);
-        orig(
-            this,
-            expr_type,
-            expression_name,
-            priority,
-            weight,
-            fade_in,
-            duration,
-            fade_out,
-            unscaled_time,
-            method,
-        );
-    }
+    unsafe {
+        let orig_addr = ORIG_CHAR_START_BODY_EXPRESSION.load(Ordering::Acquire);
+        if orig_addr != 0 {
+            let orig: FnCharStartBodyExpression = core::mem::transmute(orig_addr);
+            orig(
+                this,
+                expr_type,
+                expression_name,
+                priority,
+                weight,
+                fade_in,
+                duration,
+                fade_out,
+                unscaled_time,
+                method,
+            );
+        }
 
-    if is_outbound_sync_enabled()
-        && !is_suppressed(SuppressCategory::Vitals)
-        && expr_type != BODY_EXPRESSION_TYPE_VISEME
-        && is_local_player_ptr(this)
-    {
-        if let Some(name) = Il2CppString::from_raw(expression_name)
-            .map(|s| s.to_rust_string())
-            .filter(|s| !s.trim().is_empty())
+        if is_outbound_sync_enabled()
+            && !is_suppressed(SuppressCategory::Vitals)
+            && expr_type != BODY_EXPRESSION_TYPE_VISEME
+            && is_local_player_ptr(this)
+            && let Some(name) = Il2CppString::from_raw(expression_name)
+                .map(|s| s.to_rust_string())
+                .filter(|s| !s.trim().is_empty())
         {
             push_local_event(LocalGameEvent::BodyExpressionChanged(
                 ExpressionAction::Start {
@@ -439,23 +444,25 @@ unsafe extern "C-unwind" fn detour_char_stop_body_expression(
     duration: f32,
     method: *const MethodInfo,
 ) {
-    let orig_addr = ORIG_CHAR_STOP_BODY_EXPRESSION.load(Ordering::Acquire);
-    if orig_addr != 0 {
-        let orig: FnCharStopBodyExpression = core::mem::transmute(orig_addr);
-        orig(this, expr_type, duration, method);
-    }
+    unsafe {
+        let orig_addr = ORIG_CHAR_STOP_BODY_EXPRESSION.load(Ordering::Acquire);
+        if orig_addr != 0 {
+            let orig: FnCharStopBodyExpression = core::mem::transmute(orig_addr);
+            orig(this, expr_type, duration, method);
+        }
 
-    if is_outbound_sync_enabled()
-        && !is_suppressed(SuppressCategory::Vitals)
-        && expr_type != BODY_EXPRESSION_TYPE_VISEME
-        && is_local_player_ptr(this)
-    {
-        push_local_event(LocalGameEvent::BodyExpressionChanged(
-            ExpressionAction::Stop {
-                expr_type: expr_type.clamp(0, u8::MAX as i32) as u8,
-                fade_out: if duration.is_finite() { duration } else { -1.0 },
-            },
-        ));
+        if is_outbound_sync_enabled()
+            && !is_suppressed(SuppressCategory::Vitals)
+            && expr_type != BODY_EXPRESSION_TYPE_VISEME
+            && is_local_player_ptr(this)
+        {
+            push_local_event(LocalGameEvent::BodyExpressionChanged(
+                ExpressionAction::Stop {
+                    expr_type: expr_type.clamp(0, u8::MAX as i32) as u8,
+                    fade_out: if duration.is_finite() { duration } else { -1.0 },
+                },
+            ));
+        }
     }
 }
 
@@ -480,40 +487,44 @@ pub fn resolve_effective_breathing_type(
 }
 
 unsafe fn read_model_trait_unit(model: *mut Il2CppObject, field_off: usize, default: f32) -> f32 {
-    let trait_ptr: *mut Il2CppObject = read_field(model, field_off);
-    if trait_ptr.is_null() {
-        return default;
-    }
-    let val: f32 = read_field(trait_ptr, crate::avatar::clone_traits::OFFSET_TRAIT_VALUE);
-    if val.is_finite() {
-        val.clamp(0.0, 1.0)
-    } else {
-        default
+    unsafe {
+        let trait_ptr: *mut Il2CppObject = read_field(model, field_off);
+        if trait_ptr.is_null() {
+            return default;
+        }
+        let val: f32 = read_field(trait_ptr, crate::avatar::clone_traits::OFFSET_TRAIT_VALUE);
+        if val.is_finite() {
+            val.clamp(0.0, 1.0)
+        } else {
+            default
+        }
     }
 }
 
 unsafe fn read_local_breathing_traits(character: *mut Il2CppObject) -> (f32, f32, f32) {
-    let model: *mut Il2CppObject =
-        read_field(character, offsets::proto::character::instance::MODEL);
-    if !crate::avatar::is_unity_object_alive(model) {
-        return (0.0, 0.0, 0.0);
+    unsafe {
+        let model: *mut Il2CppObject =
+            read_field(character, offsets::proto::character::instance::MODEL);
+        if !crate::avatar::is_unity_object_alive(model) {
+            return (0.0, 0.0, 0.0);
+        }
+        let orgasm = read_model_trait_unit(
+            model,
+            crate::avatar::vitals::OFFSET_CHARACTER_MODEL_ORGASM,
+            0.0,
+        );
+        let pleasure = read_model_trait_unit(
+            model,
+            crate::avatar::vitals::OFFSET_CHARACTER_MODEL_PLEASURE,
+            0.0,
+        );
+        let stamina = read_model_trait_unit(
+            model,
+            crate::avatar::vitals::OFFSET_CHARACTER_MODEL_STAMINA,
+            1.0,
+        );
+        (orgasm, pleasure, (1.0 - stamina).clamp(0.0, 1.0))
     }
-    let orgasm = read_model_trait_unit(
-        model,
-        crate::avatar::vitals::OFFSET_CHARACTER_MODEL_ORGASM,
-        0.0,
-    );
-    let pleasure = read_model_trait_unit(
-        model,
-        crate::avatar::vitals::OFFSET_CHARACTER_MODEL_PLEASURE,
-        0.0,
-    );
-    let stamina = read_model_trait_unit(
-        model,
-        crate::avatar::vitals::OFFSET_CHARACTER_MODEL_STAMINA,
-        1.0,
-    );
-    (orgasm, pleasure, (1.0 - stamina).clamp(0.0, 1.0))
 }
 
 unsafe extern "C-unwind" fn detour_char_exec_breathing(
@@ -522,34 +533,37 @@ unsafe extern "C-unwind" fn detour_char_exec_breathing(
     direction_str: *mut RawIl2CppString,
     method: *const MethodInfo,
 ) {
-    let orig_addr = ORIG_CHAR_EXEC_BREATHING.load(Ordering::Acquire);
-    if orig_addr != 0 {
-        let orig: FnCharExecBreathing = core::mem::transmute(orig_addr);
-        orig(this, type_str, direction_str, method);
-    }
+    unsafe {
+        let orig_addr = ORIG_CHAR_EXEC_BREATHING.load(Ordering::Acquire);
+        if orig_addr != 0 {
+            let orig: FnCharExecBreathing = core::mem::transmute(orig_addr);
+            orig(this, type_str, direction_str, method);
+        }
 
-    if is_outbound_sync_enabled()
-        && !is_suppressed(SuppressCategory::Speech)
-        && is_local_player_ptr(this)
-        && read_field::<u8>(this, offsets::proto::actor::instance::IS_SPEAKING) == 0
-    {
-        let raw_type = Il2CppString::from_raw(type_str)
-            .map(|s| s.to_rust_string())
-            .unwrap_or_default();
-        let dir = Il2CppString::from_raw(direction_str)
-            .map(|s| s.to_rust_string().trim().to_string())
-            .unwrap_or_default();
-        let (orgasm, pleasure, fatigue) = read_local_breathing_traits(this);
-        let effective_type = resolve_effective_breathing_type(&raw_type, orgasm, pleasure, fatigue);
-        if !effective_type.is_empty()
-            && should_emit_vocal("breath", &format!("{effective_type}:{dir}"))
+        if is_outbound_sync_enabled()
+            && !is_suppressed(SuppressCategory::Speech)
+            && is_local_player_ptr(this)
+            && read_field::<u8>(this, offsets::proto::actor::instance::IS_SPEAKING) == 0
         {
-            push_local_event(LocalGameEvent::CharacterVocal(
-                CharacterVocalEvent::Breathing {
-                    type_str: effective_type,
-                    direction_str: dir,
-                },
-            ));
+            let raw_type = Il2CppString::from_raw(type_str)
+                .map(|s| s.to_rust_string())
+                .unwrap_or_default();
+            let dir = Il2CppString::from_raw(direction_str)
+                .map(|s| s.to_rust_string().trim().to_string())
+                .unwrap_or_default();
+            let (orgasm, pleasure, fatigue) = read_local_breathing_traits(this);
+            let effective_type =
+                resolve_effective_breathing_type(&raw_type, orgasm, pleasure, fatigue);
+            if !effective_type.is_empty()
+                && should_emit_vocal("breath", &format!("{effective_type}:{dir}"))
+            {
+                push_local_event(LocalGameEvent::CharacterVocal(
+                    CharacterVocalEvent::Breathing {
+                        type_str: effective_type,
+                        direction_str: dir,
+                    },
+                ));
+            }
         }
     }
 }

@@ -502,9 +502,9 @@ fn localhost_renet2_deferred_welcome_and_chunked_world_snapshot_delivery() {
 #[test]
 fn localhost_renet2_vitals_reactions_and_late_join_catchup() {
     use crate::protocol::{
-        character_status, quantize_unit_f32, CharacterExpressionData, CharacterSpeechData,
-        CharacterSplatsData, CharacterVitalsData, CharacterVocalData, CharacterVocalEvent,
-        ExpressionAction, HOST_PEER_ID,
+        CharacterExpressionData, CharacterSpeechData, CharacterSplatsData, CharacterVitalsData,
+        CharacterVocalData, CharacterVocalEvent, ExpressionAction, HOST_PEER_ID, character_status,
+        quantize_unit_f32,
     };
 
     let mut host = NetRuntime::start_host(
@@ -713,7 +713,7 @@ fn localhost_renet2_vitals_reactions_and_late_join_catchup() {
 #[test]
 fn bystander_vibe_shock_broadcast_while_inject_stays_targeted() {
     use crate::protocol::{
-        DeviceControlKind, InjectorMode, ShockCommand, VibeCommand, HOST_PEER_ID,
+        DeviceControlKind, HOST_PEER_ID, InjectorMode, ShockCommand, VibeCommand,
     };
 
     let mut host = NetRuntime::start_host(

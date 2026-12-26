@@ -5,19 +5,19 @@
 use crate::avatar::peer_id_for_avatar_ptr;
 use crate::chat_rp::AutoRpInteraction;
 use crate::controller::{
-    MultiplayerController, PendingHostWornSnapshot, TrackedLooseItem, LOOSE_ITEM_MIN_SAMPLES,
+    LOOSE_ITEM_MIN_SAMPLES, MultiplayerController, PendingHostWornSnapshot, TrackedLooseItem,
 };
 use crate::game_sync::{
-    encode_target_ref, lookup_actor_by_guid, normalize_prefab_name, read_canonical_prefab_name,
-    read_local_character, resolve_live_drop_pose, resolve_live_spawn_state,
-    sample_loose_item_physics, stabilize_loose_item_rigidbody, ApplyEntityResult, LocalGameEvent,
-    PendingEntityAction,
+    ApplyEntityResult, LocalGameEvent, PendingEntityAction, encode_target_ref,
+    lookup_actor_by_guid, normalize_prefab_name, read_canonical_prefab_name, read_local_character,
+    resolve_live_drop_pose, resolve_live_spawn_state, sample_loose_item_physics,
+    stabilize_loose_item_rigidbody,
 };
 use crate::plugin::log_info_host;
 use crate::protocol::{
-    ItemLockSyncData, ItemOwnerSyncData, ItemQuantitySyncData, ItemSecuritySyncData,
-    LooseItemTransformData, NetQuat, NetVec3, OwnershipKind, PersistentGuid, SpawnEntityData,
-    TargetRef, TetherSyncData, HOST_PEER_ID, STATE_HEAL_PEER_ID,
+    HOST_PEER_ID, ItemLockSyncData, ItemOwnerSyncData, ItemQuantitySyncData, ItemSecuritySyncData,
+    LooseItemTransformData, NetQuat, NetVec3, OwnershipKind, PersistentGuid, STATE_HEAL_PEER_ID,
+    SpawnEntityData, TargetRef, TetherSyncData,
 };
 use crate::transport::{GameToNet, NetToGame};
 use fots_modloader_il2cpp::Il2CppApi;
@@ -129,23 +129,25 @@ impl MultiplayerController {
                     active_obj_ptr,
                     replaced_prefab.as_deref(),
                 );
-                if let Some(TargetRef::PeerBody(old_pid)) = old_target {
-                    if old_pid != local_pid && target != TargetRef::PeerBody(old_pid) {
-                        let target_name = self.peer_display_name(old_pid);
-                        self.emit_auto_rp_interaction(AutoRpInteraction::RemoveItem {
-                            item: &item_label,
-                            target: &target_name,
-                        });
-                    }
+                if let Some(TargetRef::PeerBody(old_pid)) = old_target
+                    && old_pid != local_pid
+                    && target != TargetRef::PeerBody(old_pid)
+                {
+                    let target_name = self.peer_display_name(old_pid);
+                    self.emit_auto_rp_interaction(AutoRpInteraction::RemoveItem {
+                        item: &item_label,
+                        target: &target_name,
+                    });
                 }
-                if let TargetRef::PeerBody(new_pid) = target {
-                    if new_pid != local_pid && old_target != Some(TargetRef::PeerBody(new_pid)) {
-                        let target_name = self.peer_display_name(new_pid);
-                        self.emit_auto_rp_interaction(AutoRpInteraction::PutOnItem {
-                            item: &item_label,
-                            target: &target_name,
-                        });
-                    }
+                if let TargetRef::PeerBody(new_pid) = target
+                    && new_pid != local_pid
+                    && old_target != Some(TargetRef::PeerBody(new_pid))
+                {
+                    let target_name = self.peer_display_name(new_pid);
+                    self.emit_auto_rp_interaction(AutoRpInteraction::PutOnItem {
+                        item: &item_label,
+                        target: &target_name,
+                    });
                 }
                 if target == TargetRef::None {
                     // Re-read world pose AFTER `Item::ExecuteOperation("drop")` finishes calling
@@ -197,24 +199,23 @@ impl MultiplayerController {
                     .get(&item_guid)
                     .and_then(|r| r.lock.as_ref())
                     .map(|l| l.locked);
-                if prev_locked != Some(locked) {
-                    if let Some(remote_pid) = self.resolve_item_remote_wearer(item_guid, local_pid)
-                    {
-                        let item_label = self.resolve_rp_item_label(item_guid, item_guid, 0, None);
-                        let target_name = self.peer_display_name(remote_pid);
-                        let action = if locked {
-                            AutoRpInteraction::LockItem {
-                                item: &item_label,
-                                target: &target_name,
-                            }
-                        } else {
-                            AutoRpInteraction::UnlockItem {
-                                item: &item_label,
-                                target: &target_name,
-                            }
-                        };
-                        self.emit_auto_rp_interaction(action);
-                    }
+                if prev_locked != Some(locked)
+                    && let Some(remote_pid) = self.resolve_item_remote_wearer(item_guid, local_pid)
+                {
+                    let item_label = self.resolve_rp_item_label(item_guid, item_guid, 0, None);
+                    let target_name = self.peer_display_name(remote_pid);
+                    let action = if locked {
+                        AutoRpInteraction::LockItem {
+                            item: &item_label,
+                            target: &target_name,
+                        }
+                    } else {
+                        AutoRpInteraction::UnlockItem {
+                            item: &item_label,
+                            target: &target_name,
+                        }
+                    };
+                    self.emit_auto_rp_interaction(action);
                 }
                 Some(GameToNet::ItemLockSync(ItemLockSyncData {
                     item_guid,
@@ -396,24 +397,23 @@ impl MultiplayerController {
             .get(&item_guid)
             .and_then(|r| r.owner.as_ref())
             .map(|o| o.target)
+            && pid != local_pid
         {
-            if pid != local_pid {
-                return Some(pid);
-            }
+            return Some(pid);
         }
-        if Il2CppApi::get().is_some() {
-            if let Some(item_obj) = unsafe { lookup_actor_by_guid(item_guid) } {
-                let owner_ptr: *mut fots_modloader_il2cpp::Il2CppObject = unsafe {
-                    fots_modloader_sdk::il2cpp::read_field(
-                        item_obj,
-                        fots_modloader_sdk::generated::offsets::proto::item::instance::CONTAINED_IN,
-                    )
-                };
-                if let Some(pid) = peer_id_for_avatar_ptr(owner_ptr) {
-                    if pid != local_pid {
-                        return Some(pid);
-                    }
-                }
+        if Il2CppApi::get().is_some()
+            && let Some(item_obj) = unsafe { lookup_actor_by_guid(item_guid) }
+        {
+            let owner_ptr: *mut fots_modloader_il2cpp::Il2CppObject = unsafe {
+                fots_modloader_sdk::il2cpp::read_field(
+                    item_obj,
+                    fots_modloader_sdk::generated::offsets::proto::item::instance::CONTAINED_IN,
+                )
+            };
+            if let Some(pid) = peer_id_for_avatar_ptr(owner_ptr)
+                && pid != local_pid
+            {
+                return Some(pid);
             }
         }
         None
@@ -470,10 +470,9 @@ impl MultiplayerController {
         }
         if self.tracked_loose_items.len() >= MAX_TRACKED_LOOSE_ITEMS
             && !self.tracked_loose_items.contains_key(&guid)
+            && let Some(first) = self.tracked_loose_items.keys().next().copied()
         {
-            if let Some(first) = self.tracked_loose_items.keys().next().copied() {
-                self.tracked_loose_items.remove(&first);
-            }
+            self.tracked_loose_items.remove(&first);
         }
         let next_base = self.loose_item_out_seq.get(&guid).copied().unwrap_or(0);
         self.tracked_loose_items.insert(
@@ -610,10 +609,8 @@ impl MultiplayerController {
                     action,
                     self.sim_time_secs,
                 );
-                if should_request {
-                    if let Some(rt) = &self.runtime {
-                        let _ = rt.send(GameToNet::RequestEntityState { guid: missing_guid });
-                    }
+                if should_request && let Some(rt) = &self.runtime {
+                    let _ = rt.send(GameToNet::RequestEntityState { guid: missing_guid });
                 }
             }
             ApplyEntityResult::MissingPeerAvatar(peer_id) => {

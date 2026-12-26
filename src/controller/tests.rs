@@ -158,11 +158,13 @@ fn manual_teleport_to_peer_uses_x_offset_and_auto_override_is_ignored() {
         reason: "elevator gather".to_string(),
     });
     assert_eq!(ctrl.prev_local_pos, Some(NetVec3::new(1.0, 2.0, 3.0)));
-    assert!(!ctrl
-        .snapshot()
-        .recent_log
-        .iter()
-        .any(|e| e.kind == LogKind::Teleport));
+    assert!(
+        !ctrl
+            .snapshot()
+            .recent_log
+            .iter()
+            .any(|e| e.kind == LogKind::Teleport)
+    );
 
     ctrl.handle_command(MpCommand::TeleportToPeer(1));
     let expected = compute_manual_teleport_target(NetVec3::new(10.0, 2.5, -4.0));
@@ -170,11 +172,12 @@ fn manual_teleport_to_peer_uses_x_offset_and_auto_override_is_ignored() {
     assert!((expected.y - 2.5).abs() < 1e-4);
     assert!((expected.z - (-4.0)).abs() < 1e-4);
     assert_eq!(ctrl.prev_local_pos, Some(expected));
-    assert!(ctrl
-        .snapshot()
-        .recent_log
-        .iter()
-        .any(|e| e.kind == LogKind::Teleport && e.text.contains("10.80")));
+    assert!(
+        ctrl.snapshot()
+            .recent_log
+            .iter()
+            .any(|e| e.kind == LogKind::Teleport && e.text.contains("10.80"))
+    );
 }
 
 #[test]
@@ -270,7 +273,7 @@ fn controller_loose_transform_seq_filtering_untracks_local_item_and_self_heal_by
 #[test]
 fn world_snapshot_preserves_host_clothes_and_restraints_for_peer_body_1_across_scene_loads() {
     use crate::game_sync::PendingEntityAction;
-    use crate::protocol::{extract_and_sanitize_client_snapshot, TargetRef, HOST_PEER_ID};
+    use crate::protocol::{HOST_PEER_ID, TargetRef, extract_and_sanitize_client_snapshot};
 
     let sandy_guid = "3cac9e12-f22d-4bb6-a04b-0105d0cd86b0";
     let shirt_guid = "06e8a6d2-996e-4cb6-8ec2-f236fdf4b6f0";
@@ -287,9 +290,11 @@ fn world_snapshot_preserves_host_clothes_and_restraints_for_peer_body_1_across_s
     .join("\n");
 
     let extracted = extract_and_sanitize_client_snapshot(&raw_sav, None);
-    assert!(!extracted
-        .sanitized_sav
-        .contains(&format!("owner=\"{sandy_guid}\"")));
+    assert!(
+        !extracted
+            .sanitized_sav
+            .contains(&format!("owner=\"{sandy_guid}\""))
+    );
     assert_eq!(extracted.host_worn_items.len(), 2);
     assert_eq!(extracted.host_tethers.len(), 1);
 
@@ -433,7 +438,7 @@ fn controller_connect_resolves_colliding_preset_and_save_profile_syncs_back_to_s
 
 #[test]
 fn controller_peer_action_push_and_help_up_route_bidirectionally() {
-    use crate::protocol::{PeerActionKind, DEFAULT_PEER_PUSH_IMPULSE, HOST_PEER_ID};
+    use crate::protocol::{DEFAULT_PEER_PUSH_IMPULSE, HOST_PEER_ID, PeerActionKind};
     use crate::transport::GameToNet;
 
     let _lock = crate::game_sync::hooks::outbound_sync_test_lock();
@@ -545,8 +550,8 @@ fn relay_host_migration_resume_skips_snapshot_preserves_peer_id_and_uses_dynamic
     use crate::transport::{NetRuntime, RelayClientStartParams, RelayHeader, RelayHostStartParams};
     use std::collections::HashMap;
     use std::net::UdpSocket;
-    use std::sync::atomic::{AtomicBool, Ordering};
     use std::sync::Arc;
+    use std::sync::atomic::{AtomicBool, Ordering};
 
     let _lock = crate::game_sync::hooks::outbound_sync_test_lock();
 
@@ -779,10 +784,12 @@ fn relay_host_migration_resume_skips_snapshot_preserves_peer_id_and_uses_dynamic
         fresh_got_deferred_handshake,
         "fresh Main-Menu joiner to migrated Epoch #2 Host must trigger PeerHandshakePending (snapshot path)"
     );
-    assert!(!client4
-        .snapshot()
-        .snapshot_status
-        .contains("Resumed session"));
+    assert!(
+        !client4
+            .snapshot()
+            .snapshot_status
+            .contains("Resumed session")
+    );
 
     client4.shutdown();
     let _ = RELAY_HEADER_LEN;
@@ -883,16 +890,16 @@ fn client_spawner_spawn_and_drop_normalize_prefab_track_loose_samples_and_sync_t
     while Instant::now() < deadline {
         host.tick(0.016);
         client.tick(0.016);
-        if let Some(rec) = host.shadow_ledger.entity_ledger.get(&guid) {
-            if let (Some(sp), Some(ow)) = (&rec.spawn, &rec.owner) {
-                assert_eq!(sp.prefab, "BodyHarness");
-                assert_eq!(sp.pos, spawn_pos);
-                assert_eq!(ow.target, TargetRef::None);
-                assert_eq!(ow.drop_pos, Some(drop_pos));
-                assert!(!host.shadow_ledger.entity_ledger.is_destroyed(&guid));
-                synced = true;
-                break;
-            }
+        if let Some(rec) = host.shadow_ledger.entity_ledger.get(&guid)
+            && let (Some(sp), Some(ow)) = (&rec.spawn, &rec.owner)
+        {
+            assert_eq!(sp.prefab, "BodyHarness");
+            assert_eq!(sp.pos, spawn_pos);
+            assert_eq!(ow.target, TargetRef::None);
+            assert_eq!(ow.drop_pos, Some(drop_pos));
+            assert!(!host.shadow_ledger.entity_ledger.is_destroyed(&guid));
+            synced = true;
+            break;
         }
         thread::sleep(Duration::from_millis(10));
     }
@@ -924,10 +931,11 @@ fn hosting_is_blocked_in_main_menu_and_allowed_in_playable_world() {
         name: "MenuUser".to_string(),
     });
     assert_eq!(ctrl.snapshot().mode, NetMode::Offline);
-    assert!(ctrl
-        .snapshot()
-        .snapshot_status
-        .contains("Load a save / enter a level"));
+    assert!(
+        ctrl.snapshot()
+            .snapshot_status
+            .contains("Load a save / enter a level")
+    );
 
     ctrl.handle_command(MpCommand::HostRelayRoom {
         room_name: "Menu Room".to_string(),
@@ -978,11 +986,12 @@ fn rp_chat_help_is_local_and_whisper_fades_beyond_range() {
     );
 
     ctrl.handle_command(MpCommand::SendChat("/help".to_string()));
-    assert!(ctrl
-        .snapshot()
-        .recent_log
-        .iter()
-        .any(|e| e.kind == LogKind::System && e.text.contains("/me") && e.text.contains("/do")));
+    assert!(
+        ctrl.snapshot()
+            .recent_log
+            .iter()
+            .any(|e| e.kind == LogKind::System && e.text.contains("/me") && e.text.contains("/do"))
+    );
 
     // Whisper from peer 12m away (> 6.5m) fades to inaudible emote.
     ctrl.handle_net_event(NetToGame::ChatReceived {
@@ -1034,19 +1043,23 @@ fn rp_chat_help_is_local_and_whisper_fades_beyond_range() {
     let snap = ctrl.snapshot();
     assert!(!snap.recent_log.iter().any(|e| e.text.contains("too far")));
     assert!(!snap.recent_log.iter().any(|e| e.text.contains("waves")));
-    assert!(!snap
-        .recent_log
-        .iter()
-        .any(|e| e.text.contains("distant sound")));
+    assert!(
+        !snap
+            .recent_log
+            .iter()
+            .any(|e| e.text.contains("distant sound"))
+    );
     assert!(!snap.recent_log.iter().any(|e| e.text.contains("19/20")));
-    assert!(snap
-        .recent_log
-        .iter()
-        .any(|e| e.text == "Virginia shouts: Echo!"));
-    assert!(snap
-        .recent_log
-        .iter()
-        .any(|e| e.text == "[OOC] Virginia: (( across the ship ))"));
+    assert!(
+        snap.recent_log
+            .iter()
+            .any(|e| e.text == "Virginia shouts: Echo!")
+    );
+    assert!(
+        snap.recent_log
+            .iter()
+            .any(|e| e.text == "[OOC] Virginia: (( across the ship ))")
+    );
 
     // ApplyCharacterVitals updates BOUND_ARMS gating for mp_open_inv.
     let _lock = crate::game_sync::hooks::outbound_sync_test_lock();

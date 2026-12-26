@@ -3,11 +3,11 @@
 
 use crate::ownership::{OwnershipDecision, OwnershipTable};
 use crate::protocol::{
-    seq_more_recent, Channel, ItemLockSyncData, ItemOwnerSyncData, ItemQuantitySyncData,
-    ItemSecuritySyncData, LooseItemTransformData, NetQuat, NetVec3, OwnershipKind, Packet,
-    PersistentGuid, SpawnEntityData, TargetRef, TetherSyncData, STATE_HEAL_PEER_ID,
+    Channel, ItemLockSyncData, ItemOwnerSyncData, ItemQuantitySyncData, ItemSecuritySyncData,
+    LooseItemTransformData, NetQuat, NetVec3, OwnershipKind, Packet, PersistentGuid,
+    STATE_HEAL_PEER_ID, SpawnEntityData, TargetRef, TetherSyncData, seq_more_recent,
 };
-use crate::transport::{server_broadcast_pkt, server_send_pkt, NetToGame};
+use crate::transport::{NetToGame, server_broadcast_pkt, server_send_pkt};
 use crate::ui_state::PacketCounters;
 use crossbeam_channel::Sender;
 use renet2::{ClientId, RenetServer};
@@ -433,16 +433,15 @@ impl HostEntityLedger {
             t.initiator_peer_id = STATE_HEAL_PEER_ID;
             packets.push(Packet::TetherSync(t));
         }
-        if let Some(loose) = &rec.loose_transform {
-            if rec
+        if let Some(loose) = &rec.loose_transform
+            && rec
                 .owner
                 .as_ref()
                 .is_none_or(|o| o.target == TargetRef::None)
-            {
-                let mut l = loose.clone();
-                l.owner_peer_id = STATE_HEAL_PEER_ID;
-                packets.push(Packet::LooseItemTransform(l));
-            }
+        {
+            let mut l = loose.clone();
+            l.owner_peer_id = STATE_HEAL_PEER_ID;
+            packets.push(Packet::LooseItemTransform(l));
         }
         packets
     }
@@ -505,16 +504,15 @@ impl HostEntityLedger {
             }
         }
         for rec in self.entities.values() {
-            if let Some(loose) = &rec.loose_transform {
-                if rec
+            if let Some(loose) = &rec.loose_transform
+                && rec
                     .owner
                     .as_ref()
                     .is_none_or(|o| o.target == TargetRef::None)
-                {
-                    let mut l = loose.clone();
-                    l.owner_peer_id = STATE_HEAL_PEER_ID;
-                    packets.push(Packet::LooseItemTransform(l));
-                }
+            {
+                let mut l = loose.clone();
+                l.owner_peer_id = STATE_HEAL_PEER_ID;
+                packets.push(Packet::LooseItemTransform(l));
             }
         }
         packets
@@ -571,10 +569,10 @@ impl HostEntityLedger {
             }
             match data.target {
                 TargetRef::PeerBody(holder) => {
-                    if let Some(prev) = ownership.get(&guid).copied() {
-                        if prev.owner_peer_id != holder {
-                            let _ = ownership.release(&guid, prev.owner_peer_id);
-                        }
+                    if let Some(prev) = ownership.get(&guid).copied()
+                        && prev.owner_peer_id != holder
+                    {
+                        let _ = ownership.release(&guid, prev.owner_peer_id);
                     }
                     let (kind, lock) = if is_hand_hold {
                         (OwnershipKind::Exclusive, true)
@@ -611,12 +609,11 @@ impl HostEntityLedger {
 
         let pre_guids: Vec<PersistentGuid> = self.entities.keys().copied().collect();
         for guid in pre_guids {
-            if let Some(entry) = ownership.get(&guid) {
-                if entry.owner_peer_id == departed_peer_id
-                    && (entry.kind == OwnershipKind::Exclusive || entry.is_owner_locked)
-                {
-                    exclusive_held.insert(guid);
-                }
+            if let Some(entry) = ownership.get(&guid)
+                && entry.owner_peer_id == departed_peer_id
+                && (entry.kind == OwnershipKind::Exclusive || entry.is_owner_locked)
+            {
+                exclusive_held.insert(guid);
             }
         }
 
@@ -636,30 +633,30 @@ impl HostEntityLedger {
             let Some(rec) = self.entities.get_mut(&guid) else {
                 continue;
             };
-            if let Some(owner) = &mut rec.owner {
-                if owner.target == departed_ref {
-                    let keep_on_floor =
-                        is_hand_hold_params(&owner.params) || exclusive_held.contains(&guid);
-                    if keep_on_floor {
-                        owner.target = TargetRef::None;
-                        owner.params.clear();
-                        owner.level = 0;
-                        owner.drop_pos = Some(drop_pos);
-                        owner.drop_rot = Some(NetQuat::IDENTITY);
-                        owner.initiator_peer_id = STATE_HEAL_PEER_ID;
-                        packets.push(Packet::ItemOwnerSync(owner.clone()));
-                    } else {
-                        worn_to_remove.push(guid);
-                    }
+            if let Some(owner) = &mut rec.owner
+                && owner.target == departed_ref
+            {
+                let keep_on_floor =
+                    is_hand_hold_params(&owner.params) || exclusive_held.contains(&guid);
+                if keep_on_floor {
+                    owner.target = TargetRef::None;
+                    owner.params.clear();
+                    owner.level = 0;
+                    owner.drop_pos = Some(drop_pos);
+                    owner.drop_rot = Some(NetQuat::IDENTITY);
+                    owner.initiator_peer_id = STATE_HEAL_PEER_ID;
+                    packets.push(Packet::ItemOwnerSync(owner.clone()));
+                } else {
+                    worn_to_remove.push(guid);
                 }
             }
-            if let Some(tether) = &mut rec.tether {
-                if tether.active && (tether.source == departed_ref || tether.target == departed_ref)
-                {
-                    tether.active = false;
-                    tether.initiator_peer_id = STATE_HEAL_PEER_ID;
-                    packets.push(Packet::TetherSync(tether.clone()));
-                }
+            if let Some(tether) = &mut rec.tether
+                && tether.active
+                && (tether.source == departed_ref || tether.target == departed_ref)
+            {
+                tether.active = false;
+                tether.initiator_peer_id = STATE_HEAL_PEER_ID;
+                packets.push(Packet::TetherSync(tether.clone()));
             }
         }
 
@@ -799,15 +796,13 @@ pub(crate) fn handle_host_item_packet(
                 .get(&data.item_guid)
                 .is_some_and(|e| e.owner_peer_id != peer_id);
             if !owned_by_other && ledger.record_loose_transform(data.clone()) {
-                if data.settled {
-                    if let Some(entry) = ownership.get(&data.item_guid).copied() {
-                        if entry.owner_peer_id == peer_id
-                            && entry.kind == OwnershipKind::Transient
-                            && !entry.is_owner_locked
-                        {
-                            let _ = ownership.release(&data.item_guid, peer_id);
-                        }
-                    }
+                if data.settled
+                    && let Some(entry) = ownership.get(&data.item_guid).copied()
+                    && entry.owner_peer_id == peer_id
+                    && entry.kind == OwnershipKind::Transient
+                    && !entry.is_owner_locked
+                {
+                    let _ = ownership.release(&data.item_guid, peer_id);
                 }
                 let ch = if data.settled {
                     Channel::ReliableOrdered

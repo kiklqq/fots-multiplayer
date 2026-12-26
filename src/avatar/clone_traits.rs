@@ -11,13 +11,13 @@ use crate::game_sync::{
 use crate::protocol::{NetQuat, NetVec3};
 use crate::suppress::{SuppressCategory, SuppressGuard};
 use fots_modloader_il2cpp::{Il2CppApi, Il2CppObject};
-use fots_modloader_sdk::generated::{offsets, types, TypeMeta};
+use fots_modloader_sdk::generated::{TypeMeta, offsets, types};
 use fots_modloader_sdk::il2cpp::{
-    read_field, resolve_class, write_value_field, CachedRvaMethod, Il2CppList,
+    CachedRvaMethod, Il2CppList, read_field, resolve_class, write_value_field,
 };
 use fots_modloader_sdk::il2cpp_args;
 use fots_modloader_sdk::unity::{
-    is_unity_object_alive, read_local_character, Behaviour, Component, GameObject, Transform,
+    Behaviour, Component, GameObject, Transform, is_unity_object_alive, read_local_character,
 };
 use std::collections::HashSet;
 
@@ -141,12 +141,14 @@ pub const fn should_strip_cloned_dummy_item(displayed_on_screen: bool) -> bool {
 /// # Safety
 /// `trait_ptr` must be null or point to a valid writable `Proto.Trait` (at least `0x54` bytes).
 pub unsafe fn set_trait_rested_and_frozen(trait_ptr: *mut Il2CppObject, target_value: f32) {
-    if trait_ptr.is_null() {
-        return;
+    unsafe {
+        if trait_ptr.is_null() {
+            return;
+        }
+        write_value_field::<f32>(trait_ptr, OFFSET_TRAIT_VALUE, target_value);
+        write_value_field::<f32>(trait_ptr, OFFSET_TRAIT_PREVIOUS_VALUE, target_value);
+        write_value_field::<u8>(trait_ptr, OFFSET_TRAIT_FROZEN, 1);
     }
-    write_value_field::<f32>(trait_ptr, OFFSET_TRAIT_VALUE, target_value);
-    write_value_field::<f32>(trait_ptr, OFFSET_TRAIT_PREVIOUS_VALUE, target_value);
-    write_value_field::<u8>(trait_ptr, OFFSET_TRAIT_FROZEN, 1);
 }
 
 /// Reset and freeze all 14 `Proto.Trait` fields on `clone_model` to calm, rested defaults so
@@ -160,32 +162,36 @@ pub unsafe fn reset_cloned_model_traits_to_rested(
     clone_model: *mut Il2CppObject,
     local_model: *mut Il2CppObject,
 ) -> usize {
-    if clone_model.is_null() || (!local_model.is_null() && clone_model == local_model) {
-        return 0;
-    }
-    let mut updated = 0usize;
-    for &(off, val) in CHARACTER_MODEL_RESTED_TRAITS {
-        let trait_ptr: *mut Il2CppObject = read_field(clone_model, off);
-        if !trait_ptr.is_null() {
-            set_trait_rested_and_frozen(trait_ptr, val);
-            updated += 1;
+    unsafe {
+        if clone_model.is_null() || (!local_model.is_null() && clone_model == local_model) {
+            return 0;
         }
+        let mut updated = 0usize;
+        for &(off, val) in CHARACTER_MODEL_RESTED_TRAITS {
+            let trait_ptr: *mut Il2CppObject = read_field(clone_model, off);
+            if !trait_ptr.is_null() {
+                set_trait_rested_and_frozen(trait_ptr, val);
+                updated += 1;
+            }
+        }
+        updated
     }
-    updated
 }
 
 unsafe fn collect_item_ptrs_recursive(container: *mut Il2CppObject, out: &mut HashSet<usize>) {
-    if !is_unity_object_alive(container) {
-        return;
-    }
-    let contents_ptr: *mut Il2CppObject =
-        read_field(container, offsets::proto::item::instance::CONTENTS);
-    let Some(list) = Il2CppList::<*mut Il2CppObject>::from_raw(contents_ptr) else {
-        return;
-    };
-    for &item in list.as_slice() {
-        if is_unity_object_alive(item) && out.insert(item as usize) {
-            collect_item_ptrs_recursive(item, out);
+    unsafe {
+        if !is_unity_object_alive(container) {
+            return;
+        }
+        let contents_ptr: *mut Il2CppObject =
+            read_field(container, offsets::proto::item::instance::CONTENTS);
+        let Some(list) = Il2CppList::<*mut Il2CppObject>::from_raw(contents_ptr) else {
+            return;
+        };
+        for &item in list.as_slice() {
+            if is_unity_object_alive(item) && out.insert(item as usize) {
+                collect_item_ptrs_recursive(item, out);
+            }
         }
     }
 }
@@ -195,13 +201,15 @@ unsafe fn collect_item_ptrs_recursive(container: *mut Il2CppObject, out: &mut Ha
 /// # Safety
 /// Must be called on the Unity main thread after `il2cpp_init`.
 pub(crate) unsafe fn allocate_empty_string_array() -> *mut Il2CppObject {
-    Il2CppApi::get()
-        .and_then(|api| {
-            resolve_class(TYPE_SYSTEM_STRING)
-                .ok()
-                .map(|cls| (api.il2cpp_array_new)(cls, 0))
-        })
-        .unwrap_or(core::ptr::null_mut())
+    unsafe {
+        Il2CppApi::get()
+            .and_then(|api| {
+                resolve_class(TYPE_SYSTEM_STRING)
+                    .ok()
+                    .map(|cls| (api.il2cpp_array_new)(cls, 0))
+            })
+            .unwrap_or(core::ptr::null_mut())
+    }
 }
 
 /// Neutralize persistence flags on `item`, detach it from `owner` via `Item::RemoveItem`, and
@@ -214,11 +222,14 @@ pub(crate) unsafe fn remove_and_destroy_item(
     item: *mut Il2CppObject,
     empty_str_arr: *mut Il2CppObject,
 ) {
-    clear_item_persistence_flags(item);
-    let _ = METHOD_ITEM_REMOVE_ITEM.invoke_instance(owner, &mut il2cpp_args![item, empty_str_arr]);
-    let _ = METHOD_ITEM_DO_DESTROY.invoke_instance(item, &mut []);
-    if let Some(go) = Component::game_object(item) {
-        let _ = METHOD_OBJECT_DESTROY.invoke_static(&mut il2cpp_args![go]);
+    unsafe {
+        clear_item_persistence_flags(item);
+        let _ =
+            METHOD_ITEM_REMOVE_ITEM.invoke_instance(owner, &mut il2cpp_args![item, empty_str_arr]);
+        let _ = METHOD_ITEM_DO_DESTROY.invoke_instance(item, &mut []);
+        if let Some(go) = Component::game_object(item) {
+            let _ = METHOD_OBJECT_DESTROY.invoke_static(&mut il2cpp_args![go]);
+        }
     }
 }
 
@@ -235,51 +246,54 @@ pub(crate) unsafe fn strip_cloned_non_hair_items(
     clone_char: *mut Il2CppObject,
     local_char: *mut Il2CppObject,
 ) -> usize {
-    if !is_unity_object_alive(clone_char) || (!local_char.is_null() && clone_char == local_char) {
-        return 0;
-    }
-    let _items_guard = SuppressGuard::enter(SuppressCategory::Items);
+    unsafe {
+        if !is_unity_object_alive(clone_char) || (!local_char.is_null() && clone_char == local_char)
+        {
+            return 0;
+        }
+        let _items_guard = SuppressGuard::enter(SuppressCategory::Items);
 
-    let mut local_items = HashSet::new();
-    if is_unity_object_alive(local_char) {
-        collect_item_ptrs_recursive(local_char, &mut local_items);
-    }
+        let mut local_items = HashSet::new();
+        if is_unity_object_alive(local_char) {
+            collect_item_ptrs_recursive(local_char, &mut local_items);
+        }
 
-    let mut to_strip: Vec<*mut Il2CppObject> = Vec::new();
-    let contents_ptr: *mut Il2CppObject =
-        read_field(clone_char, offsets::proto::item::instance::CONTENTS);
-    if let Some(list) = Il2CppList::<*mut Il2CppObject>::from_raw(contents_ptr) {
-        for &item in list.as_slice() {
+        let mut to_strip: Vec<*mut Il2CppObject> = Vec::new();
+        let contents_ptr: *mut Il2CppObject =
+            read_field(clone_char, offsets::proto::item::instance::CONTENTS);
+        if let Some(list) = Il2CppList::<*mut Il2CppObject>::from_raw(contents_ptr) {
+            for &item in list.as_slice() {
+                if !is_unity_object_alive(item) || local_items.contains(&(item as usize)) {
+                    continue;
+                }
+                let displayed: u8 =
+                    read_field(item, offsets::proto::item::instance::DISPLAYED_ON_SCREEN);
+                if should_strip_cloned_dummy_item(displayed != 0) {
+                    to_strip.push(item);
+                }
+            }
+        }
+
+        if to_strip.is_empty() {
+            return 0;
+        }
+
+        let empty_str_arr = allocate_empty_string_array();
+
+        let mut stripped = 0usize;
+        for item in to_strip {
             if !is_unity_object_alive(item) || local_items.contains(&(item as usize)) {
                 continue;
             }
-            let displayed: u8 =
-                read_field(item, offsets::proto::item::instance::DISPLAYED_ON_SCREEN);
-            if should_strip_cloned_dummy_item(displayed != 0) {
-                to_strip.push(item);
-            }
+            let mut visited = HashSet::new();
+            visited.insert(item as usize);
+            let _ = neutralize_nested_contents_recursive(item, &mut visited);
+            remove_and_destroy_item(clone_char, item, empty_str_arr);
+            stripped += 1;
         }
+
+        stripped
     }
-
-    if to_strip.is_empty() {
-        return 0;
-    }
-
-    let empty_str_arr = allocate_empty_string_array();
-
-    let mut stripped = 0usize;
-    for item in to_strip {
-        if !is_unity_object_alive(item) || local_items.contains(&(item as usize)) {
-            continue;
-        }
-        let mut visited = HashSet::new();
-        visited.insert(item as usize);
-        let _ = neutralize_nested_contents_recursive(item, &mut visited);
-        remove_and_destroy_item(clone_char, item, empty_str_arr);
-        stripped += 1;
-    }
-
-    stripped
 }
 
 /// Write `Proto.Actor.sceneIndependent (+0xC9) = 1` on a valid writable `Proto.Actor`/`Item`
@@ -288,11 +302,13 @@ pub(crate) unsafe fn strip_cloned_non_hair_items(
 /// # Safety
 /// `item` must be null or point to a valid writable `Proto.Actor`/`Item` (at least `0xCA` bytes).
 pub unsafe fn mark_item_scene_independent_raw(item: *mut Il2CppObject) -> bool {
-    if item.is_null() {
-        return false;
+    unsafe {
+        if item.is_null() {
+            return false;
+        }
+        write_value_field::<u8>(item, offsets::proto::actor::instance::SCENE_INDEPENDENT, 1);
+        true
     }
-    write_value_field::<u8>(item, offsets::proto::actor::instance::SCENE_INDEPENDENT, 1);
-    true
 }
 
 /// Disable all `MagicaCloth.MagicaMeshCloth` (`TypeDefIndex: 11996`) components under `go`
@@ -303,12 +319,14 @@ unsafe fn disable_clone_mesh_cloth_under_go(
     go: *mut Il2CppObject,
     local_char: *mut Il2CppObject,
 ) -> usize {
-    if !is_unity_object_alive(go) {
-        return 0;
-    }
-    let mut local_cloths: HashSet<usize> = HashSet::new();
-    if is_unity_object_alive(local_char) {
-        if let Some(local_go) = Component::game_object(local_char) {
+    unsafe {
+        if !is_unity_object_alive(go) {
+            return 0;
+        }
+        let mut local_cloths: HashSet<usize> = HashSet::new();
+        if is_unity_object_alive(local_char)
+            && let Some(local_go) = Component::game_object(local_char)
+        {
             if local_go == go {
                 return 0;
             }
@@ -319,17 +337,17 @@ unsafe fn disable_clone_mesh_cloth_under_go(
                 }
             }
         }
-    }
-    let mut disabled = 0usize;
-    for c in GameObject::get_components_in_children(go, TYPE_MAGICA_MESH_CLOTH, true) {
-        if is_unity_object_alive(c)
-            && !local_cloths.contains(&(c as usize))
-            && Behaviour::set_enabled(c, false).is_ok()
-        {
-            disabled += 1;
+        let mut disabled = 0usize;
+        for c in GameObject::get_components_in_children(go, TYPE_MAGICA_MESH_CLOTH, true) {
+            if is_unity_object_alive(c)
+                && !local_cloths.contains(&(c as usize))
+                && Behaviour::set_enabled(c, false).is_ok()
+            {
+                disabled += 1;
+            }
         }
+        disabled
     }
-    disabled
 }
 
 /// Stamp `Proto.Actor.sceneIndependent (+0xC9) = 1` on a live `Proto.Item` attached to a remote
@@ -340,21 +358,26 @@ unsafe fn disable_clone_mesh_cloth_under_go(
 /// # Safety
 /// Must be called on the Unity main thread.
 pub unsafe fn mark_item_scene_independent(item: *mut Il2CppObject) -> bool {
-    if !is_unity_object_alive(item) {
-        return false;
-    }
-    let ok = mark_item_scene_independent_raw(item);
-    let local_char = read_local_character().unwrap_or(core::ptr::null_mut());
-    if let Some(item_go) = Component::game_object(item) {
-        let _ = disable_clone_mesh_cloth_under_go(item_go, local_char);
-    }
-    let owner: *mut Il2CppObject = read_field(item, offsets::proto::item::instance::CONTAINED_IN);
-    if is_unity_object_alive(owner) && owner != local_char && is_protected_avatar_ptr(owner) {
-        if let Some(owner_go) = Component::game_object(owner) {
+    unsafe {
+        if !is_unity_object_alive(item) {
+            return false;
+        }
+        let ok = mark_item_scene_independent_raw(item);
+        let local_char = read_local_character().unwrap_or(core::ptr::null_mut());
+        if let Some(item_go) = Component::game_object(item) {
+            let _ = disable_clone_mesh_cloth_under_go(item_go, local_char);
+        }
+        let owner: *mut Il2CppObject =
+            read_field(item, offsets::proto::item::instance::CONTAINED_IN);
+        if is_unity_object_alive(owner)
+            && owner != local_char
+            && is_protected_avatar_ptr(owner)
+            && let Some(owner_go) = Component::game_object(owner)
+        {
             let _ = disable_clone_mesh_cloth_under_go(owner_go, local_char);
         }
+        ok
     }
-    ok
 }
 
 unsafe fn mark_contents_scene_independent_recursive(
@@ -362,26 +385,29 @@ unsafe fn mark_contents_scene_independent_recursive(
     local_items: &HashSet<usize>,
     visited: &mut HashSet<usize>,
 ) -> usize {
-    if !is_unity_object_alive(container) {
-        return 0;
-    }
-    let contents_ptr: *mut Il2CppObject =
-        read_field(container, offsets::proto::item::instance::CONTENTS);
-    let Some(list) = Il2CppList::<*mut Il2CppObject>::from_raw(contents_ptr) else {
-        return 0;
-    };
-    let mut marked = 0usize;
-    for &item in list.as_slice() {
-        let addr = item as usize;
-        if !is_unity_object_alive(item) || local_items.contains(&addr) || !visited.insert(addr) {
-            continue;
+    unsafe {
+        if !is_unity_object_alive(container) {
+            return 0;
         }
-        if mark_item_scene_independent_raw(item) {
-            marked += 1;
+        let contents_ptr: *mut Il2CppObject =
+            read_field(container, offsets::proto::item::instance::CONTENTS);
+        let Some(list) = Il2CppList::<*mut Il2CppObject>::from_raw(contents_ptr) else {
+            return 0;
+        };
+        let mut marked = 0usize;
+        for &item in list.as_slice() {
+            let addr = item as usize;
+            if !is_unity_object_alive(item) || local_items.contains(&addr) || !visited.insert(addr)
+            {
+                continue;
+            }
+            if mark_item_scene_independent_raw(item) {
+                marked += 1;
+            }
+            marked += mark_contents_scene_independent_recursive(item, local_items, visited);
         }
-        marked += mark_contents_scene_independent_recursive(item, local_items, visited);
+        marked
     }
-    marked
 }
 
 /// Recursively stamp `Proto.Actor.sceneIndependent (+0xC9) = 1` on every worn/contained item on
@@ -394,21 +420,105 @@ pub unsafe fn mark_clone_contents_scene_independent(
     clone_char: *mut Il2CppObject,
     local_char: *mut Il2CppObject,
 ) -> usize {
-    if !is_unity_object_alive(clone_char) || (!local_char.is_null() && clone_char == local_char) {
-        return 0;
+    unsafe {
+        if !is_unity_object_alive(clone_char) || (!local_char.is_null() && clone_char == local_char)
+        {
+            return 0;
+        }
+        let mut local_items = HashSet::new();
+        if is_unity_object_alive(local_char) {
+            local_items.insert(local_char as usize);
+            collect_item_ptrs_recursive(local_char, &mut local_items);
+        }
+        let mut visited = HashSet::new();
+        visited.insert(clone_char as usize);
+        let marked =
+            mark_contents_scene_independent_recursive(clone_char, &local_items, &mut visited);
+        if let Some(clone_go) = Component::game_object(clone_char) {
+            let _ = disable_clone_mesh_cloth_under_go(clone_go, local_char);
+        }
+        marked
     }
-    let mut local_items = HashSet::new();
-    if is_unity_object_alive(local_char) {
-        local_items.insert(local_char as usize);
-        collect_item_ptrs_recursive(local_char, &mut local_items);
+}
+
+/// Stance-based chest anchor heights (meters above `clone_char`'s root `Transform`) for the
+/// zero-jitter hover/ActionWheel `BoxCollider` (`clickables[0]`), matching `Util.Stance`.
+pub const CLICKABLE_CHEST_Y_STANDING: f32 = 1.12;
+pub const CLICKABLE_CHEST_Y_CROUCHING: f32 = 0.78;
+pub const CLICKABLE_CHEST_Y_PRONE: f32 = 0.38;
+/// Exponential smoothing rate (Hz) for `clickables[0]` stance-height and ragdoll world tracking.
+pub const CLICKABLE_SMOOTH_RATE_HZ: f32 = 10.0;
+/// Minimum world-space movement (meters) required to move `clickables[0]` during ragdoll.
+pub const CLICKABLE_RAGDOLL_DEADBAND_M: f32 = 0.015;
+/// Vertical offset (meters) above ragdoll hips for `clickables[0]` world anchor.
+pub const CLICKABLE_RAGDOLL_HIPS_Y_OFFSET: f32 = 0.10;
+
+/// Map `Proto.Util.Stance` enum value to a rock-solid chest anchor height (meters).
+#[inline]
+pub fn clickable_target_chest_y(stance: u8) -> f32 {
+    match stance {
+        1..=4 | 8 => CLICKABLE_CHEST_Y_PRONE,
+        5..=7 | 9 | 10 => CLICKABLE_CHEST_Y_CROUCHING,
+        _ => CLICKABLE_CHEST_Y_STANDING,
     }
-    let mut visited = HashSet::new();
-    visited.insert(clone_char as usize);
-    let marked = mark_contents_scene_independent_recursive(clone_char, &local_items, &mut visited);
-    if let Some(clone_go) = Component::game_object(clone_char) {
-        let _ = disable_clone_mesh_cloth_under_go(clone_go, local_char);
+}
+
+/// Per-peer EMA-smoothed, deadband-filtered anchor state for `clone_char.clickables[0]` (`#268`).
+#[derive(Debug, Clone, Copy)]
+pub struct ClickableAnchorState {
+    pub smooth_chest_y: f32,
+    pub smooth_ragdoll_world: Option<NetVec3>,
+}
+
+impl Default for ClickableAnchorState {
+    fn default() -> Self {
+        Self {
+            smooth_chest_y: CLICKABLE_CHEST_Y_STANDING,
+            smooth_ragdoll_world: None,
+        }
     }
-    marked
+}
+
+impl ClickableAnchorState {
+    /// Advance EMA-smoothed local chest height for standing/animated mode (`control_mode == 0`).
+    pub fn step_standing_y(&mut self, stance: u8, dt_secs: f32) -> f32 {
+        self.smooth_ragdoll_world = None;
+        let target_y = clickable_target_chest_y(stance);
+        let dt = dt_secs.clamp(0.0, 0.25);
+        let alpha = 1.0 - (-CLICKABLE_SMOOTH_RATE_HZ * dt).exp();
+        let next = self.smooth_chest_y + (target_y - self.smooth_chest_y) * alpha;
+        self.smooth_chest_y = if target_y == 0.0 && next.abs() < 1e-4 {
+            0.0
+        } else {
+            next
+        };
+        self.smooth_chest_y
+    }
+
+    /// Advance deadband-filtered, EMA-smoothed world anchor for ragdoll mode (`control_mode != 0`).
+    pub fn step_ragdoll_world(&mut self, hips_pos: NetVec3, dt_secs: f32) -> NetVec3 {
+        let target = NetVec3::new(
+            hips_pos.x,
+            hips_pos.y + CLICKABLE_RAGDOLL_HIPS_Y_OFFSET,
+            hips_pos.z,
+        );
+        let Some(cur) = self.smooth_ragdoll_world else {
+            self.smooth_ragdoll_world = Some(target);
+            return target;
+        };
+        let dx = target.x - cur.x;
+        let dy = target.y - cur.y;
+        let dz = target.z - cur.z;
+        let dist_sq = dx * dx + dy * dy + dz * dz;
+        if dist_sq < CLICKABLE_RAGDOLL_DEADBAND_M * CLICKABLE_RAGDOLL_DEADBAND_M {
+            return cur;
+        }
+        let dt = dt_secs.clamp(0.0, 0.25);
+        let alpha = 1.0 - (-CLICKABLE_SMOOTH_RATE_HZ * dt).exp();
+        let next = NetVec3::new(cur.x + dx * alpha, cur.y + dy * alpha, cur.z + dz * alpha);
+        self.smooth_ragdoll_world = Some(next);
+        next
+    }
 }
 
 /// Rotate vector `v` by unit quaternion `q` (`q * (v, 0) * q^-1`).
@@ -514,26 +624,28 @@ pub(crate) unsafe fn apply_clone_root_transform(
     anim_horiz_mag: f32,
     vel: NetVec3,
 ) {
-    let Some(tf) = Component::transform(clone_char) else {
-        return;
-    };
-    let cur_pos = Transform::position(tf).map(NetVec3::from);
-    let cur_rot = Transform::rotation(tf).map(NetQuat::from);
-    if should_skip_standing_transform_write(
-        cur_pos,
-        target_pos,
-        cur_rot,
-        target_rot,
-        control_mode,
-        force_teleport,
-        anim_horiz_mag,
-        vel,
-    ) {
-        return;
+    unsafe {
+        let Some(tf) = Component::transform(clone_char) else {
+            return;
+        };
+        let cur_pos = Transform::position(tf).map(NetVec3::from);
+        let cur_rot = Transform::rotation(tf).map(NetQuat::from);
+        if should_skip_standing_transform_write(
+            cur_pos,
+            target_pos,
+            cur_rot,
+            target_rot,
+            control_mode,
+            force_teleport,
+            anim_horiz_mag,
+            vel,
+        ) {
+            return;
+        }
+        let _guard = SuppressGuard::enter(SuppressCategory::Transforms);
+        let _ = Transform::set_position(tf, target_pos.into());
+        let _ = Transform::set_rotation(tf, target_rot.normalized().into());
     }
-    let _guard = SuppressGuard::enter(SuppressCategory::Transforms);
-    let _ = Transform::set_position(tf, target_pos.into());
-    let _ = Transform::set_rotation(tf, target_rot.normalized().into());
 }
 
 /// Align every active MagicaCloth V1 (`BaseCloth`: hair `MagicaBoneCloth` + breasts
@@ -550,13 +662,15 @@ pub unsafe fn reset_clone_cloth_physics(
     clone_root_go: *mut Il2CppObject,
     local_char: *mut Il2CppObject,
 ) -> usize {
-    if !is_unity_object_alive(clone_root_go) {
-        return 0;
-    }
-    let mut local_v1: HashSet<usize> = HashSet::new();
-    let mut local_v2: HashSet<usize> = HashSet::new();
-    if is_unity_object_alive(local_char) {
-        if let Some(local_go) = Component::game_object(local_char) {
+    unsafe {
+        if !is_unity_object_alive(clone_root_go) {
+            return 0;
+        }
+        let mut local_v1: HashSet<usize> = HashSet::new();
+        let mut local_v2: HashSet<usize> = HashSet::new();
+        if is_unity_object_alive(local_char)
+            && let Some(local_go) = Component::game_object(local_char)
+        {
             if local_go == clone_root_go {
                 return 0;
             }
@@ -572,51 +686,52 @@ pub unsafe fn reset_clone_cloth_physics(
                 }
             }
         }
-    }
 
-    let mut reset = 0usize;
-    for c in GameObject::get_components_in_children(clone_root_go, TYPE_MAGICA_BASE_CLOTH, true) {
-        if !is_unity_object_alive(c) || local_v1.contains(&(c as usize)) {
-            continue;
+        let mut reset = 0usize;
+        for c in GameObject::get_components_in_children(clone_root_go, TYPE_MAGICA_BASE_CLOTH, true)
+        {
+            if !is_unity_object_alive(c) || local_v1.contains(&(c as usize)) {
+                continue;
+            }
+            let active = METHOD_BEHAVIOUR_IS_ACTIVE_AND_ENABLED
+                .call0_unbox::<u8>(c)
+                .is_ok_and(|v| v != 0);
+            if !active {
+                continue;
+            }
+            let team_id: i32 = read_field(c, OFFSET_PHYSICS_TEAM_TEAM_ID);
+            if team_id < 0 {
+                continue;
+            }
+            write_value_field::<i32>(c, OFFSET_PHYSICS_TEAM_UPDATE_MODE, TEAM_UPDATE_MODE_NORMAL);
+            if METHOD_BASE_CLOTH_RESET_CLOTH.call0(c).is_ok() {
+                reset += 1;
+            }
         }
-        let active = METHOD_BEHAVIOUR_IS_ACTIVE_AND_ENABLED
-            .call0_unbox::<u8>(c)
-            .is_ok_and(|v| v != 0);
-        if !active {
-            continue;
-        }
-        let team_id: i32 = read_field(c, OFFSET_PHYSICS_TEAM_TEAM_ID);
-        if team_id < 0 {
-            continue;
-        }
-        write_value_field::<i32>(c, OFFSET_PHYSICS_TEAM_UPDATE_MODE, TEAM_UPDATE_MODE_NORMAL);
-        if METHOD_BASE_CLOTH_RESET_CLOTH.call0(c).is_ok() {
-            reset += 1;
-        }
-    }
 
-    for c in GameObject::get_components_in_children(clone_root_go, TYPE_MAGICA_CLOTH2, true) {
-        if !is_unity_object_alive(c) || local_v2.contains(&(c as usize)) {
-            continue;
+        for c in GameObject::get_components_in_children(clone_root_go, TYPE_MAGICA_CLOTH2, true) {
+            if !is_unity_object_alive(c) || local_v2.contains(&(c as usize)) {
+                continue;
+            }
+            let active = METHOD_BEHAVIOUR_IS_ACTIVE_AND_ENABLED
+                .call0_unbox::<u8>(c)
+                .is_ok_and(|v| v != 0);
+            if !active {
+                continue;
+            }
+            let valid = METHOD_MAGICA_CLOTH2_IS_VALID
+                .call0_unbox::<u8>(c)
+                .is_ok_and(|v| v != 0);
+            if !valid {
+                continue;
+            }
+            if METHOD_MAGICA_CLOTH2_RESET_CLOTH.call0(c).is_ok() {
+                reset += 1;
+            }
         }
-        let active = METHOD_BEHAVIOUR_IS_ACTIVE_AND_ENABLED
-            .call0_unbox::<u8>(c)
-            .is_ok_and(|v| v != 0);
-        if !active {
-            continue;
-        }
-        let valid = METHOD_MAGICA_CLOTH2_IS_VALID
-            .call0_unbox::<u8>(c)
-            .is_ok_and(|v| v != 0);
-        if !valid {
-            continue;
-        }
-        if METHOD_MAGICA_CLOTH2_RESET_CLOTH.call0(c).is_ok() {
-            reset += 1;
-        }
-    }
 
-    reset
+        reset
+    }
 }
 
 #[cfg(test)]

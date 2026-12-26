@@ -126,8 +126,9 @@ impl PendingEntityQueue {
         }
         self.evict_expired(now_secs);
 
-        if !self.buckets.contains_key(&missing_guid) && self.buckets.len() >= MAX_PENDING_ENTITIES {
-            if let Some(oldest_guid) = self
+        if !self.buckets.contains_key(&missing_guid)
+            && self.buckets.len() >= MAX_PENDING_ENTITIES
+            && let Some(oldest_guid) = self
                 .buckets
                 .iter()
                 .min_by(|a, b| {
@@ -136,9 +137,8 @@ impl PendingEntityQueue {
                         .unwrap_or(std::cmp::Ordering::Equal)
                 })
                 .map(|(&g, _)| g)
-            {
-                self.buckets.remove(&oldest_guid);
-            }
+        {
+            self.buckets.remove(&oldest_guid);
         }
 
         let bucket = self

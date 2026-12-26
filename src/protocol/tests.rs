@@ -843,12 +843,16 @@ fn sanitize_client_snapshot_detaches_host_items_preserves_records_and_extracts_w
 
     // Explicit host_player_guid override detaches only that GUID's items.
     let extracted_gail = extract_and_sanitize_client_snapshot(&sav, Some(gail_guid));
-    assert!(!extracted_gail
-        .sanitized_sav
-        .contains(&format!("owner=\"{gail_guid}\"")));
-    assert!(extracted_gail
-        .sanitized_sav
-        .contains(&format!("owner=\"{sandy_guid}\"")));
+    assert!(
+        !extracted_gail
+            .sanitized_sav
+            .contains(&format!("owner=\"{gail_guid}\""))
+    );
+    assert!(
+        extracted_gail
+            .sanitized_sav
+            .contains(&format!("owner=\"{sandy_guid}\""))
+    );
     assert_eq!(extracted_gail.host_worn_items.len(), 1);
 }
 
