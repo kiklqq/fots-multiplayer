@@ -174,7 +174,9 @@ export class RoomStore {
       if (filter.hideLocked && hasPassword) continue;
       if (filter.hideFull && room.peers.size >= room.maxPlayers) continue;
       const host = room.peers.get(room.hostPeerId);
-      const hostName = host?.name ?? "Unknown";
+      if (!host) continue;
+      if (room.state === "active" && !host.isPlaying && !host.loadingScenes) continue;
+      const hostName = host.name;
       if (
         q.length > 0 &&
         !room.name.toLowerCase().includes(q) &&
@@ -595,7 +597,9 @@ export class RoomStore {
   private triggerElection(room: RoomRecord, departedHostPeerId: number, now: number): void {
     const nextHost = selectNextHost(room.peers.values());
     if (!nextHost) {
-      room.emptySince = now;
+      // No surviving peer is in a playable world or actively loading — close room immediately
+      // instead of leaving a zombie Main-Menu room open (#388).
+      this.deleteRoom(room);
       return;
     }
 
@@ -653,7 +657,7 @@ export class RoomStore {
         now - room.migrationStartedAt >= this.config.migrationGraceMs
       ) {
         const failedHostId = room.hostPeerId;
-        this.removePeerAndMaybeMigrate(room, failedHostId, now, false);
+        this.removePeerAndMaybeMigrate(room, failedHostId, now, true);
         continue;
       }
 

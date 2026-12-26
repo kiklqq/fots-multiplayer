@@ -543,4 +543,49 @@ describe("fots-relay UDP Data Plane & Host Migration", () => {
     relay.store.sweep(t0 + 81_000);
     expect(room.peers.has(c4.peer_id)).toBe(false);
   });
+
+  test("Closes room instead of promoting a Main-Menu peer when Host leaves (#388)", () => {
+    const t0 = 2_000_000;
+    const h1 = relay.store.createRoom(
+      {
+        name: "No Zombie Room",
+        max_players: 4,
+        protocol_version: 6,
+        scene_handle: 2,
+        host: { name: "Host1", preset: "Sandy", player_uid: "uid-z-1" },
+      },
+      t0,
+    );
+    const c2 = relay.store.joinRoom(
+      String(h1.room_id),
+      {
+        protocol_version: 6,
+        peer: { name: "MainMenuGuest", preset: "Virginia", player_uid: "uid-z-2" },
+      },
+      t0,
+    );
+
+    // Guest explicitly reports Main Menu (is_playing = false, loading_scenes = false)
+    relay.store.heartbeat(
+      String(h1.room_id),
+      {
+        peer_id: c2.peer_id,
+        relay_token: c2.relay_token,
+        host_epoch: 1,
+        loading_scenes: false,
+        is_playing: false,
+        scene_handle: 0,
+      },
+      t0 + 1_000,
+    );
+
+    // Host leaves -> room MUST be deleted rather than advertising a zombie Main-Menu Host
+    relay.store.leaveRoom(
+      String(h1.room_id),
+      { peer_id: 1, relay_token: h1.relay_token },
+      t0 + 2_000,
+    );
+    expect(relay.store.getRoomById(h1.room_id)).toBeUndefined();
+    expect(relay.store.listRooms({})).toEqual([]);
+  });
 });

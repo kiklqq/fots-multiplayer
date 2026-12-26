@@ -203,6 +203,8 @@ fn discovery_http_client_and_visibility_gated_worker_end_to_end() {
                 relay_token: joined.relay_token.clone(),
                 host_epoch: 1,
                 loading_scenes: false,
+                is_playing: true,
+                scene_handle: 2,
                 name: "Alice".to_string(),
                 preset: "Virginia".to_string(),
             },

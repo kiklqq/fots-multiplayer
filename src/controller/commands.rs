@@ -101,6 +101,7 @@ impl MultiplayerController {
                     Ok(rt) => {
                         let bound = rt.bound_addr();
                         self.set_mode(NetMode::Host);
+                        self.session_entered_playable_world = true;
                         self.local_peer_id = HOST_PEER_ID;
                         self.host_peer_id = HOST_PEER_ID;
                         self.host_epoch = 1;
@@ -136,6 +137,8 @@ impl MultiplayerController {
                 ) {
                     Ok(rt) => {
                         self.set_mode(NetMode::Client);
+                        self.awaiting_host_snapshot_load = true;
+                        self.session_entered_playable_world = false;
                         self.local_peer_id = 0;
                         self.host_peer_id = HOST_PEER_ID;
                         self.host_epoch = 1;

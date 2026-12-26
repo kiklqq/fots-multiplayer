@@ -16,6 +16,7 @@ pub mod carry_math;
 pub mod clone;
 pub mod clone_guards;
 pub mod clone_traits;
+pub mod equip_submenu;
 pub mod expressions;
 pub mod hair;
 pub mod head_look;
@@ -79,6 +80,11 @@ pub use clone::{
     RVA_GAME_OBJECT_GET_COMPONENTS_INTERNAL, RVA_TRANSFORM_SET_PARENT, TYPE_GROVE_BRAIN,
     TYPE_GUID_COMPONENT, TYPE_REFERENCE_CHARACTER,
 };
+pub use equip_submenu::{
+    filter_and_dedup_wear_options, format_equip_submenu_root_label,
+    refresh_equip_held_submenu_for_clone, WearOptionSpec, EQUIP_SUBMENU_POOL_SIZE,
+    MP_CMD_EQUIP_HELD_OPT, OFFSET_OP_TMPL_ICON,
+};
 pub use expressions::{
     resolve_expression_descriptor, ExpressionPhase, ExpressionSlot, ExpressionStepOutput,
     ExpressionTrack, RemoteExpressionPlayer, ResolvedExpressionDesc,
@@ -113,9 +119,10 @@ pub use head_look::{
     OFFSET_EHA_MAX_HEAD_PITCH_DOWN, OFFSET_EHA_MAX_HEAD_PITCH_UP, OFFSET_EHA_MAX_HEAD_YAW,
     OFFSET_EHA_ON_CANNOT_GET_TARGET_INTO_VIEW, OFFSET_EHA_ON_TARGET_DESTROYED,
     OFFSET_EHA_UPDATE_TYPE, OFFSET_EHA_USE_HEAD_JITTER, OFFSET_HEAD_COMPONENT_ANIMATION_TYPE,
-    OFFSET_POSTURE_CORRECTER_ACTIVE, RVA_ANIMATOR_GET_UPDATE_MODE, RVA_ANIMATOR_SET_UPDATE_MODE,
-    RVA_EHA_GET_HEAD_DIRECTION, RVA_EHA_GET_OWN_EYE_CENTER, RVA_EHA_LOOK_AT_SPECIFIC_THING_VEC3,
-    RVA_EHA_UPDATE1, RVA_EHA_UPDATE2, TYPE_EYE_AND_HEAD_ANIMATOR, TYPE_IK_EXECUTION_ORDER,
+    OFFSET_POSTURE_CORRECTER_ACTIVE, OFFSET_POSTURE_CORRECTER_PUPPET_MASTER,
+    RVA_ANIMATOR_GET_UPDATE_MODE, RVA_ANIMATOR_SET_UPDATE_MODE, RVA_EHA_GET_HEAD_DIRECTION,
+    RVA_EHA_GET_OWN_EYE_CENTER, RVA_EHA_LOOK_AT_SPECIFIC_THING_VEC3, RVA_EHA_UPDATE1,
+    RVA_EHA_UPDATE2, TYPE_EYE_AND_HEAD_ANIMATOR, TYPE_IK_EXECUTION_ORDER,
 };
 pub use nicknames::NicknameOverrides;
 pub use peer_actions::{
@@ -1060,6 +1067,7 @@ impl RemoteAvatarRegistry {
         unregister_protected_ptr(slot.char_raw_ptr);
         unregister_avatar_peer_id(slot.char_raw_ptr);
         carry::forget_carrier_attachment_ptr(slot.char_raw_ptr);
+        equip_submenu::forget_equip_submenu_pool(slot.char_raw_ptr);
         head_look::forget_head_look_target(slot.char_raw_ptr);
         pose::forget_update_animator_diag_ptr(slot.char_raw_ptr);
         NicknameOverrides::global().remove(slot.char_raw_ptr);

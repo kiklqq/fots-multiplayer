@@ -51,15 +51,17 @@ pub(crate) fn is_peer_hands_bound(peer_id: u32) -> bool {
             .contains(&peer_id)
 }
 
-/// Pure eligibility predicate for `mp_open_inv` (`"Open"`, `#305` §2): requires local player to
-/// be standing (`local_mode == 0`) AND the target peer's synced `BOUND_ARMS` flag to be set.
+/// Pure eligibility predicate for `mp_open_inv` (`"Open"`, `#305` §2 / `#388`): requires local
+/// player to be standing (`local_mode == 0`) AND the target peer to either have synced
+/// `BOUND_ARMS` (`1 << 6`) OR be in ragdoll (`target_mode != 0`).
 #[inline]
 pub fn can_open_remote_peer_inventory(
     local_mode: i32,
+    target_mode: i32,
     target_peer_id: u32,
     target_hands_bound: bool,
 ) -> bool {
-    local_mode == 0 && target_peer_id != 0 && target_hands_bound
+    local_mode == 0 && target_peer_id != 0 && (target_hands_bound || target_mode != 0)
 }
 
 /// Pure eligibility predicate for `mp_carry_shoulder` / `mp_carry_front` (`#347`): requires local

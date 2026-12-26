@@ -61,8 +61,7 @@ impl MultiplayerController {
         //    in Multiplayer (leaving scene loading and single-player unaffected, #246).
         let mp_time_lock = self.mode != NetMode::Offline
             && il2cpp_ready
-            && self.pending_world_load_path.is_none()
-            && !self.awaiting_snapshot_load_finish
+            && !self.is_client_awaiting_snapshot()
             && unsafe { read_world_ready_flags() == Some((true, false)) };
         set_mp_time_lock_active(mp_time_lock);
         if mp_time_lock {
@@ -125,20 +124,29 @@ impl MultiplayerController {
             self.in_playable_world = world_playing_ready
                 && local_char_opt
                     .is_some_and(|c| unsafe { crate::avatar::is_unity_object_alive(c) });
+            if self.mode != NetMode::Offline
+                && self.in_playable_world
+                && !self.is_client_awaiting_snapshot()
+            {
+                self.session_entered_playable_world = true;
+            }
+            if self.maybe_auto_disconnect_on_main_menu(is_playing, loading_scenes) {
+                return;
+            }
             if world_playing_ready {
                 if let Some(lc) = local_char_opt {
                     let _ = unsafe { tick_pending_peer_push(lc) };
                 }
             }
         }
+        let awaiting_client_snapshot = self.is_client_awaiting_snapshot();
         let settle_elapsed =
             (self.sim_time_secs - self.last_scene_load_time_secs) >= OUTBOUND_SYNC_SETTLE_SECS;
         let outbound_sync_ok = self.mode != NetMode::Offline
             && self.pending_migration.is_none()
             && is_playing
             && !loading_scenes
-            && !self.awaiting_snapshot_load_finish
-            && self.pending_world_load_path.is_none()
+            && !awaiting_client_snapshot
             && settle_elapsed;
         set_outbound_sync_enabled(outbound_sync_ok);
 
@@ -146,11 +154,7 @@ impl MultiplayerController {
             self.available_presets = unsafe { enumerate_available_character_names() };
             self.presets_enumerated_in_world = true;
         }
-        if world_playing_ready
-            && !self.local_preset_applied_in_world
-            && !self.awaiting_snapshot_load_finish
-            && self.pending_world_load_path.is_none()
-        {
+        if world_playing_ready && !self.local_preset_applied_in_world && !awaiting_client_snapshot {
             self.local_preset_applied_in_world = true;
             let desired = self.profile.preset.trim();
             if !desired.is_empty() && !desired.eq_ignore_ascii_case("Sandy") {
@@ -305,7 +309,7 @@ impl MultiplayerController {
         if self.transform_accum_secs >= TRANSFORM_SEND_INTERVAL_SECS {
             let sample_dt = self.transform_accum_secs;
             self.transform_accum_secs = 0.0;
-            if self.runtime.is_some() && world_playing_ready {
+            if self.runtime.is_some() && world_playing_ready && !awaiting_client_snapshot {
                 if let Some(pose) =
                     unsafe { read_local_player_pose(self.prev_local_pos, sample_dt) }
                 {
@@ -335,7 +339,11 @@ impl MultiplayerController {
         }
 
         // 6b. Poll local character vitals (4 Hz, delta-gated + 2s heartbeat) and splats (1 Hz).
-        if self.runtime.is_some() && world_playing_ready && self.local_peer_id != 0 {
+        if self.runtime.is_some()
+            && world_playing_ready
+            && !awaiting_client_snapshot
+            && self.local_peer_id != 0
+        {
             self.vitals_accum_secs += clamped_dt;
             self.vitals_heartbeat_secs += clamped_dt;
             if self.vitals_accum_secs >= VITALS_POLL_INTERVAL_SECS {
@@ -399,8 +407,7 @@ impl MultiplayerController {
             }
         }
         let avatar_bind_ready = world_playing_ready
-            && !self.awaiting_snapshot_load_finish
-            && self.pending_world_load_path.is_none()
+            && !awaiting_client_snapshot
             && !unsafe { is_local_character_teleporting() };
         let sim_time = self.sim_time_secs;
         let local_fallback_pos = self.prev_local_pos.unwrap_or(NetVec3::ZERO);
@@ -443,7 +450,7 @@ impl MultiplayerController {
             if let Some(pose) = peer.interp.sample(sim_time) {
                 peer.last_pos = pose.pos;
                 peer.last_rot = pose.rot;
-                if world_playing_ready {
+                if world_playing_ready && !awaiting_client_snapshot {
                     let force_tp = core::mem::take(&mut peer.needs_hard_teleport);
                     let _ = unsafe {
                         self.scene_bridge
@@ -671,9 +678,15 @@ impl MultiplayerController {
                 let _ = drain_local_events();
                 self.snapshot_status = "Loading Host world...".to_string();
                 self.snapshot_progress = None;
+                let started_in_world = self.in_playable_world;
+                let pre_local_char_ptr =
+                    unsafe { read_local_character() }.map_or(0, |ptr| ptr as usize);
                 match unsafe { load_client_game_from_disk(&path) } {
                     Ok(()) => {
+                        self.awaiting_host_snapshot_load = true;
                         self.awaiting_snapshot_load_finish = true;
+                        self.snapshot_load_started_in_world = started_in_world;
+                        self.snapshot_load_pre_local_char_ptr = pre_local_char_ptr;
                         self.saw_loading_scenes_true = false;
                         self.snapshot_scene_loaded_seen = false;
                         self.snapshot_load_wait_ticks = 0;
@@ -684,6 +697,7 @@ impl MultiplayerController {
                         );
                     }
                     Err(err) => {
+                        self.awaiting_host_snapshot_load = false;
                         self.snapshot_status = format!("World load failed: {err}");
                         self.push_log(
                             LogKind::Error,
@@ -701,9 +715,20 @@ impl MultiplayerController {
                 self.last_scene_load_time_secs = self.sim_time_secs;
             } else if is_playing {
                 self.snapshot_load_wait_ticks = self.snapshot_load_wait_ticks.saturating_add(1);
+                let local_char_opt = unsafe { read_local_character() };
+                let local_char_changed = self.snapshot_load_started_in_world
+                    && self.snapshot_load_pre_local_char_ptr != 0
+                    && local_char_opt
+                        .is_some_and(|p| p as usize != self.snapshot_load_pre_local_char_ptr);
+                let fallback_ticks = if self.snapshot_load_started_in_world {
+                    180
+                } else {
+                    30
+                };
                 let transition_complete = self.saw_loading_scenes_true
                     || self.snapshot_scene_loaded_seen
-                    || self.snapshot_load_wait_ticks >= 30;
+                    || local_char_changed
+                    || self.snapshot_load_wait_ticks >= fallback_ticks;
                 if transition_complete {
                     let teleport_still_pending = (self.snapshot_load_wait_ticks < 3
                         || unsafe { is_local_character_teleporting() })
@@ -711,11 +736,15 @@ impl MultiplayerController {
                     if teleport_still_pending {
                         return;
                     }
-                    if let Some(local_char) = unsafe { read_local_character() } {
+                    if let Some(local_char) = local_char_opt {
+                        self.awaiting_host_snapshot_load = false;
                         self.awaiting_snapshot_load_finish = false;
+                        self.snapshot_load_started_in_world = false;
+                        self.snapshot_load_pre_local_char_ptr = 0;
                         self.saw_loading_scenes_true = false;
                         self.snapshot_scene_loaded_seen = false;
                         self.snapshot_load_wait_ticks = 0;
+                        self.session_entered_playable_world = true;
                         self.last_scene_load_time_secs = self.sim_time_secs;
                         let _ = drain_local_events();
                         self.presets_enumerated_in_world = false;

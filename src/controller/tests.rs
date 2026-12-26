@@ -992,3 +992,87 @@ fn rp_chat_help_is_local_and_whisper_fades_beyond_range() {
     ctrl.handle_net_event(NetToGame::ApplyCharacterVitals(v));
     assert!(!crate::game_sync::hooks_anim::is_peer_hands_bound(2));
 }
+
+#[test]
+fn main_menu_auto_disconnect_and_awaiting_snapshot_gate_prevent_stale_scene_and_zombie_host() {
+    use crate::controller::relay_migration::ActiveRelaySession;
+
+    // 1. Auto-disconnect when an in-world Host or Client returns to Main Menu (#385).
+    let mut host = MultiplayerController::new();
+    host.on_scene_loaded(2);
+    host.handle_command(MpCommand::StartHost {
+        port: 0,
+        name: "Host".to_string(),
+    });
+    assert_eq!(host.snapshot().mode, NetMode::Host);
+    assert!(host.session_entered_playable_world);
+    // Mid-load transition (loading_scenes = true) must NOT disconnect.
+    assert!(!host.maybe_auto_disconnect_on_main_menu(false, true));
+    assert_eq!(host.snapshot().mode, NetMode::Host);
+    // Settled Main Menu (!is_playing && !loading_scenes) MUST auto-disconnect cleanly.
+    assert!(host.maybe_auto_disconnect_on_main_menu(false, false));
+    assert_eq!(host.snapshot().mode, NetMode::Offline);
+    assert!(!host.is_pending_return_to_main_menu());
+
+    // 2. Client joining from an already-loaded playable scene sets awaiting_host_snapshot_load = true
+    //    so on_scene_loaded NEVER emits SceneReady prematurely before snapshot reload (#385).
+    let mut client = MultiplayerController::new();
+    client.on_scene_loaded(5); // Already playing a local save!
+    assert!(client.in_playable_world);
+    client.set_mode(NetMode::Client);
+    client.awaiting_host_snapshot_load = true;
+    client.session_entered_playable_world = false;
+    assert!(client.is_client_awaiting_snapshot());
+    // Must NOT auto-disconnect while transitioning from old scene into Host's snapshot.
+    assert!(!client.maybe_auto_disconnect_on_main_menu(false, false));
+    assert_eq!(client.snapshot().mode, NetMode::Client);
+
+    // Connected with expects_world_snapshot=true keeps the gate armed.
+    client.handle_net_event(NetToGame::Connected {
+        local_peer_id: 2,
+        host_peer_id: 1,
+        host_epoch: 1,
+        scene_handle: 2,
+        peers: Vec::new(),
+        spawn_pos: None,
+        spawn_rot: None,
+        expects_world_snapshot: true,
+    });
+    assert!(client.is_client_awaiting_snapshot());
+
+    // Connected with expects_world_snapshot=false clears the gate.
+    client.handle_net_event(NetToGame::Connected {
+        local_peer_id: 2,
+        host_peer_id: 1,
+        host_epoch: 1,
+        scene_handle: 2,
+        peers: Vec::new(),
+        spawn_pos: None,
+        spawn_rot: None,
+        expects_world_snapshot: false,
+    });
+    assert!(!client.is_client_awaiting_snapshot());
+
+    // 3. Refusing Host Migration promotion outside a playable world prevents zombie Main-Menu Host (#388).
+    let mut mm_client = MultiplayerController::new();
+    mm_client.set_mode(NetMode::Client);
+    mm_client.local_peer_id = 2;
+    mm_client.host_peer_id = 1;
+    mm_client.host_epoch = 1;
+    mm_client.in_playable_world = false;
+    mm_client.active_relay = Some(ActiveRelaySession {
+        room_id: 9,
+        room_name: "ZombieCheck".to_string(),
+        relay_addr: "127.0.0.1:41234".parse().unwrap(),
+        relay_token: [0xAB; 16],
+        relay_token_hex: "ab".repeat(16),
+        heartbeat_accum_secs: 0.0,
+    });
+    mm_client.handle_host_migration_signal(2, 2, 1, false);
+    assert_eq!(
+        mm_client.snapshot().mode,
+        NetMode::Offline,
+        "Main-Menu peer must refuse host promotion and leave cleanly"
+    );
+    assert!(mm_client.active_relay.is_none());
+}

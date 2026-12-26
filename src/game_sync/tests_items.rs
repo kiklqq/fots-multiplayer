@@ -99,7 +99,7 @@ fn phase2_rvas_and_offsets_are_non_icf_and_verified() {
     assert_eq!(p2.len(), 13);
     assert!(p2.iter().all(|(_, rva, _, _)| !rva.icf_shared));
     let all = all_gameplay_hook_targets();
-    assert_eq!(all.len(), 49);
+    assert_eq!(all.len(), 50);
     assert!(all.iter().all(|(_, rva, _, _)| !rva.icf_shared));
     assert_eq!(RVA_DOOR_ENGAGE.rva, 0x7BCC20);
     assert_eq!(RVA_DOOR_ENGAGE.arity, 3);
@@ -108,10 +108,19 @@ fn phase2_rvas_and_offsets_are_non_icf_and_verified() {
     assert_eq!(ARGS_ITEM_DROP_AT, 3);
     assert_eq!(rvas::proto::persistent::GET_PREFAB_NAME.rva, 0x8945C0);
 
-    // Action/one-shot animation hooks, clone guards, PeerAction & CarryPutdown hooks (#128/#147/#184/#297)
+    // Action/one-shot animation hooks, clone guards, PeerAction, CarryPutdown & submenu hooks (#128/#147/#184/#297/#386)
     let anim_hooks = super::hooks_anim::action_anim_hook_targets();
-    assert_eq!(anim_hooks.len(), 11);
+    assert_eq!(anim_hooks.len(), 12);
     assert!(anim_hooks.iter().all(|(_, rva, _, _)| !rva.icf_shared));
+    assert_eq!(
+        super::hooks_anim::RVA_CHAR_CALCULATE_LIST_OF_OPERATIONS.rva,
+        0x724D40
+    );
+    assert_eq!(
+        super::hooks_anim::RVA_CHAR_CALCULATE_LIST_OF_OPERATIONS.arity,
+        4
+    );
+    assert!(!super::hooks_anim::RVA_CHAR_CALCULATE_LIST_OF_OPERATIONS.icf_shared);
     assert_eq!(
         super::hooks_anim::RVA_ACTION_MANAGER_CARRY_PUTDOWN.rva,
         0x8293E0
@@ -832,14 +841,24 @@ fn mp_open_inv_is_strictly_gated_on_target_bound_arms() {
     let _lock = super::hooks::outbound_sync_test_lock();
     clear_all_peer_bound_arms();
     assert!(!is_peer_hands_bound(2));
-    assert!(!can_open_remote_peer_inventory(0, 2, false));
-    assert!(!can_open_remote_peer_inventory(1, 2, true));
-    assert!(!can_open_remote_peer_inventory(0, 0, true));
-    assert!(can_open_remote_peer_inventory(0, 2, true));
+    // Standing unbound target rejected; local ragdolled rejected; invalid peer rejected.
+    assert!(!can_open_remote_peer_inventory(0, 0, 2, false));
+    assert!(!can_open_remote_peer_inventory(1, 0, 2, true));
+    assert!(!can_open_remote_peer_inventory(1, 1, 2, false));
+    assert!(!can_open_remote_peer_inventory(0, 0, 0, true));
+    // Target with bound arms (standing) OR in ragdoll (even unbound!) is eligible (#388).
+    assert!(can_open_remote_peer_inventory(0, 0, 2, true));
+    assert!(can_open_remote_peer_inventory(0, 1, 2, false));
+    assert!(can_open_remote_peer_inventory(0, 2, 2, false));
 
     set_peer_bound_arms(2, true);
     assert!(is_peer_hands_bound(2));
-    assert!(can_open_remote_peer_inventory(0, 2, is_peer_hands_bound(2)));
+    assert!(can_open_remote_peer_inventory(
+        0,
+        0,
+        2,
+        is_peer_hands_bound(2)
+    ));
     set_peer_bound_arms(2, false);
     assert!(!is_peer_hands_bound(2));
     clear_all_peer_bound_arms();

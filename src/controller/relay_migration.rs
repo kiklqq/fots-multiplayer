@@ -112,6 +112,8 @@ impl MultiplayerController {
             }
         }
         if let Some((room_id, relay_token)) = send_hb {
+            let is_playing_for_relay =
+                self.in_playable_world && !self.is_client_awaiting_snapshot();
             if let Some(worker) = &self.discovery {
                 let _ = worker.send(DiscoveryCommand::SendHeartbeat {
                     room_id,
@@ -120,6 +122,8 @@ impl MultiplayerController {
                         relay_token,
                         host_epoch: u32::from(self.host_epoch),
                         loading_scenes,
+                        is_playing: is_playing_for_relay,
+                        scene_handle: self.local_scene_handle,
                         name: self.profile.player_name.clone(),
                         preset: self.profile.preset.clone(),
                     },
@@ -199,6 +203,7 @@ impl MultiplayerController {
                 }) {
                     Ok(rt) => {
                         self.set_mode(NetMode::Host);
+                        self.session_entered_playable_world = true;
                         self.local_peer_id = resp.peer_id;
                         self.host_peer_id = resp.host_peer_id;
                         self.host_epoch = host_epoch;
@@ -234,6 +239,9 @@ impl MultiplayerController {
             }
             DiscoveryEvent::RoomJoined(resp) => {
                 self.browser_error = None;
+                if self.mode != NetMode::Offline || self.runtime.is_some() {
+                    self.disconnect_internal("joining relay room", false);
+                }
                 let relay_addr = match resp.resolve_relay_addr_for(&self.profile.discovery_url) {
                     Ok(addr) => addr,
                     Err(err) => {
@@ -272,6 +280,8 @@ impl MultiplayerController {
                 }) {
                     Ok(rt) => {
                         self.set_mode(NetMode::Client);
+                        self.awaiting_host_snapshot_load = true;
+                        self.session_entered_playable_world = false;
                         self.local_peer_id = resp.peer_id;
                         self.host_peer_id = resp.host_peer_id;
                         self.host_epoch = host_epoch;
@@ -403,6 +413,13 @@ impl MultiplayerController {
 
         // Case 1: Local peer was elected as the new authoritative Room Host!
         if new_host_peer_id == self.local_peer_id {
+            if !self.in_playable_world || self.is_client_awaiting_snapshot() {
+                const MSG: &str = "Host left while you were not in a playable world — leaving room";
+                log_warn_host("mp", MSG);
+                self.push_log(LogKind::System, None, MSG);
+                self.disconnect_internal("refused host promotion outside playable world", false);
+                return;
+            }
             let promoted = self
                 .shadow_ledger
                 .promote_to_host(departed, self.local_peer_id);

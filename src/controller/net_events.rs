@@ -145,6 +145,7 @@ impl MultiplayerController {
                 self.host_peer_id = host_peer_id;
                 self.host_epoch = host_epoch;
                 self.pending_migration = None;
+                self.awaiting_host_snapshot_load = expects_world_snapshot;
                 self.shadow_ledger.record_welcome(scene_handle, &peers);
                 self.snapshot_status = if expects_world_snapshot {
                     "Receiving Host world snapshot...".to_string()

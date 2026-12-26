@@ -85,6 +85,14 @@ pub const RVA_ACTION_MANAGER_CARRY_PUTDOWN: MethodRva = MethodRva {
     icf_shared: false,
 };
 
+/// Verified non-ICF RVA for `Proto.Character::CalculateListOfOperations(Operable, bool, List<OperationTemplate>)` (`#386`/`#388`).
+/// Populates `mp_equip_held`'s native `OperationTemplate.children` submenu right before `orig`.
+pub const RVA_CHAR_CALCULATE_LIST_OF_OPERATIONS: MethodRva = MethodRva {
+    rva: 0x724D40,
+    arity: 4,
+    icf_shared: false,
+};
+
 /// `Proto.Character.AnimatorLayerSuffix::FullBody = 0` (`#280`/`#298`).
 pub const ANIM_LAYER_SUFFIX_FULL_BODY: i32 = 0;
 /// `Proto.Character.AnimatorLayerSuffix::UpperBody = 20` (`#280`).
@@ -119,6 +127,7 @@ static ORIG_PUPPET_MASTER_ON_LATE_UPDATE: AtomicUsize = AtomicUsize::new(0);
 static ORIG_CHAR_CAN_EXECUTE_OPERATION: AtomicUsize = AtomicUsize::new(0);
 static ORIG_CHAR_EXECUTE_OPERATION: AtomicUsize = AtomicUsize::new(0);
 static ORIG_ACTION_MANAGER_CARRY_PUTDOWN: AtomicUsize = AtomicUsize::new(0);
+static ORIG_CHAR_CALCULATE_LIST_OF_OPERATIONS: AtomicUsize = AtomicUsize::new(0);
 
 static METHOD_OPERATION_GET_COMMAND: CachedRvaMethod = CachedRvaMethod::new(
     types::proto::OPERATION,
@@ -212,6 +221,14 @@ type FnCharExecuteOperation =
 
 type FnActionManagerCarryPutdown =
     unsafe extern "C-unwind" fn(*mut Il2CppObject, *const MethodInfo) -> u8;
+
+type FnCharCalculateListOfOperations = unsafe extern "C-unwind" fn(
+    *mut Il2CppObject,
+    *mut Il2CppObject,
+    u8,
+    *mut Il2CppObject,
+    *const MethodInfo,
+) -> *mut Il2CppObject;
 
 type FnCharAnimEvent =
     unsafe extern "C-unwind" fn(*mut Il2CppObject, *mut Il2CppObject, *const MethodInfo);
@@ -408,17 +425,39 @@ unsafe fn try_set_owner_unsuppressed(
     owner == target_clone
 }
 
+/// Read explicit `Operation.operationTemplate (+0x10) -> param (+0x68)` string array (`#386`).
+unsafe fn read_operation_template_params(operation: *mut Il2CppObject) -> Vec<String> {
+    if !is_unity_object_alive(operation) {
+        return Vec::new();
+    }
+    let tmpl: *mut Il2CppObject = read_field(
+        operation,
+        offsets::proto::operation::instance::OPERATION_TEMPLATE,
+    );
+    if !is_unity_object_alive(tmpl) {
+        return Vec::new();
+    }
+    let param_ptr: *mut Il2CppObject = read_field(tmpl, OFFSET_OP_TMPL_PARAM);
+    crate::game_sync::methods_items::read_managed_strings_arg(param_ptr)
+}
+
 /// Equip `local_char`'s currently held wearable item onto `target_clone` via unsuppressed
 /// `Item::SetOwner` (so `detour_item_set_owner` automatically syncs `TargetRef::PeerBody(peer_id)`
-/// to the target peer, who wears it on their real `localChar`!).
+/// to the target peer, who wears it on their real `localChar`!). When `explicit_params` is
+/// non-empty (chosen via the native `mp_equip_held` submenu, `#386`), those exact vanilla params
+/// are passed first.
 unsafe fn equip_held_item_onto_peer(
     local_char: *mut Il2CppObject,
     target_clone: *mut Il2CppObject,
+    explicit_params: &[String],
 ) -> bool {
     let Some(held_item) = find_held_wearable_item(local_char) else {
         return false;
     };
     crate::game_sync::ensure_character_blend_shapes_ready(target_clone);
+    if !explicit_params.is_empty() {
+        return try_set_owner_unsuppressed(held_item, target_clone, explicit_params);
+    }
     let primary = resolve_wear_params_for_item(held_item);
     if try_set_owner_unsuppressed(held_item, target_clone, &primary) {
         return true;
@@ -769,6 +808,7 @@ unsafe extern "C-unwind" fn detour_puppet_master_on_late_update(
 pub const MP_CMD_PUSH: &str = "mp_push";
 pub const MP_CMD_HELP_UP: &str = "mp_help_up";
 pub const MP_CMD_EQUIP_HELD: &str = "mp_equip_held";
+pub const MP_CMD_EQUIP_HELD_OPT: &str = "mp_equip_held_opt";
 pub const MP_CMD_OPEN_INV: &str = "mp_open_inv";
 pub const MP_CMD_CARRY_SHOULDER: &str = "mp_carry_shoulder";
 pub const MP_CMD_CARRY_FRONT: &str = "mp_carry_front";
@@ -781,6 +821,7 @@ fn is_mp_peer_wheel_cmd(cmd: &str) -> bool {
         MP_CMD_PUSH
             | MP_CMD_HELP_UP
             | MP_CMD_EQUIP_HELD
+            | MP_CMD_EQUIP_HELD_OPT
             | MP_CMD_OPEN_INV
             | MP_CMD_CARRY_SHOULDER
             | MP_CMD_CARRY_FRONT
@@ -866,11 +907,12 @@ unsafe extern "C-unwind" fn detour_char_can_execute_operation(
             let allowed = match cmd.as_str() {
                 MP_CMD_PUSH => local_mode == 0 && target_mode == 0 && !target_busy,
                 MP_CMD_HELP_UP => local_mode == 0 && target_mode != 0 && !target_busy,
-                MP_CMD_EQUIP_HELD => {
+                MP_CMD_EQUIP_HELD | MP_CMD_EQUIP_HELD_OPT => {
                     local_mode == 0 && find_held_wearable_item(local_char).is_some()
                 }
                 MP_CMD_OPEN_INV => can_open_remote_peer_inventory(
                     local_mode,
+                    target_mode,
                     target_peer_id,
                     is_peer_hands_bound(target_peer_id),
                 ),
@@ -916,8 +958,9 @@ unsafe extern "C-unwind" fn detour_char_execute_operation(
                 && is_unity_object_alive(local_char)
                 && this != local_char
             {
-                if cmd == MP_CMD_EQUIP_HELD {
-                    return if equip_held_item_onto_peer(local_char, this) {
+                if cmd == MP_CMD_EQUIP_HELD || cmd == MP_CMD_EQUIP_HELD_OPT {
+                    let explicit_params = read_operation_template_params(operation);
+                    return if equip_held_item_onto_peer(local_char, this, &explicit_params) {
                         play_local_operation_anim(
                             local_char,
                             ANIM_LAYER_SUFFIX_UPPER_BODY,
@@ -930,7 +973,9 @@ unsafe extern "C-unwind" fn detour_char_execute_operation(
                 }
                 if cmd == MP_CMD_OPEN_INV {
                     let target_peer_id = crate::avatar::peer_id_for_avatar_ptr(this).unwrap_or(0);
-                    if !is_peer_hands_bound(target_peer_id) {
+                    let target_mode: i32 =
+                        read_field(this, offsets::proto::character::instance::CONTROL_MODE);
+                    if !is_peer_hands_bound(target_peer_id) && target_mode == 0 {
                         return OPERATION_STATE_FAILURE;
                     }
                     let mut show_ui: u8 = 1;
@@ -1044,7 +1089,30 @@ unsafe extern "C-unwind" fn detour_action_manager_carry_putdown(
     }
 }
 
-pub(crate) fn action_anim_hook_targets() -> [GameplayHookTarget; 11] {
+unsafe extern "C-unwind" fn detour_char_calculate_list_of_operations(
+    this: *mut Il2CppObject,
+    operable: *mut Il2CppObject,
+    test_range: u8,
+    operation_templates: *mut Il2CppObject,
+    method: *const MethodInfo,
+) -> *mut Il2CppObject {
+    if is_outbound_sync_enabled()
+        && is_local_player_ptr(this)
+        && is_protected_avatar_ptr(operable)
+        && is_unity_object_alive(operable)
+    {
+        crate::avatar::refresh_equip_held_submenu_for_clone(this, operable);
+    }
+    let orig_addr = ORIG_CHAR_CALCULATE_LIST_OF_OPERATIONS.load(Ordering::Acquire);
+    if orig_addr != 0 {
+        let orig: FnCharCalculateListOfOperations = core::mem::transmute(orig_addr);
+        orig(this, operable, test_range, operation_templates, method)
+    } else {
+        core::ptr::null_mut()
+    }
+}
+
+pub(crate) fn action_anim_hook_targets() -> [GameplayHookTarget; 12] {
     [
         (
             "Proto.Operation::PlayAnimation",
@@ -1111,6 +1179,12 @@ pub(crate) fn action_anim_hook_targets() -> [GameplayHookTarget; 11] {
             RVA_ACTION_MANAGER_CARRY_PUTDOWN,
             detour_action_manager_carry_putdown as *const () as *mut c_void,
             &ORIG_ACTION_MANAGER_CARRY_PUTDOWN,
+        ),
+        (
+            "Proto.Character::CalculateListOfOperations",
+            RVA_CHAR_CALCULATE_LIST_OF_OPERATIONS,
+            detour_char_calculate_list_of_operations as *const () as *mut c_void,
+            &ORIG_CHAR_CALCULATE_LIST_OF_OPERATIONS,
         ),
     ]
 }

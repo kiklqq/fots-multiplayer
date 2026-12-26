@@ -405,6 +405,45 @@ fn connection_banner(snap: &MpUiSnapshot) -> (String, (u8, u8, u8)) {
     }
 }
 
+pub(crate) fn active_disconnect_button_label(snap: &MpUiSnapshot) -> Option<&'static str> {
+    match snap.mode {
+        NetMode::Offline => None,
+        NetMode::Host => Some("Stop Hosting"),
+        NetMode::Client => {
+            if snap.active_room_id.is_some() {
+                Some("Leave Room")
+            } else {
+                Some("Disconnect")
+            }
+        }
+    }
+}
+
+struct SessionHeaderCtx<'a> {
+    snap: &'a MpUiSnapshot,
+    state: &'a mut PluginUiState,
+}
+
+unsafe extern "C" fn draw_session_header_cb(
+    ui: *mut c_void,
+    api: *const UiApi,
+    user_data: *mut c_void,
+) {
+    if ui.is_null() || api.is_null() || user_data.is_null() {
+        return;
+    }
+    let api = &*api;
+    let ctx = &mut *(user_data as *mut SessionHeaderCtx<'_>);
+    let (banner_text, banner_rgb) = connection_banner(ctx.snap);
+    ui_colored_label(ui, api, banner_rgb, &banner_text);
+    if let Some(label) = active_disconnect_button_label(ctx.snap) {
+        if ui_button(ui, api, label) {
+            crate::send_command(MpCommand::Disconnect);
+            ctx.state.last_error = None;
+        }
+    }
+}
+
 fn ping_rgb(ping_ms: f32) -> (u8, u8, u8) {
     if ping_ms < 60.0 {
         (95, 220, 120)
@@ -525,6 +564,7 @@ struct RoomCardCtx<'a> {
     room: &'a RoomSummary,
     ping_ms: Option<f32>,
     active_room_id: Option<u16>,
+    mode: NetMode,
     player_name: &'a str,
     join_password: &'a str,
 }
@@ -617,6 +657,14 @@ unsafe extern "C" fn draw_room_card_cb(ui: *mut c_void, api: *const UiApi, user_
     let already_in = ctx.active_room_id == Some(room.room_id);
     if already_in {
         ui_colored_label(ui, api, (95, 220, 120), "Connected");
+        let leave_lbl = if ctx.mode == NetMode::Host {
+            format!("Stop Hosting##room_leave_{}", room.room_id)
+        } else {
+            format!("Leave Room##room_leave_{}", room.room_id)
+        };
+        if ui_button(ui, api, &leave_lbl) {
+            crate::send_command(MpCommand::Disconnect);
+        }
     } else if room.status != RoomStatus::Full {
         let btn_lbl = format!("Join##room_{}", room.room_id);
         if ui_button(ui, api, &btn_lbl) {
@@ -641,6 +689,7 @@ struct RoomColumnsCtx<'a> {
     rooms: &'a [&'a RoomSummary],
     ping_ms: Option<f32>,
     active_room_id: Option<u16>,
+    mode: NetMode,
     player_name: String,
     join_password: String,
 }
@@ -664,6 +713,7 @@ unsafe extern "C" fn draw_room_columns_cb(
             room,
             ping_ms: ctx.ping_ms,
             active_room_id: ctx.active_room_id,
+            mode: ctx.mode,
             player_name: &ctx.player_name,
             join_password: &ctx.join_password,
         };
@@ -758,6 +808,17 @@ unsafe fn draw_connect_subtab(
     // (auto-polls GET /v1/rooms + UDP ping every 3.5s while visible, 0 B/s when closed).
     mark_browser_visible();
 
+    // 0. Always-visible connection banner + Leave Room / Stop Hosting / Disconnect button (#385).
+    {
+        let mut hdr_ctx = SessionHeaderCtx { snap, state };
+        (api.horizontal_begin)(
+            ui,
+            draw_session_header_cb,
+            (&mut hdr_ctx as *mut SessionHeaderCtx<'_>) as *mut c_void,
+        );
+    }
+    (api.separator)(ui);
+
     // 1. Host a Room (Relay)
     let create_title = to_cstring("Host a Room (Relay)");
     {
@@ -825,6 +886,7 @@ unsafe fn draw_connect_subtab(
             rooms: &filtered_rooms,
             ping_ms: snap.browser_ping_ms,
             active_room_id: snap.active_room_id,
+            mode: snap.mode,
             player_name: state.player_name.as_str().to_string(),
             join_password: state.join_password.as_str().to_string(),
         };

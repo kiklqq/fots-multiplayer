@@ -172,6 +172,10 @@ pub struct HeartbeatReq {
     pub relay_token: String,
     pub host_epoch: u32,
     pub loading_scenes: bool,
+    #[serde(default)]
+    pub is_playing: bool,
+    #[serde(default)]
+    pub scene_handle: i32,
     pub name: String,
     pub preset: String,
 }

@@ -157,6 +157,7 @@ pub struct MultiplayerController {
 
     pub(crate) local_scene_handle: i32,
     pub(crate) in_playable_world: bool,
+    pub(crate) session_entered_playable_world: bool,
     pub(crate) chat_rp_seq: u64,
     pub(crate) local_appearance: CharacterAppearance,
     pub(crate) local_nickname_char_ptr: usize,
@@ -168,7 +169,10 @@ pub struct MultiplayerController {
     pub(crate) pending_host_handshakes: VecDeque<PeerInfo>,
     pub(crate) pending_world_load_path: Option<PathBuf>,
     pub(crate) pending_host_worn_snapshot: Option<PendingHostWornSnapshot>,
+    pub(crate) awaiting_host_snapshot_load: bool,
     pub(crate) awaiting_snapshot_load_finish: bool,
+    pub(crate) snapshot_load_started_in_world: bool,
+    pub(crate) snapshot_load_pre_local_char_ptr: usize,
     pub(crate) saw_loading_scenes_true: bool,
     pub(crate) snapshot_scene_loaded_seen: bool,
     pub(crate) snapshot_load_wait_ticks: u32,
@@ -247,6 +251,7 @@ impl MultiplayerController {
             local_preset_applied_in_world: false,
             local_scene_handle: 0,
             in_playable_world: false,
+            session_entered_playable_world: false,
             chat_rp_seq: 1,
             local_appearance,
             local_nickname_char_ptr: 0,
@@ -256,7 +261,10 @@ impl MultiplayerController {
             pending_host_handshakes: VecDeque::new(),
             pending_world_load_path: None,
             pending_host_worn_snapshot: None,
+            awaiting_host_snapshot_load: false,
             awaiting_snapshot_load_finish: false,
+            snapshot_load_started_in_world: false,
+            snapshot_load_pre_local_char_ptr: 0,
             saw_loading_scenes_true: false,
             snapshot_scene_loaded_seen: false,
             snapshot_load_wait_ticks: 0,
@@ -426,6 +434,37 @@ impl MultiplayerController {
             || self.pending_world_load_path.is_some()
     }
 
+    /// Returns `true` while a Client is still waiting to receive and finish loading the Host's
+    /// world snapshot (so old-scene `SceneReady`, transforms, vitals, hooks, and avatar binds
+    /// never fire prematurely when joining from an already-loaded playable scene, `#385`).
+    #[inline]
+    pub(crate) fn is_client_awaiting_snapshot(&self) -> bool {
+        self.mode == NetMode::Client
+            && (self.awaiting_host_snapshot_load
+                || self.awaiting_snapshot_load_finish
+                || self.pending_world_load_path.is_some())
+    }
+
+    /// Auto-disconnect when a previously in-world Multiplayer session settles back in Main Menu
+    /// (`!is_playing && !loading_scenes`, `#385`), leaving Main Menu joins and mid-load scene
+    /// transitions untouched.
+    pub(crate) fn maybe_auto_disconnect_on_main_menu(
+        &mut self,
+        is_playing: bool,
+        loading_scenes: bool,
+    ) -> bool {
+        if self.mode != NetMode::Offline
+            && self.session_entered_playable_world
+            && !is_playing
+            && !loading_scenes
+            && !self.is_client_awaiting_snapshot()
+        {
+            self.disconnect_internal("returned to Main Menu", false);
+            return true;
+        }
+        false
+    }
+
     /// Install toggleable gameplay hooks once `GameAssembly.dll` (`Il2CppApi`) is ready.
     pub fn init_hooks(&mut self) -> Result<(), String> {
         if self.hooks.is_some() {
@@ -493,10 +532,14 @@ impl MultiplayerController {
         self.pending_host_handshakes.clear();
         self.pending_world_load_path = None;
         self.pending_host_worn_snapshot = None;
+        self.awaiting_host_snapshot_load = false;
         self.awaiting_snapshot_load_finish = false;
+        self.snapshot_load_started_in_world = false;
+        self.snapshot_load_pre_local_char_ptr = 0;
         self.saw_loading_scenes_true = false;
         self.snapshot_scene_loaded_seen = false;
         self.snapshot_load_wait_ticks = 0;
+        self.session_entered_playable_world = false;
         self.snapshot_status.clear();
         self.snapshot_progress = None;
         self.peers.clear();
@@ -570,6 +613,12 @@ impl MultiplayerController {
         self.local_scene_handle = scene_handle;
         if Il2CppApi::get().is_none() {
             self.in_playable_world = scene_handle != 0;
+            if self.in_playable_world
+                && self.mode != NetMode::Offline
+                && !self.is_client_awaiting_snapshot()
+            {
+                self.session_entered_playable_world = true;
+            }
         }
         self.prev_local_pos = None;
         self.presets_enumerated_in_world = false;
@@ -603,7 +652,10 @@ impl MultiplayerController {
                 self.scene_bridge.refresh_scene_objects();
             }
         }
-        if !self.awaiting_snapshot_load_finish {
+        if Il2CppApi::get().is_none() && scene_handle == 0 {
+            let _ = self.maybe_auto_disconnect_on_main_menu(false, false);
+        }
+        if !self.is_client_awaiting_snapshot() {
             if let Some(rt) = &self.runtime {
                 let _ = rt.send(GameToNet::NotifySceneLoaded { scene_handle });
             }

@@ -1,6 +1,7 @@
 use super::ui::{
-    draw_multiplayer_tab_inner, format_chat_entry, parse_chat_action, PluginUiState,
-    CHAT_ACTION_RGB, SUBTAB_CHARACTER, SUBTAB_CHAT, SUBTAB_CONNECT, SUBTAB_PLAYERS,
+    active_disconnect_button_label, draw_multiplayer_tab_inner, format_chat_entry,
+    parse_chat_action, PluginUiState, CHAT_ACTION_RGB, SUBTAB_CHARACTER, SUBTAB_CHAT,
+    SUBTAB_CONNECT, SUBTAB_PLAYERS,
 };
 use super::*;
 use crate::game_sync::GameplayHooks;
@@ -109,10 +110,10 @@ fn gameplay_hooks_install_toggle_and_remove_via_host_api() {
 
     let mut hooks = unsafe { GameplayHooks::install_via_host(api) }
         .expect("install_via_host should succeed with mock HookApi");
-    assert_eq!(hooks.len(), 49);
+    assert_eq!(hooks.len(), 50);
     assert!(hooks.is_enabled());
-    assert_eq!(MOCK_CREATED.load(Ordering::Acquire), 49);
-    assert_eq!(MOCK_ENABLED.load(Ordering::Acquire), 49);
+    assert_eq!(MOCK_CREATED.load(Ordering::Acquire), 50);
+    assert_eq!(MOCK_ENABLED.load(Ordering::Acquire), 50);
 
     let recorded = mock_rvas()
         .lock()
@@ -217,6 +218,10 @@ fn gameplay_hooks_install_toggle_and_remove_via_host_api() {
     );
     assert!(recorded.contains(&0x7BCC20), "Door::Engage missing");
     assert!(
+        recorded.contains(&0x724D40),
+        "Character::CalculateListOfOperations missing"
+    );
+    assert!(
         !recorded.contains(&0x6D4760),
         "Actor::get_Name must NOT be hooked"
     );
@@ -227,14 +232,14 @@ fn gameplay_hooks_install_toggle_and_remove_via_host_api() {
 
     hooks.set_enabled(false).expect("disable via host");
     assert!(!hooks.is_enabled());
-    assert_eq!(MOCK_DISABLED.load(Ordering::Acquire), 49);
+    assert_eq!(MOCK_DISABLED.load(Ordering::Acquire), 50);
 
     hooks.set_enabled(true).expect("re-enable via host");
     assert!(hooks.is_enabled());
-    assert_eq!(MOCK_ENABLED.load(Ordering::Acquire), 98);
+    assert_eq!(MOCK_ENABLED.load(Ordering::Acquire), 100);
 
     drop(hooks);
-    assert_eq!(MOCK_REMOVED.load(Ordering::Acquire), 49);
+    assert_eq!(MOCK_REMOVED.load(Ordering::Acquire), 50);
 }
 
 #[derive(Default)]
@@ -895,4 +900,76 @@ fn log_to_host_tagged_forwards_custom_tag_and_utf8_message() {
         entries.contains(&(LOG_ERROR, "mp-sync".to_string(), "test error".to_string())),
         "expected mp-sync error entry in {entries:?}"
     );
+}
+
+#[test]
+fn connect_header_and_active_room_card_always_expose_disconnect_action() {
+    use crate::discovery::{RoomStatus, RoomSummary};
+
+    let mut snap = MpUiSnapshot::default();
+    assert_eq!(active_disconnect_button_label(&snap), None);
+
+    // Relay Client connecting/connected exposes "Leave Room" both in header and on active room card.
+    snap.mode = NetMode::Client;
+    snap.active_room_id = Some(42);
+    snap.browser_rooms = vec![RoomSummary {
+        room_id: 42,
+        name: "Active Relay Room".to_string(),
+        status: RoomStatus::Open,
+        has_password: false,
+        protocol_version: crate::protocol::PROTOCOL_VERSION,
+        player_count: 2,
+        max_players: 4,
+        players: vec![],
+        host_peer_id: 1,
+        host_epoch: 1,
+        relay_udp_host: "144.31.7.86".to_string(),
+        relay_udp_port: 53916,
+    }];
+    assert_eq!(active_disconnect_button_label(&snap), Some("Leave Room"));
+
+    let mut state = PluginUiState::default();
+    let mut rec_client = MockUiRecorder::default();
+    unsafe {
+        draw_multiplayer_tab_inner(
+            (&mut rec_client as *mut MockUiRecorder) as *mut c_void,
+            &MOCK_UI_API,
+            &snap,
+            &mut state,
+        );
+    }
+    assert!(
+        rec_client.buttons.iter().any(|b| b == "Leave Room"),
+        "Connect header must show Leave Room for Relay Client"
+    );
+    assert!(
+        rec_client
+            .buttons
+            .iter()
+            .any(|b| b == "Leave Room##room_leave_42"),
+        "Active room card must show Leave Room button alongside Connected label"
+    );
+
+    // Direct IP Client (no active_room_id) exposes "Disconnect" in header.
+    snap.active_room_id = None;
+    assert_eq!(active_disconnect_button_label(&snap), Some("Disconnect"));
+
+    // Host exposes "Stop Hosting" in header and on active room card.
+    snap.mode = NetMode::Host;
+    snap.active_room_id = Some(42);
+    assert_eq!(active_disconnect_button_label(&snap), Some("Stop Hosting"));
+    let mut rec_host = MockUiRecorder::default();
+    unsafe {
+        draw_multiplayer_tab_inner(
+            (&mut rec_host as *mut MockUiRecorder) as *mut c_void,
+            &MOCK_UI_API,
+            &snap,
+            &mut state,
+        );
+    }
+    assert!(rec_host.buttons.iter().any(|b| b == "Stop Hosting"));
+    assert!(rec_host
+        .buttons
+        .iter()
+        .any(|b| b == "Stop Hosting##room_leave_42"));
 }

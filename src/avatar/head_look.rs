@@ -98,9 +98,11 @@ pub const RVA_ANIMATOR_GET_UPDATE_MODE: usize = 0x2ADAB30;
 pub const RVA_ANIMATOR_SET_UPDATE_MODE: usize = 0x2ADAF40;
 pub const ANIMATOR_UPDATE_MODE_NORMAL: i32 = 0;
 
-/// Verified `Proto.Character.IKComponents` (`IK[]`) and `Proto.PostureCorrecter.active` (`bool`)
-/// offsets (`#376`), plus `RootMotion.FinalIK.IKExecutionOrder` metadata.
+/// Verified `Proto.Character.IKComponents` (`IK[]`) and `Proto.PostureCorrecter`
+/// (`puppetMaster +0x18`, `active +0x20`) offsets (`#376` / `#392`), plus
+/// `RootMotion.FinalIK.IKExecutionOrder` metadata.
 pub const OFFSET_CHARACTER_IK_COMPONENTS: usize = 0x9A8;
+pub const OFFSET_POSTURE_CORRECTER_PUPPET_MASTER: usize = 0x18;
 pub const OFFSET_POSTURE_CORRECTER_ACTIVE: usize = 0x20;
 pub const TYPE_IK_EXECUTION_ORDER: TypeMeta = TypeMeta {
     assembly: "Assembly-CSharp.dll",
@@ -548,8 +550,11 @@ pub(crate) unsafe fn disable_competing_clone_ik_and_posture(
         return;
     }
 
-    // 1. Disable `PostureCorrecter (+0x848)` without destroying it so `is_unity_object_alive` and
-    //    `UpdateAnimator -> SetReadyToApply(true)` stay NRE-free while `LateUpdate` early-returns.
+    // 1. Configure `PostureCorrecter (+0x848)` for flicker-free footwear/restraint posture under
+    //    `AnimatorUpdateMode::Normal (0)` (`#390` / `#392`): clear `puppetMaster (+0x18) = null`
+    //    so `HavePuppetMaster()` is ALWAYS `false` (running `Apply` deterministically once per
+    //    render frame in `LateUpdate`, never via 50 Hz `PuppetMaster` FixedUpdate), and keep
+    //    `active (+0x20) = 1` + `enabled = true` while standing (`control_mode == 0`).
     let local_posture: *mut Il2CppObject = if is_unity_object_alive(local_char) {
         read_field(
             local_char,
@@ -565,8 +570,13 @@ pub(crate) unsafe fn disable_competing_clone_ik_and_posture(
     if is_unity_object_alive(clone_posture)
         && (local_posture.is_null() || clone_posture != local_posture)
     {
-        write_value_field::<u8>(clone_posture, OFFSET_POSTURE_CORRECTER_ACTIVE, 0);
-        let _ = Behaviour::set_enabled(clone_posture, false);
+        let _ = write_ref_field(
+            clone_posture,
+            OFFSET_POSTURE_CORRECTER_PUPPET_MASTER,
+            core::ptr::null_mut(),
+        );
+        write_value_field::<u8>(clone_posture, OFFSET_POSTURE_CORRECTER_ACTIVE, 1);
+        let _ = Behaviour::set_enabled(clone_posture, true);
     }
 
     // 2. Disable every `IK` in `clone_char.IKComponents (+0x9A8)` not aliased with `local_char`.
@@ -832,6 +842,7 @@ mod tests {
         assert_eq!(RVA_ANIMATOR_SET_UPDATE_MODE, 0x2ADAF40);
         assert_eq!(ANIMATOR_UPDATE_MODE_NORMAL, 0);
         assert_eq!(OFFSET_CHARACTER_IK_COMPONENTS, 0x9A8);
+        assert_eq!(OFFSET_POSTURE_CORRECTER_PUPPET_MASTER, 0x18);
         assert_eq!(OFFSET_POSTURE_CORRECTER_ACTIVE, 0x20);
         assert_eq!(TYPE_IK_EXECUTION_ORDER.typedef_index, 7711);
         assert_eq!(

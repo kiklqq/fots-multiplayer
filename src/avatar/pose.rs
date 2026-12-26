@@ -12,7 +12,7 @@ use crate::avatar::clone_traits::reset_cloned_model_traits_to_rested;
 use crate::avatar::expressions::{RemoteExpressionPlayer, RVA_ANIMATOR_SET_LAYER_WEIGHT};
 use crate::avatar::head_look::{
     deactivate_clone_head_look, drive_clone_head_look, ensure_clone_animator_normal_update_mode,
-    set_clone_animator_normal_update_mode, RemoteHeadLookState,
+    set_clone_animator_normal_update_mode, RemoteHeadLookState, OFFSET_POSTURE_CORRECTER_ACTIVE,
 };
 use crate::avatar::puppet::{
     call_puppet_master_teleport, deactivate_unsafe_puppet_master_go,
@@ -847,7 +847,32 @@ pub(crate) unsafe fn drive_dummy_pose(
         force_teleport || dist_sq > (PUPPET_TELEPORT_SNAP_DIST_M * PUPPET_TELEPORT_SNAP_DIST_M);
     let mode_changed = *last_control_mode != Some(pose.control_mode);
     if mode_changed {
-        set_clone_capsule_enabled(clone_char, local_char, pose.control_mode == 0);
+        let standing = pose.control_mode == 0;
+        set_clone_capsule_enabled(clone_char, local_char, standing);
+        // Toggle `PostureCorrecter (+0x848)` by control_mode (`#392`): enabled for standing
+        // footwear/restraint posture, disabled during 17-bone ragdoll playback (`control_mode != 0`).
+        let local_posture: *mut Il2CppObject = if is_unity_object_alive(local_char) {
+            read_field(
+                local_char,
+                offsets::proto::character::instance::POSTURE_CORRECTER,
+            )
+        } else {
+            core::ptr::null_mut()
+        };
+        let clone_posture: *mut Il2CppObject = read_field(
+            clone_char,
+            offsets::proto::character::instance::POSTURE_CORRECTER,
+        );
+        if is_unity_object_alive(clone_posture)
+            && (local_posture.is_null() || clone_posture != local_posture)
+        {
+            write_value_field::<u8>(
+                clone_posture,
+                OFFSET_POSTURE_CORRECTER_ACTIVE,
+                u8::from(standing),
+            );
+            let _ = Behaviour::set_enabled(clone_posture, standing);
+        }
     }
 
     let ragdoll = read_character_ragdoll(clone_char);

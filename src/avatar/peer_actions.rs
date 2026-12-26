@@ -11,6 +11,8 @@
 
 use crate::avatar::clone_guards::OFFSET_LIST_SIZE;
 use crate::avatar::clone_traits::allocate_empty_string_array;
+use crate::avatar::equip_submenu::init_equip_submenu_pool;
+pub use crate::avatar::equip_submenu::MP_CMD_EQUIP_HELD_OPT;
 use crate::avatar::hair::clone_unity_object;
 use crate::avatar::puppet::{
     read_character_puppet_master, read_character_ragdoll, OFFSET_PUPPET_MASTER_MODE,
@@ -342,7 +344,7 @@ unsafe fn allocate_empty_array(meta: TypeMeta) -> Option<*mut Il2CppObject> {
     (!arr.is_null()).then_some(arr)
 }
 
-unsafe fn configure_cloned_operation_template(
+pub(crate) unsafe fn configure_cloned_operation_template(
     tmpl: *mut Il2CppObject,
     label: &str,
     command: &str,
@@ -451,7 +453,18 @@ const CUSTOM_PEER_OP_SPECS: [(&str, &str, i32); 7] = [
     (LABEL_MP_PUSH, CMD_MP_PUSH, PRIORITY_MP_PUSH),
 ];
 
-/// Register all custom peer commands (`mp_equip_held`, `mp_help_up`, `mp_open_inv`, `mp_push`) in
+const CUSTOM_PEER_CACHED_COMMANDS: [&str; 8] = [
+    CMD_MP_EQUIP_HELD,
+    MP_CMD_EQUIP_HELD_OPT,
+    CMD_MP_CARRY_PUTDOWN,
+    CMD_MP_HELP_UP,
+    CMD_MP_OPEN_INV,
+    CMD_MP_CARRY_SHOULDER,
+    CMD_MP_CARRY_FRONT,
+    CMD_MP_PUSH,
+];
+
+/// Register all custom peer commands (including `mp_equip_held_opt` for native submenu children) in
 /// `clone_char.cachedCommands (+0x3A0)` (`List<string>`) so `Operable::FindWhoHandles` (`0x8795C0`)
 /// -> `Item::Handles` (`0x7E8030`) returns `true` before `Operation::CanOperate` dispatches to
 /// `Character::CanExecuteOperation` (`0x725490`).
@@ -486,11 +499,11 @@ unsafe fn ensure_custom_commands_cached(
         return 0;
     }
 
-    let mut present = [false; CUSTOM_PEER_OP_SPECS.len()];
+    let mut present = [false; CUSTOM_PEER_CACHED_COMMANDS.len()];
     if let Some(list) = Il2CppList::<*mut RawIl2CppString>::from_raw(cmds_list) {
         for &raw in list.as_slice() {
             if let Some(s) = read_il2cpp_string(raw) {
-                for (i, &(_, cmd, _)) in CUSTOM_PEER_OP_SPECS.iter().enumerate() {
+                for (i, &cmd) in CUSTOM_PEER_CACHED_COMMANDS.iter().enumerate() {
                     if s.eq_ignore_ascii_case(cmd) {
                         present[i] = true;
                     }
@@ -500,7 +513,7 @@ unsafe fn ensure_custom_commands_cached(
     }
 
     let mut added = 0usize;
-    for (i, &(_, cmd, _)) in CUSTOM_PEER_OP_SPECS.iter().enumerate() {
+    for (i, &cmd) in CUSTOM_PEER_CACHED_COMMANDS.iter().enumerate() {
         if present[i] {
             continue;
         }
@@ -596,6 +609,7 @@ pub(crate) unsafe fn inject_custom_peer_operations(
     }
 
     let mut to_add: Vec<*mut Il2CppObject> = Vec::with_capacity(CUSTOM_PEER_OP_SPECS.len());
+    let mut equip_root_tmpl: *mut Il2CppObject = core::ptr::null_mut();
     for (i, &(label, cmd, priority)) in CUSTOM_PEER_OP_SPECS.iter().enumerate() {
         if present[i] {
             continue;
@@ -608,6 +622,9 @@ pub(crate) unsafe fn inject_custom_peer_operations(
                         format!("configure {label} template failed: {err}"),
                     );
                 } else {
+                    if cmd == CMD_MP_EQUIP_HELD {
+                        equip_root_tmpl = tmpl;
+                    }
                     to_add.push(tmpl);
                 }
             }
@@ -615,6 +632,9 @@ pub(crate) unsafe fn inject_custom_peer_operations(
                 log_warn_host("mp-avatar", format!("clone {label} template failed: {err}"));
             }
         }
+    }
+    if !equip_root_tmpl.is_null() {
+        let _ = init_equip_submenu_pool(clone_char, equip_root_tmpl, prototype);
     }
 
     if to_add.is_empty() {
