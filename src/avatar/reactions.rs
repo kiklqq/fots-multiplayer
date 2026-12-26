@@ -306,14 +306,29 @@ impl PendingVocalQueue {
     }
 }
 
-/// Format a remote peer's floating subtitle text (`"[PeerName] text"` or raw `text`).
+/// Format a remote peer's floating subtitle text (`"[Speaker] text"` or raw `text` when
+/// `speaker_name` is empty).
 pub fn format_remote_subtitle_text(speaker_name: &str, text: &str) -> String {
+    format_remote_subtitle_for_peer(speaker_name, None, text)
+}
+
+/// Format an overhead floating bubble above a peer's head (`#352`): omits `[speaker_name] `
+/// whenever `speaker_name` is empty OR matches `peer_display_name` (case-insensitive), keeping
+/// `[Speaker] ` ONLY when the speaker differs from the peer's own display name.
+pub fn format_remote_subtitle_for_peer(
+    speaker_name: &str,
+    peer_display_name: Option<&str>,
+    text: &str,
+) -> String {
     let trimmed_text = text.trim();
     if trimmed_text.is_empty() {
         return String::new();
     }
     let trimmed_name = speaker_name.trim();
-    if trimmed_name.is_empty() {
+    let matches_peer = peer_display_name
+        .map(str::trim)
+        .is_some_and(|p| !p.is_empty() && p.eq_ignore_ascii_case(trimmed_name));
+    if trimmed_name.is_empty() || matches_peer {
         trimmed_text.to_string()
     } else {
         format!("[{trimmed_name}] {trimmed_text}")

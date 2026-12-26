@@ -21,10 +21,10 @@ use crate::avatar::clone_guards::{
     clear_item_persistence_flags, neutralize_nested_contents_recursive, write_ref_or_raw,
 };
 use crate::avatar::clone_traits::strip_cloned_non_hair_items;
-use crate::avatar::hair::suppress_hidden_item_operables;
+use crate::avatar::hair::{is_hair_or_face_attachment_name, suppress_hidden_item_operables};
 use crate::avatar::head_look::configure_cloned_head_look;
 use crate::avatar::peer_actions::inject_custom_peer_operations;
-use crate::avatar::pose::CLICKABLE_CHEST_Y_STANDING;
+use crate::avatar::pose::{assert_clone_animated_base_layers, CLICKABLE_CHEST_Y_STANDING};
 use crate::avatar::puppet::{
     configure_cloned_puppet_master, deactivate_carrier_handles_and_debug_gos,
     read_character_puppet_master, read_character_ragdoll,
@@ -46,12 +46,13 @@ use fots_modloader_il2cpp::{
 };
 use fots_modloader_sdk::generated::{offsets, rvas, types};
 use fots_modloader_sdk::il2cpp::{
-    invoke_dynamic_instance, read_field, write_value_field, CachedMethod, CachedRvaMethod,
-    Il2CppClassRef, Il2CppDict,
+    invoke_dynamic_instance, read_field, read_string_field, write_value_field, CachedMethod,
+    CachedRvaMethod, Il2CppClassRef, Il2CppDict, Il2CppList,
 };
 use fots_modloader_sdk::il2cpp_args;
 use fots_modloader_sdk::unity::{
-    is_unity_object_alive, Behaviour, Component, GameObject, ProtoCharacter, Transform,
+    is_unity_object_alive, read_unity_object_name, Behaviour, Component, GameObject,
+    ProtoCharacter, Transform,
 };
 use std::collections::HashSet;
 
@@ -61,6 +62,7 @@ pub const RVA_BRAIN_SET_UPDATE_MODE: usize = 0xBFBC30;
 pub const RVA_BEHAVIOR_DISABLE_BEHAVIOR: usize = 0xC348B0;
 pub const RVA_CHARACTER_SET_DEFAULT_AOC: usize = 0x759040;
 pub const RVA_CHARACTER_CACHE_ANIMATED_HIP: usize = 0x723990;
+pub const RVA_CHARACTER_RECALCULATE_CACHED_SPEED_MULTIPLIERS: usize = 0x748D80;
 pub const RVA_BLEND_SHAPES_REBUILD: usize = 0x717D30;
 pub const RVA_GAME_OBJECT_GET_COMPONENTS_INTERNAL: usize = 0x2B21470;
 pub const RVA_TRANSFORM_SET_PARENT: usize = 0x2B34280;
@@ -148,6 +150,60 @@ static METHOD_GAME_OBJECT_GET_TRANSFORM: CachedMethod = CachedMethod::new(
     0,
     "UnityEngine.GameObject::get_transform",
 );
+static METHOD_CHARACTER_RECALCULATE_CACHED_SPEED_MULTIPLIERS: CachedRvaMethod =
+    CachedRvaMethod::new(
+        types::proto::CHARACTER,
+        b"RecalculateCachedSpeedMultipliers\0",
+        0,
+        RVA_CHARACTER_RECALCULATE_CACHED_SPEED_MULTIPLIERS,
+        "Proto.Character::RecalculateCachedSpeedMultipliers",
+    );
+
+/// Verified `Proto.Character` cached speed-multiplier arrays dereferenced by `UpdateAnimator`
+/// (`0x7631B0`, `#367`) before the first `Animator::SetFloat`/`SetBool` call.
+pub const OFFSET_CHARACTER_CACHED_STANDING_SPEED_MULTIPLIERS: usize = 0x5A8;
+pub const OFFSET_CHARACTER_CACHED_CROUCH_SPEED_MULTIPLIERS: usize = 0x5B0;
+pub const OFFSET_CHARACTER_CACHED_PRONE_SPEED_MULTIPLIERS: usize = 0x5B8;
+
+/// Verified `Proto.Character` base & ragdoll animator layer index offsets (`0xDB4`, `0xDB8`).
+pub const OFFSET_CHARACTER_BASE_ANIMATOR_LAYER_INDEX: usize = 0xDB4;
+pub const OFFSET_CHARACTER_RAGDOLL_ANIMATOR_LAYER_INDEX: usize = 0xDB8;
+
+/// Ensure `clone_char`'s `cached{Standing,Crouch,Prone}SpeedMultipliers` (`+0x5A8..+0x5B8`) are
+/// populated by calling `Proto.Character::RecalculateCachedSpeedMultipliers()` (`0x748D80`, 0 args)
+/// whenever `force == true` or any cached array pointer is null (`#367`/`#368`).
+///
+/// # Safety
+/// Must be called on the Unity main thread with a live `Proto.Character`.
+pub(crate) unsafe fn ensure_cloned_speed_multipliers(
+    clone_char: *mut Il2CppObject,
+    force: bool,
+) -> bool {
+    if !is_unity_object_alive(clone_char) {
+        return false;
+    }
+    let needs_recalc = force
+        || read_field::<usize>(
+            clone_char,
+            OFFSET_CHARACTER_CACHED_STANDING_SPEED_MULTIPLIERS,
+        ) == 0
+        || read_field::<usize>(clone_char, OFFSET_CHARACTER_CACHED_CROUCH_SPEED_MULTIPLIERS) == 0
+        || read_field::<usize>(clone_char, OFFSET_CHARACTER_CACHED_PRONE_SPEED_MULTIPLIERS) == 0;
+    if !needs_recalc {
+        return true;
+    }
+    if let Err(err) = METHOD_CHARACTER_RECALCULATE_CACHED_SPEED_MULTIPLIERS.call0(clone_char) {
+        log_warn_host(
+            "mp-avatar",
+            format!(
+                "Character::RecalculateCachedSpeedMultipliers failed on clone=0x{:X}: {err}",
+                clone_char as usize
+            ),
+        );
+        return false;
+    }
+    true
+}
 
 /// Read `UnityEngine.GameObject::get_transform()` safely (never passing a `GameObject` to
 /// `Component::transform`).
@@ -671,14 +727,17 @@ pub(crate) unsafe fn configure_cloned_dummy(
         "Character::SetDefaultAOC",
     );
 
-    // Copy private animator layer indices from `localChar` and cache animated hip so
-    // `UpdateAnimator` works cleanly even with `clone_char` MonoBehaviour disabled.
+    // Copy private animator layer indices from `localChar`, populate cached speed-multiplier
+    // arrays (`#367`/`#368`), assert base=1.0 / ragdoll=0.0 layer weights after `SetDefaultAOC()`,
+    // and cache animated hip so `UpdateAnimator` never throws NRE or stalls in idle.
     if is_unity_object_alive(local_char) {
         for &layer_off in &CHARACTER_ANIMATOR_LAYER_OFFSETS {
             let idx: i32 = read_field(local_char, layer_off);
             write_value_field::<i32>(clone_char, layer_off, idx);
         }
     }
+    let _ = ensure_cloned_speed_multipliers(clone_char, true);
+    assert_clone_animated_base_layers(clone_char, local_anim);
     let clone_ragdoll = read_character_ragdoll(clone_char);
     let clone_pm = read_character_puppet_master(clone_char);
     write_value_field::<u8>(
@@ -848,6 +907,85 @@ pub(crate) unsafe fn configure_cloned_dummy(
     );
 
     Ok(())
+}
+
+/// Returns `true` if a cloned `Proto.Item` name or prefab name identifies a phantom built-in
+/// `"Leash handle"` companion item that should be suppressed & deactivated (`#341`).
+#[inline]
+pub fn is_stray_leash_handle_name(obj_name: &str, prefab_name: &str) -> bool {
+    let n = obj_name.to_ascii_lowercase();
+    let p = prefab_name.to_ascii_lowercase();
+    n.contains("leash handle")
+        || n.contains("leash_handle")
+        || p.contains("leash handle")
+        || p.contains("leash_handle")
+}
+
+/// Suppress and deactivate stray companion `Proto.Item`s cloned inside `clone_root_go` (most
+/// notably the built-in hidden `"Leash handle [param:leashhandleleft]"` sibling item that
+/// otherwise floats in mid-air at `clone_root_go`'s spawn point when `clone_char` walks away,
+/// `#341`). Never touches `clone_char`, `local_char`, or legitimate worn/hair items in
+/// `clone_char.contents`.
+///
+/// # Safety
+/// Must be called on the Unity main thread with live `clone_root_go` and `clone_char`.
+pub(crate) unsafe fn suppress_stray_root_items(
+    clone_root_go: *mut Il2CppObject,
+    clone_char: *mut Il2CppObject,
+    local_char: *mut Il2CppObject,
+) -> usize {
+    if !is_unity_object_alive(clone_root_go) || !is_unity_object_alive(clone_char) {
+        return 0;
+    }
+    let clone_char_go = Component::game_object(clone_char).unwrap_or(core::ptr::null_mut());
+    let local_char_go = Component::game_object(local_char).unwrap_or(core::ptr::null_mut());
+
+    let mut clone_contents: HashSet<usize> = HashSet::new();
+    let contents_ptr: *mut Il2CppObject =
+        read_field(clone_char, offsets::proto::item::instance::CONTENTS);
+    if let Some(list) = Il2CppList::<*mut Il2CppObject>::from_raw(contents_ptr) {
+        for &it in list.as_slice() {
+            if !it.is_null() {
+                clone_contents.insert(it as usize);
+            }
+        }
+    }
+
+    let mut suppressed = 0usize;
+    for item in GameObject::get_components_in_children(clone_root_go, types::proto::ITEM, true) {
+        if !is_unity_object_alive(item) || item == clone_char || item == local_char {
+            continue;
+        }
+        let Some(item_go) = Component::game_object(item) else {
+            continue;
+        };
+        if item_go == clone_root_go || item_go == clone_char_go || item_go == local_char_go {
+            continue;
+        }
+        let obj_name = read_unity_object_name(item).unwrap_or_default();
+        let prefab_name =
+            read_string_field(item, offsets::proto::persistent::instance::PREFAB_NAME)
+                .unwrap_or_default();
+        let displayed: u8 = read_field(item, offsets::proto::item::instance::DISPLAYED_ON_SCREEN);
+        let in_contents = clone_contents.contains(&(item as usize));
+
+        let is_stray = is_stray_leash_handle_name(&obj_name, &prefab_name)
+            || (displayed == 0 && !in_contents && !is_hair_or_face_attachment_name(&obj_name));
+        if !is_stray {
+            continue;
+        }
+
+        write_value_field::<u8>(item, offsets::proto::operable::instance::AVAILABLE, 0);
+        write_value_field::<u8>(item, offsets::proto::persistent::instance::IS_PERSISTENT, 0);
+        for col in GameObject::get_components_in_children(item_go, TYPE_UNITY_COLLIDER_CLONE, true)
+        {
+            let mut off: u8 = 0;
+            let _ = METHOD_COLLIDER_SET_ENABLED_CLONE.call1(col, &mut off);
+        }
+        let _ = GameObject::set_active(item_go, false);
+        suppressed += 1;
+    }
+    suppressed
 }
 
 /// Destroy a cloned dummy's root `GameObject` cleanly via `UnityEngine.Object::Destroy`

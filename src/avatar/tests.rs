@@ -742,3 +742,22 @@ fn nickname_overrides_set_update_remove_clear_and_fast_path_counter() {
     assert_eq!(overrides.override_text_for(ptr_a), None);
     assert_eq!(overrides.override_text_for(ptr_b), None);
 }
+
+#[test]
+#[allow(clippy::assertions_on_constants)]
+fn verified_speed_multiplier_and_animator_layer_constants_match_re() {
+    assert_eq!(RVA_CHARACTER_RECALCULATE_CACHED_SPEED_MULTIPLIERS, 0x748D80);
+    assert_eq!(OFFSET_CHARACTER_CACHED_STANDING_SPEED_MULTIPLIERS, 0x5A8);
+    assert_eq!(OFFSET_CHARACTER_CACHED_CROUCH_SPEED_MULTIPLIERS, 0x5B0);
+    assert_eq!(OFFSET_CHARACTER_CACHED_PRONE_SPEED_MULTIPLIERS, 0x5B8);
+    assert_eq!(OFFSET_CHARACTER_BASE_ANIMATOR_LAYER_INDEX, 0xDB4);
+    assert_eq!(OFFSET_CHARACTER_RAGDOLL_ANIMATOR_LAYER_INDEX, 0xDB8);
+    assert_eq!(
+        CHARACTER_ANIMATOR_LAYER_OFFSETS[0],
+        OFFSET_CHARACTER_BASE_ANIMATOR_LAYER_INDEX
+    );
+    assert_eq!(
+        CHARACTER_ANIMATOR_LAYER_OFFSETS[1],
+        OFFSET_CHARACTER_RAGDOLL_ANIMATOR_LAYER_INDEX
+    );
+}

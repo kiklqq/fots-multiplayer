@@ -109,6 +109,8 @@ pub mod character_status {
     pub const BOUND_ARMS: u16 = 1 << 6;
     pub const BOUND_LEGS: u16 = 1 << 7;
     pub const UPRIGHT: u16 = 1 << 8;
+    pub const HOPPING: u16 = 1 << 9;
+    pub const SUBMISSIVE: u16 = 1 << 10;
 
     /// Default healthy, conscious, upright, unrestrained status mask.
     pub const RESTED_DEFAULT: u16 = CONSCIOUS | ALIVE | UPRIGHT;

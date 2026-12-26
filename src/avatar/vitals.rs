@@ -57,6 +57,12 @@ pub const RVA_CHARACTER_IS_BOUND_ARMS: usize = 0x7381F0;
 pub const RVA_CHARACTER_IS_BOUND_LEGS: usize = 0x738310;
 pub const RVA_CHARACTER_IS_CONSCIOUS: usize = 0x7384B0;
 pub const RVA_CHARACTER_IS_IN_PAIN: usize = 0x739120;
+pub const RVA_CHARACTER_IS_HOPPING: usize = 0x738DE0;
+pub const RVA_CHARACTER_SET_HOP: usize = 0x759590;
+pub const RVA_CHARACTER_IS_SUBMISSIVE: usize = 0x73A540;
+pub const RVA_CHARACTER_SET_SUB: usize = 0x75A690;
+pub const RVA_ITEM_UPDATE_BODY_OVERRIDE_REFERENCES: usize = 0x7F5590;
+pub const RVA_ITEM_UPDATE_BODY_OVERRIDE_LAYER_WEIGHT: usize = 0x7F5380;
 pub const RVA_CHARACTER_MODEL_SERIALIZE_SPLATS: usize = 0x77AA10;
 pub const RVA_CHARACTER_MODEL_DESERIALIZE_SPLATS: usize = 0x776950;
 pub const RVA_CHARACTER_MODEL_REMOVE_ALL_SPLATS: usize = 0x77A5B0;
@@ -140,6 +146,64 @@ static METHOD_IS_IN_PAIN: CachedRvaMethod = CachedRvaMethod::new(
     RVA_CHARACTER_IS_IN_PAIN,
     "Proto.Character::IsInPain",
 );
+static METHOD_IS_HOPPING: CachedRvaMethod = CachedRvaMethod::new(
+    types::proto::CHARACTER,
+    b"IsHopping\0",
+    0,
+    RVA_CHARACTER_IS_HOPPING,
+    "Proto.Character::IsHopping",
+);
+static METHOD_SET_HOP: CachedRvaMethod = CachedRvaMethod::new(
+    types::proto::CHARACTER,
+    b"SetHop\0",
+    1,
+    RVA_CHARACTER_SET_HOP,
+    "Proto.Character::SetHop",
+);
+static METHOD_IS_SUBMISSIVE: CachedRvaMethod = CachedRvaMethod::new(
+    types::proto::CHARACTER,
+    b"IsSubmissive\0",
+    0,
+    RVA_CHARACTER_IS_SUBMISSIVE,
+    "Proto.Character::IsSubmissive",
+);
+static METHOD_SET_SUB: CachedRvaMethod = CachedRvaMethod::new(
+    types::proto::CHARACTER,
+    b"SetSub\0",
+    1,
+    RVA_CHARACTER_SET_SUB,
+    "Proto.Character::SetSub",
+);
+static METHOD_UPDATE_BODY_OVERRIDE_REFERENCES: CachedRvaMethod = CachedRvaMethod::new(
+    types::proto::ITEM,
+    b"UpdateBodyOverrideReferences\0",
+    1,
+    RVA_ITEM_UPDATE_BODY_OVERRIDE_REFERENCES,
+    "Proto.Item::UpdateBodyOverrideReferences",
+);
+static METHOD_UPDATE_BODY_OVERRIDE_LAYER_WEIGHT: CachedRvaMethod = CachedRvaMethod::new(
+    types::proto::ITEM,
+    b"UpdateBodyOverrideLayerWeight\0",
+    2,
+    RVA_ITEM_UPDATE_BODY_OVERRIDE_LAYER_WEIGHT,
+    "Proto.Item::UpdateBodyOverrideLayerWeight",
+);
+
+/// Synchronously refresh `Proto.Character`'s body-override Animator layer references & weights
+/// (`duration = 0.0` skips DOTween and writes `Animator.SetLayerWeight` immediately, `#345`).
+///
+/// # Safety
+/// Must be called on the Unity main thread with a live `Proto.Character`.
+pub(crate) unsafe fn refresh_character_body_overrides(character: *mut Il2CppObject) {
+    if !is_unity_object_alive(character) {
+        return;
+    }
+    let mut phase: i32 = 1;
+    let _ = METHOD_UPDATE_BODY_OVERRIDE_REFERENCES.call1(character, &mut phase);
+    let mut stance: i32 = read_field(character, offsets::proto::character::instance::STANCE);
+    let mut duration: f32 = 0.0;
+    let _ = METHOD_UPDATE_BODY_OVERRIDE_LAYER_WEIGHT.call2(character, &mut stance, &mut duration);
+}
 static METHOD_SERIALIZE_SPLATS: CachedRvaMethod = CachedRvaMethod::new(
     types::proto::CHARACTER_MODEL,
     b"SerializeSplats\0",
@@ -478,6 +542,18 @@ pub unsafe fn read_local_character_vitals(
     if conscious && control_mode == 0 {
         flags |= character_status::UPRIGHT;
     }
+    if METHOD_IS_HOPPING
+        .call0_unbox::<u8>(local_char)
+        .is_ok_and(|v| v != 0)
+    {
+        flags |= character_status::HOPPING;
+    }
+    if METHOD_IS_SUBMISSIVE
+        .call0_unbox::<u8>(local_char)
+        .is_ok_and(|v| v != 0)
+    {
+        flags |= character_status::SUBMISSIVE;
+    }
 
     Some(CharacterVitalsData {
         peer_id,
@@ -724,6 +800,23 @@ pub(crate) unsafe fn apply_remote_vitals_with_state(
         } else {
             expr_player.stop_slot(TYPE_FACIAL_FULL, 0.35);
         }
+    }
+
+    let was_hopping = prev.is_some_and(|p| (p.status_flags & character_status::HOPPING) != 0);
+    let now_hopping = (vitals.status_flags & character_status::HOPPING) != 0;
+    let was_sub = prev.is_some_and(|p| (p.status_flags & character_status::SUBMISSIVE) != 0);
+    let now_sub = (vitals.status_flags & character_status::SUBMISSIVE) != 0;
+    if was_hopping != now_hopping || was_sub != now_sub {
+        let _guard = SuppressGuard::enter(SuppressCategory::Items);
+        if was_hopping != now_hopping {
+            let mut val: u8 = u8::from(now_hopping);
+            let _ = METHOD_SET_HOP.call1(clone_char, &mut val);
+        }
+        if was_sub != now_sub {
+            let mut val: u8 = u8::from(now_sub);
+            let _ = METHOD_SET_SUB.call1(clone_char, &mut val);
+        }
+        refresh_character_body_overrides(clone_char);
     }
 
     if let Some(status_kind) = state.evaluate_status_bubble(prev, vitals) {

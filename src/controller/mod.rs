@@ -15,15 +15,15 @@ use self::relay_migration::{ActiveRelaySession, PendingHostMigration};
 use self::shadow_ledger::ShadowLedger;
 use crate::autotest::AutotestDriver;
 use crate::avatar::{
-    is_unity_object_alive, remove_local_carrier_attachment, set_remote_carrier_attachment,
-    stop_local_carried_physics, NicknameOverrides,
+    is_unity_object_alive, remove_local_carrier_attachment, resolve_character_carry_anchor,
+    set_remote_carrier_attachment, stop_local_carried_physics, NicknameOverrides,
 };
 use crate::discovery::{DiscoveryWorker, RoomSummary};
 use crate::game_sync::hooks_anim::{clear_all_peer_bound_arms, set_local_carry_hook_state};
 use crate::game_sync::{
     clear_security_throttle_cache, clear_vocal_cooldown_cache, drain_local_events,
-    read_local_character, set_mp_time_lock_active, set_outbound_sync_enabled, GameplayHooks,
-    SceneSyncBridge,
+    read_local_character, set_mp_time_lock_active, set_outbound_sync_enabled, DoorSyncGuard,
+    GameplayHooks, SceneSyncBridge,
 };
 use crate::interpolation::InterpolationBuffer;
 use crate::ownership::OwnershipTable;
@@ -180,6 +180,7 @@ pub struct MultiplayerController {
     pub(crate) runtime: Option<NetRuntime>,
     pub(crate) hooks: Option<GameplayHooks>,
     pub(crate) scene_bridge: SceneSyncBridge,
+    pub(crate) door_sync_guard: DoorSyncGuard,
     pub(crate) ownership: OwnershipTable,
     pub(crate) carry_table: CarryTable,
     pub(crate) carry_auto_drop_sent_for: Option<u32>,
@@ -266,6 +267,7 @@ impl MultiplayerController {
             runtime: None,
             hooks: None,
             scene_bridge: SceneSyncBridge::new(),
+            door_sync_guard: DoorSyncGuard::new(),
             ownership: OwnershipTable::new(),
             carry_table: CarryTable::new(),
             carry_auto_drop_sent_for: None,
@@ -499,6 +501,7 @@ impl MultiplayerController {
         self.snapshot_progress = None;
         self.peers.clear();
         self.ownership.clear();
+        self.door_sync_guard.clear();
         self.clear_all_carry_state(false);
         clear_all_peer_bound_arms();
         self.tracked_loose_items.clear();
@@ -579,6 +582,7 @@ impl MultiplayerController {
             peer.bind_cooldown_secs = 0.0;
         }
         self.ownership.clear();
+        self.door_sync_guard.clear();
         self.clear_all_carry_state(false);
         clear_all_peer_bound_arms();
         self.tracked_loose_items.clear();
@@ -648,9 +652,20 @@ impl MultiplayerController {
             .copied()
             .filter(|&cid| cid != self.local_peer_id)
             .collect();
+        let all_carried: Vec<u32> = self
+            .carry_table
+            .map()
+            .values()
+            .map(|&(carried, _)| carried)
+            .collect();
         self.carry_table.clear();
         self.carry_auto_drop_sent_for = None;
         self.sync_carry_hook_state();
+        for carried_id in all_carried {
+            self.scene_bridge
+                .avatars_mut()
+                .set_peer_carry_anchor_override(carried_id, None);
+        }
 
         if !run_il2cpp_cleanup || !self.in_playable_world || Il2CppApi::get().is_none() {
             return;
@@ -689,6 +704,16 @@ impl MultiplayerController {
             .filter(|&carrier| carrier != self.local_peer_id && carrier != departed_peer_id);
 
         let cleared = self.carry_table.remove_peer(departed_peer_id);
+        for pkt in &cleared {
+            if let crate::protocol::Packet::CarryState {
+                carried_peer_id, ..
+            } = *pkt
+            {
+                self.scene_bridge
+                    .avatars_mut()
+                    .set_peer_carry_anchor_override(carried_peer_id, None);
+            }
+        }
         if self.carry_auto_drop_sent_for == Some(departed_peer_id) {
             self.carry_auto_drop_sent_for = None;
         }
@@ -779,6 +804,18 @@ impl MultiplayerController {
 
         match style {
             Some(s) => {
+                if carried_peer_id != self.local_peer_id && il2cpp_live {
+                    let carrier_char = if carrier_peer_id == self.local_peer_id {
+                        local_char
+                    } else {
+                        self.scene_bridge.avatars().bound_raw_ptr(carrier_peer_id)
+                    };
+                    let anchor =
+                        carrier_char.and_then(|c| unsafe { resolve_character_carry_anchor(c, s) });
+                    self.scene_bridge
+                        .avatars_mut()
+                        .set_peer_carry_anchor_override(carried_peer_id, anchor);
+                }
                 if carrier_peer_id == self.local_peer_id {
                     self.carry_auto_drop_sent_for = None;
                     if let Some(lc) = local_char {
@@ -809,6 +846,18 @@ impl MultiplayerController {
                 }
             }
             None => {
+                if carried_peer_id != 0 {
+                    self.scene_bridge
+                        .avatars_mut()
+                        .set_peer_carry_anchor_override(carried_peer_id, None);
+                }
+                if let Some((prev_cid, _)) = prev_carrying {
+                    if carrier_peer_id == self.local_peer_id {
+                        self.scene_bridge
+                            .avatars_mut()
+                            .set_peer_carry_anchor_override(prev_cid, None);
+                    }
+                }
                 if carrier_peer_id == self.local_peer_id
                     || prev_carrying.is_some_and(|(cid, _)| cid == carried_peer_id)
                 {

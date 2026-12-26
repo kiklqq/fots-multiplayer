@@ -2,7 +2,9 @@
 //! avatar protection, and multiplayer nickname overrides.
 
 use crate::avatar::{is_driving_remote_animator, is_protected_avatar_ptr, NicknameOverrides};
-use crate::game_sync::doors_elevators::{get_elevator_position, read_door_flags};
+use crate::game_sync::doors_elevators::{
+    get_elevator_position, read_door_flags, DOOR_MOVEMENT_NONE, OFFSET_DOOR_MOVEMENT,
+};
 use crate::game_sync::{read_persistent_guid, LocalGameEvent};
 use crate::protocol::{DoorAction, ElevatorAction, NetVec3};
 use crate::suppress::{is_suppressed, SuppressCategory};
@@ -32,6 +34,42 @@ pub const RVA_PLAYER_MANAGER_SET_FAST_FORWARD: MethodRva = MethodRva {
     arity: 3,
     icf_shared: false,
 };
+
+/// Verified non-ICF RVA for `Proto.Door::Engage(bool engage, bool force) -> bool` (`#369`).
+pub const RVA_DOOR_ENGAGE: MethodRva = MethodRva {
+    rva: 0x7BCC20,
+    arity: 3,
+    icf_shared: false,
+};
+
+/// Map a pure latch-only `Proto.Door::Engage(engage, force)` transition (when
+/// `movement == DOOR_MOVEMENT_NONE`) to a replicated `(DoorAction, open)` pair (`#369`).
+///
+/// Returns `None` while the door is already opening or closing (`StartOpen`/`StartClose`
+/// call `Engage(false, force)` internally while `movement != DOOR_MOVEMENT_NONE`).
+#[inline]
+pub fn door_engage_action_for_movement(engage: bool, movement: i32) -> Option<(DoorAction, bool)> {
+    if movement != DOOR_MOVEMENT_NONE {
+        return None;
+    }
+    if engage {
+        Some((
+            DoorAction::Close {
+                factor: 1.0,
+                force: false,
+            },
+            false,
+        ))
+    } else {
+        Some((
+            DoorAction::Open {
+                factor: 1.0,
+                force: false,
+            },
+            true,
+        ))
+    }
+}
 
 #[cfg(test)]
 pub(crate) fn outbound_sync_test_lock() -> std::sync::MutexGuard<'static, ()> {
@@ -107,6 +145,7 @@ static ORIG_DOOR_UNLOCK: AtomicUsize = AtomicUsize::new(0);
 static ORIG_DOOR_LOCK: AtomicUsize = AtomicUsize::new(0);
 static ORIG_DOOR_START_OPEN: AtomicUsize = AtomicUsize::new(0);
 static ORIG_DOOR_START_CLOSE: AtomicUsize = AtomicUsize::new(0);
+static ORIG_DOOR_ENGAGE: AtomicUsize = AtomicUsize::new(0);
 static ORIG_ELEVATOR_CALL: AtomicUsize = AtomicUsize::new(0);
 static ORIG_ELEVATOR_START_MOVING: AtomicUsize = AtomicUsize::new(0);
 static ORIG_ELEVATOR_UI_BUTTON: AtomicUsize = AtomicUsize::new(0);
@@ -128,6 +167,8 @@ static ORIG_PLAYER_MANAGER_SET_FAST_FORWARD: AtomicUsize = AtomicUsize::new(0);
 type FnDoorLockToggle = unsafe extern "C-unwind" fn(*mut Il2CppObject, bool, *const MethodInfo);
 type FnDoorMove =
     unsafe extern "C-unwind" fn(*mut Il2CppObject, f32, bool, *const MethodInfo) -> bool;
+type FnDoorEngage =
+    unsafe extern "C-unwind" fn(*mut Il2CppObject, bool, bool, *const MethodInfo) -> bool;
 type FnElevatorCall = unsafe extern "C-unwind" fn(*mut Il2CppObject, i32, u8, *const MethodInfo);
 type FnElevatorStartMoving = unsafe extern "C-unwind" fn(*mut Il2CppObject, *const MethodInfo);
 type FnElevatorUiButton =
@@ -306,6 +347,40 @@ unsafe extern "C-unwind" fn detour_door_start_close(
     result
 }
 
+unsafe extern "C-unwind" fn detour_door_engage(
+    this: *mut Il2CppObject,
+    engage: bool,
+    force: bool,
+    method: *const MethodInfo,
+) -> bool {
+    let orig_addr = ORIG_DOOR_ENGAGE.load(Ordering::Acquire);
+    let result = if orig_addr != 0 {
+        let orig: FnDoorEngage = core::mem::transmute(orig_addr);
+        orig(this, engage, force, method)
+    } else {
+        false
+    };
+    if result
+        && OUTBOUND_SYNC_ENABLED.load(Ordering::Acquire)
+        && !is_suppressed(SuppressCategory::Doors)
+        && !this.is_null()
+    {
+        let movement: i32 = read_field(this, OFFSET_DOOR_MOVEMENT);
+        if let Some((action, open)) = door_engage_action_for_movement(engage, movement) {
+            if let Some(door_guid) = read_persistent_guid(this) {
+                let (locked, _) = read_door_flags(this);
+                let _ = local_event_channel().0.send(LocalGameEvent::DoorAction {
+                    door_guid,
+                    action,
+                    locked,
+                    open,
+                });
+            }
+        }
+    }
+    result
+}
+
 unsafe extern "C-unwind" fn detour_elevator_call(
     this: *mut Il2CppObject,
     floor_index: i32,
@@ -458,6 +533,7 @@ unsafe extern "C-unwind" fn detour_character_late_update(
     method: *const MethodInfo,
 ) {
     if is_protected_avatar_ptr(this) {
+        crate::avatar::apply_clone_head_look_late_update(this);
         return;
     }
     let orig_addr = ORIG_CHARACTER_LATE_UPDATE.load(Ordering::Acquire);
@@ -520,7 +596,7 @@ unsafe extern "C-unwind" fn detour_player_manager_set_fast_forward(
 
 pub(crate) type GameplayHookTarget = (&'static str, MethodRva, *mut c_void, &'static AtomicUsize);
 
-pub(crate) fn gameplay_hook_targets() -> [GameplayHookTarget; 19] {
+pub(crate) fn gameplay_hook_targets() -> [GameplayHookTarget; 20] {
     [
         (
             "Door::Unlock",
@@ -545,6 +621,12 @@ pub(crate) fn gameplay_hook_targets() -> [GameplayHookTarget; 19] {
             rvas::proto::door::START_CLOSE,
             detour_door_start_close as *mut c_void,
             &ORIG_DOOR_START_CLOSE,
+        ),
+        (
+            "Door::Engage",
+            RVA_DOOR_ENGAGE,
+            detour_door_engage as *mut c_void,
+            &ORIG_DOOR_ENGAGE,
         ),
         (
             "Elevator::Call",

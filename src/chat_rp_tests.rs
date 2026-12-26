@@ -430,3 +430,16 @@ fn rp_proximity_ranges_gate_all_ic_commands_while_ooc_stays_room_wide() {
         IncomingChatFilter::DropOutOfRange
     );
 }
+
+#[test]
+fn overhead_bubble_speaker_omits_peer_own_name_and_keeps_distinct_speaker() {
+    assert_eq!(resolve_overhead_bubble_speaker("HostAuto", "HostAuto"), "");
+    assert_eq!(resolve_overhead_bubble_speaker("hostauto", "HostAuto"), "");
+    assert_eq!(resolve_overhead_bubble_speaker("Алиса", "алиса"), "");
+    assert_eq!(resolve_overhead_bubble_speaker("   ", "HostAuto"), "");
+    assert_eq!(
+        resolve_overhead_bubble_speaker("Narrator", "HostAuto"),
+        "Narrator"
+    );
+    assert_eq!(resolve_overhead_bubble_speaker("Intercom", ""), "Intercom");
+}

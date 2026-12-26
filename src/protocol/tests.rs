@@ -815,6 +815,27 @@ fn sanitize_client_snapshot_neutralizes_and_extracts_host_tethers_only() {
 #[test]
 fn character_vitals_quantization_delta_gating_and_status_edge() {
     assert_eq!(PROTOCOL_VERSION, 6);
+    assert_eq!(character_status::HOPPING, 1 << 9);
+    assert_eq!(character_status::SUBMISSIVE, 1 << 10);
+    let lower_mask = character_status::CONSCIOUS
+        | character_status::ALIVE
+        | character_status::CUMMING
+        | character_status::IN_PAIN
+        | character_status::GAGGED
+        | character_status::BLINDFOLDED
+        | character_status::BOUND_ARMS
+        | character_status::BOUND_LEGS
+        | character_status::UPRIGHT;
+    assert_eq!(
+        lower_mask & (character_status::HOPPING | character_status::SUBMISSIVE),
+        0
+    );
+    let mut hop_vitals = CharacterVitalsData::rested(1);
+    hop_vitals.status_flags |= character_status::HOPPING;
+    assert_eq!(
+        hop_vitals.should_transmit(Some(&CharacterVitalsData::rested(1)), 0.05, 2, 2.0),
+        (true, true)
+    );
     assert_eq!(quantize_unit_f32(0.0), 0);
     assert_eq!(quantize_unit_f32(1.0), 255);
     assert_eq!(quantize_unit_f32(f32::NAN), 0);

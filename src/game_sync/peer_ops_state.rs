@@ -62,6 +62,26 @@ pub fn can_open_remote_peer_inventory(
     local_mode == 0 && target_peer_id != 0 && target_hands_bound
 }
 
+/// Pure eligibility predicate for `mp_carry_shoulder` / `mp_carry_front` (`#347`): requires local
+/// player to be standing (`local_mode == 0`), the target peer to be in ragdoll (`target_mode != 0`,
+/// conscious or unconscious), and neither peer already involved in an active carry.
+#[inline]
+pub fn can_start_carry_remote_peer(
+    local_mode: i32,
+    target_mode: i32,
+    local_carrying: u32,
+    local_carried: u32,
+    target_peer_id: u32,
+    target_busy: bool,
+) -> bool {
+    local_mode == 0
+        && target_mode != 0
+        && local_carrying == 0
+        && local_carried == 0
+        && target_peer_id != 0
+        && !target_busy
+}
+
 #[inline]
 fn encode_carry_style(style: Option<CarryStyle>) -> u8 {
     match style {

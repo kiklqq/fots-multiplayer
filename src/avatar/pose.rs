@@ -2,12 +2,17 @@
 //! Kinematic/Ragdoll switching, and per-frame dummy avatar pose driving.
 
 use crate::avatar::action_anim::{RemoteActionAnimPlayer, RVA_ANIMATOR_GET_LAYER_INDEX};
+use crate::avatar::carry::has_active_carrier_attachment;
 use crate::avatar::clone::{
-    get_game_object_transform, set_transform_local_position, OFFSET_CHARACTER_CLICKABLES,
+    ensure_cloned_speed_multipliers, get_game_object_transform, set_transform_local_position,
+    OFFSET_CHARACTER_BASE_ANIMATOR_LAYER_INDEX, OFFSET_CHARACTER_CACHED_STANDING_SPEED_MULTIPLIERS,
+    OFFSET_CHARACTER_CLICKABLES, OFFSET_CHARACTER_RAGDOLL_ANIMATOR_LAYER_INDEX,
 };
 use crate::avatar::clone_traits::reset_cloned_model_traits_to_rested;
 use crate::avatar::expressions::{RemoteExpressionPlayer, RVA_ANIMATOR_SET_LAYER_WEIGHT};
-use crate::avatar::head_look::{drive_clone_head_look, RemoteHeadLookState};
+use crate::avatar::head_look::{
+    deactivate_clone_head_look, drive_clone_head_look, RemoteHeadLookState,
+};
 use crate::avatar::puppet::{
     call_puppet_master_teleport, deactivate_unsafe_puppet_master_go,
     is_puppet_master_live_and_safe, puppet_master_mode_for_control_mode,
@@ -24,6 +29,7 @@ use crate::game_sync::{
     METHOD_CHARACTER_UPDATE_ANIMATOR,
 };
 use crate::interpolation::InterpolatedPose;
+use crate::plugin::log_warn_host;
 use crate::protocol::{character_status, NetQuat, NetVec3};
 use crate::suppress::{SuppressCategory, SuppressGuard};
 use core::cell::Cell;
@@ -32,15 +38,17 @@ use core::ffi::c_void;
 use fots_modloader_il2cpp::{Il2CppApi, Il2CppObject, Quaternion, Vector3};
 use fots_modloader_sdk::generated::{offsets, types};
 use fots_modloader_sdk::il2cpp::{
-    read_field, resolve_class, write_value_field, CachedRvaMethod, Il2CppArray, Il2CppList,
+    read_field, resolve_class, write_value_field, CachedMethod, CachedRvaMethod, Il2CppArray,
+    Il2CppList,
 };
 use fots_modloader_sdk::il2cpp_args;
 use fots_modloader_sdk::unity::{
     create_il2cpp_string, is_unity_object_alive, read_local_character, Behaviour, Component,
     Transform,
 };
+use std::collections::HashMap;
 use std::sync::atomic::{AtomicI32, Ordering};
-use std::sync::Mutex;
+use std::sync::{Mutex, OnceLock};
 
 /// Normalization speed (m/s) mapping world horizontal velocity to `Character` animator `[0..1]`.
 const MAX_ANIM_RUN_SPEED_MPS: f32 = 3.5;
@@ -213,6 +221,92 @@ static METHOD_ANIMATOR_SET_LAYER_WEIGHT_POSE: CachedRvaMethod = CachedRvaMethod:
     RVA_ANIMATOR_SET_LAYER_WEIGHT,
     "UnityEngine.Animator::SetLayerWeight",
 );
+static METHOD_BEHAVIOUR_GET_ENABLED_POSE: CachedMethod = CachedMethod::new(
+    types::unity_engine::BEHAVIOUR,
+    b"get_enabled\0",
+    0,
+    "UnityEngine.Behaviour::get_enabled",
+);
+
+/// Per-clone `UpdateAnimator` failure/skip diagnostic state (`0 = ok`, `1 = err`, `2 = skipped`)
+/// so unexpected animation failures log immediately once without per-frame spam (`#367`/`#368`).
+static UPDATE_ANIMATOR_DIAG_STATE: OnceLock<Mutex<HashMap<usize, u8>>> = OnceLock::new();
+
+fn update_animator_diag_map() -> &'static Mutex<HashMap<usize, u8>> {
+    UPDATE_ANIMATOR_DIAG_STATE.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+pub(crate) fn forget_update_animator_diag_ptr(char_raw_ptr: usize) {
+    if char_raw_ptr != 0 {
+        update_animator_diag_map()
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .remove(&char_raw_ptr);
+    }
+}
+
+fn transition_update_animator_diag(char_raw_ptr: usize, next_state: u8) -> bool {
+    let mut guard = update_animator_diag_map()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    let prev = guard.insert(char_raw_ptr, next_state).unwrap_or(0);
+    prev != next_state
+}
+
+unsafe fn is_behaviour_enabled_pose(behaviour: *mut Il2CppObject) -> bool {
+    if !is_unity_object_alive(behaviour) {
+        return false;
+    }
+    let Ok(boxed) = METHOD_BEHAVIOUR_GET_ENABLED_POSE.call0(behaviour) else {
+        return false;
+    };
+    !boxed.is_null() && read_field::<u8>(boxed, core::mem::size_of::<Il2CppObject>()) != 0
+}
+
+unsafe fn read_animator_layer_weight_safe(animator: *mut Il2CppObject, mut idx: i32) -> f32 {
+    if !is_unity_object_alive(animator) || idx < 0 {
+        return -1.0;
+    }
+    METHOD_ANIMATOR_GET_LAYER_WEIGHT
+        .call1(animator, &mut idx)
+        .ok()
+        .filter(|p| !p.is_null())
+        .map(|boxed| read_field::<f32>(boxed, core::mem::size_of::<Il2CppObject>()))
+        .filter(|w| w.is_finite())
+        .unwrap_or(-1.0)
+}
+
+/// Assert `clone_char`'s Animator is enabled with vanilla `Animated (0)` layer weights
+/// (`baseAnimatorLayerIndex = 1.0`, `ragdollAnimatorLayerIndex = 0.0`, `#367`/`#368`) after
+/// `SetDefaultAOC()` or returning from ragdoll (`control_mode != 0 -> 0`).
+///
+/// # Safety
+/// Must be called on the Unity main thread with a live `clone_char` distinct from `local_char`.
+pub(crate) unsafe fn assert_clone_animated_base_layers(
+    clone_char: *mut Il2CppObject,
+    local_anim: *mut Il2CppObject,
+) {
+    if !is_unity_object_alive(clone_char) {
+        return;
+    }
+    let animator: *mut Il2CppObject =
+        read_field(clone_char, offsets::proto::character::instance::ANIMATOR);
+    if !is_unity_object_alive(animator) || (!local_anim.is_null() && animator == local_anim) {
+        return;
+    }
+    let _ = Behaviour::set_enabled(animator, true);
+    let mut base_idx: i32 = read_field(clone_char, OFFSET_CHARACTER_BASE_ANIMATOR_LAYER_INDEX);
+    if base_idx >= 0 {
+        let mut one: f32 = 1.0;
+        let _ = METHOD_ANIMATOR_SET_LAYER_WEIGHT_POSE.call2(animator, &mut base_idx, &mut one);
+    }
+    let mut ragdoll_idx: i32 =
+        read_field(clone_char, OFFSET_CHARACTER_RAGDOLL_ANIMATOR_LAYER_INDEX);
+    if ragdoll_idx >= 0 {
+        let mut zero: f32 = 0.0;
+        let _ = METHOD_ANIMATOR_SET_LAYER_WEIGHT_POSE.call2(animator, &mut ragdoll_idx, &mut zero);
+    }
+}
 
 /// Small fixed-size cache mapping `Animator*` -> `"OverrideArms"` layer index so `GetLayerIndex`
 /// is resolved at most once per live local or cloned `Animator`.
@@ -750,6 +844,9 @@ pub(crate) unsafe fn drive_dummy_pose(
     let needs_pm_snap =
         force_teleport || dist_sq > (PUPPET_TELEPORT_SNAP_DIST_M * PUPPET_TELEPORT_SNAP_DIST_M);
     let mode_changed = *last_control_mode != Some(pose.control_mode);
+    if mode_changed {
+        set_clone_capsule_enabled(clone_char, local_char, pose.control_mode == 0);
+    }
 
     let ragdoll = read_character_ragdoll(clone_char);
     if !ragdoll.is_null() && ragdoll != local_ragdoll {
@@ -761,7 +858,6 @@ pub(crate) unsafe fn drive_dummy_pose(
         if is_puppet_master_live_and_safe(pm, local_pm, local_tf) {
             write_value_field::<i32>(pm, OFFSET_PUPPET_MASTER_MODE, pm_mode);
             if mode_changed {
-                set_clone_capsule_enabled(clone_char, local_char, pose.control_mode == 0);
                 // Keep PuppetMaster disabled while 17-bone ragdoll playback owns the skeleton so
                 // PuppetMaster::LateUpdate never fights/overwrites remote ragdoll limbs.
                 let _ = Behaviour::set_enabled(pm, pose.control_mode == 0);
@@ -783,6 +879,8 @@ pub(crate) unsafe fn drive_dummy_pose(
                 *last_control_mode = Some(pose.control_mode);
             }
         }
+    } else if mode_changed {
+        *last_control_mode = Some(pose.control_mode);
     }
 
     let derived = compute_local_animator_input(pose.vel, pose.rot, prev_yaw, dt_secs);
@@ -843,6 +941,15 @@ pub(crate) unsafe fn drive_dummy_pose(
         offsets::proto::character::instance::WAS_MOVING,
         u8::from(smoothed.was_moving),
     );
+    if pose.control_mode == 0 {
+        // `Character::IsMoving()` (`0x7393D0`) multiplies `horizontalMagnitude * speedFactorForAI`;
+        // re-assert `1.0` every animated frame so `HashMoving` can never stall at `false` (`#367`).
+        write_value_field::<f32>(
+            clone_char,
+            offsets::proto::character::instance::SPEED_FACTOR_FOR_AI,
+            1.0,
+        );
+    }
 
     // Standing-mode individual arm manipulation & guard height (`#107`).
     if pose.arms_alternate.is_finite() {
@@ -908,18 +1015,61 @@ pub(crate) unsafe fn drive_dummy_pose(
         clone_char,
         offsets::proto::character::instance::POSTURE_CORRECTER,
     );
+    let anim_alive = is_unity_object_alive(animator);
+    let anim_distinct = local_anim.is_null() || animator != local_anim;
+    let rb_alive = is_unity_object_alive(rigidbody);
+    let posture_alive = is_unity_object_alive(posture);
     if !ragdoll_driving_bones
-        && is_unity_object_alive(animator)
-        && (local_anim.is_null() || animator != local_anim)
-        && is_unity_object_alive(rigidbody)
-        && is_unity_object_alive(posture)
+        && anim_alive
+        && anim_distinct
+        && rb_alive
+        && posture_alive
         && Il2CppApi::get().is_some()
     {
+        if pose.control_mode == 0 {
+            if mode_changed {
+                assert_clone_animated_base_layers(clone_char, local_anim);
+            } else if !is_behaviour_enabled_pose(animator) {
+                let _ = Behaviour::set_enabled(animator, true);
+            }
+            let _ = ensure_cloned_speed_multipliers(clone_char, false);
+        }
+
         let _anim_guard = DrivingRemoteAnimatorGuard::enter();
         let mut dt: f32 = dt_secs.max(1e-4);
         let mut flag: u8 = 0;
-        let _ = METHOD_CHARACTER_UPDATE_ANIMATOR
-            .invoke_instance(clone_char, &mut il2cpp_args![&mut dt, &mut flag]);
+        match METHOD_CHARACTER_UPDATE_ANIMATOR
+            .invoke_instance(clone_char, &mut il2cpp_args![&mut dt, &mut flag])
+        {
+            Ok(_) => {
+                let _ = transition_update_animator_diag(clone_char as usize, 0);
+            }
+            Err(err) => {
+                if transition_update_animator_diag(clone_char as usize, 1) {
+                    let cached_spd: usize = read_field(
+                        clone_char,
+                        OFFSET_CHARACTER_CACHED_STANDING_SPEED_MULTIPLIERS,
+                    );
+                    let sfai: f32 = read_field(
+                        clone_char,
+                        offsets::proto::character::instance::SPEED_FACTOR_FOR_AI,
+                    );
+                    let base_idx: i32 =
+                        read_field(clone_char, OFFSET_CHARACTER_BASE_ANIMATOR_LAYER_INDEX);
+                    let ragdoll_idx: i32 =
+                        read_field(clone_char, OFFSET_CHARACTER_RAGDOLL_ANIMATOR_LAYER_INDEX);
+                    let base_w = read_animator_layer_weight_safe(animator, base_idx);
+                    let ragdoll_w = read_animator_layer_weight_safe(animator, ragdoll_idx);
+                    log_warn_host(
+                        "mp-avatar",
+                        format!(
+                            "Character::UpdateAnimator failed on clone=0x{:X}: {err} (cached_spd=0x{cached_spd:X}, sfai={sfai:.2}, base_w={base_w:.2}, ragdoll_w={ragdoll_w:.2}, horiz_mag={:.2})",
+                            clone_char as usize, smoothed.horiz_mag
+                        ),
+                    );
+                }
+            }
+        }
 
         if let Some(mut hash_vy) = read_hash_vertical_velocity() {
             let mut vy = smoothed.vel_y;
@@ -927,15 +1077,17 @@ pub(crate) unsafe fn drive_dummy_pose(
                 .invoke_instance(animator, &mut il2cpp_args![&mut hash_vy, &mut vy]);
         }
 
-        // Standing Shift limb control (`#172` / `#192` / `#199`): drive the `BodyOverrideZone::Arms`
-        // Animator layer weight right after UpdateAnimator sets arms params, and keep
-        // `clone_rc.isUsingArms (+0x5A5)` aligned so `RagdollController::ExecuteActions` never
-        // resets `OverrideArms` back to `0.0` between frames.
-        let arms_weight = if smoothed.timed_out || !pose.override_arms_weight.is_finite() {
+        // Standing Shift limb control (`#172` / `#192` / `#199`) + active Carry pose preservation
+        // (`#342` / `#345`): never clobber `OverrideArms` back to `0.0` when `clone_char` has an
+        // active `"CarryingShoulder"` / `"CarryingDouble"` attachment!
+        let mut arms_weight = if smoothed.timed_out || !pose.override_arms_weight.is_finite() {
             0.0f32
         } else {
             pose.override_arms_weight.clamp(0.0, 1.0)
         };
+        if has_active_carrier_attachment(clone_char) {
+            arms_weight = arms_weight.max(1.0);
+        }
         if !ragdoll.is_null() && ragdoll != local_ragdoll {
             write_value_field::<u8>(
                 ragdoll,
@@ -952,8 +1104,8 @@ pub(crate) unsafe fn drive_dummy_pose(
 
         expr_player.tick_on_character(clone_char, local_anim, dt_secs);
 
-        // Standing head & eye look tracking (`#240` / `#241` / `#305`): smoothly steer the remote
-        // peer's `EyeAndHeadAnimator` toward FOV-clamped, EMA-smoothed 3D `pose.look_dir`.
+        // Standing twitch-free direct-bone head look (`#339` / `#345` / `#346`): publish smoothed
+        // local `(yaw, pitch)` applied post-Animator in `detour_character_late_update`.
         let is_conscious = vitals_state
             .latest
             .is_none_or(|v| (v.status_flags & character_status::CONSCIOUS) != 0);
@@ -961,14 +1113,25 @@ pub(crate) unsafe fn drive_dummy_pose(
             drive_clone_head_look(
                 clone_char,
                 local_char,
-                effective_pos,
                 pose.rot,
-                pose.stance,
                 pose.look_dir,
                 head_look,
                 dt_secs,
             );
+        } else {
+            deactivate_clone_head_look(clone_char);
         }
+    } else {
+        if pose.control_mode == 0 && transition_update_animator_diag(clone_char as usize, 2) {
+            log_warn_host(
+                "mp-avatar",
+                format!(
+                    "skipped Character::UpdateAnimator on standing clone=0x{:X} (ragdoll_driving={ragdoll_driving_bones}, anim_alive={anim_alive}, anim_distinct={anim_distinct}, rb_alive={rb_alive}, posture_alive={posture_alive})",
+                    clone_char as usize
+                ),
+            );
+        }
+        deactivate_clone_head_look(clone_char);
     }
 
     action_anim.tick_on_character(clone_char, local_anim, pose.control_mode, dt_secs);

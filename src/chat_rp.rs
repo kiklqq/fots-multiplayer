@@ -902,6 +902,19 @@ pub enum IncomingChatFilter {
     DropOutOfRange,
 }
 
+/// Resolve the optional overhead floating bubble `[Speaker]` prefix for a peer (`#352`):
+/// omits the label (returning `""`) when `speaker` is empty or matches `peer_display_name`
+/// (Unicode case-insensitive), keeping it ONLY when the speaker differs from the peer's own name.
+pub fn resolve_overhead_bubble_speaker<'a>(speaker: &'a str, peer_display_name: &str) -> &'a str {
+    let s = speaker.trim();
+    let p = peer_display_name.trim();
+    if s.is_empty() || (!p.is_empty() && s.to_lowercase() == p.to_lowercase()) {
+        ""
+    } else {
+        s
+    }
+}
+
 /// Evaluate proximity filtering for an incoming chat line. Local sender (`!is_remote`), `[OOC]`,
 /// `[System]`, and unknown positions (`distance_m == None`) always deliver verbatim.
 pub fn filter_incoming_rp_chat(

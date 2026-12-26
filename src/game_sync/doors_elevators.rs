@@ -19,12 +19,160 @@ use fots_modloader_sdk::il2cpp::invoke::invoke_dynamic_instance;
 use fots_modloader_sdk::il2cpp::{read_field, GcHandle};
 use fots_modloader_sdk::log::{log_info, log_warn};
 use fots_modloader_sdk::unity::Object;
+use std::collections::HashMap;
+
+/// Verified `Proto.Door.movement (+0x3A8)` (`Door.Movement`) enum values (`dump.cs`).
+pub const OFFSET_DOOR_MOVEMENT: usize = 0x3A8;
+pub const OFFSET_DOOR_ENGAGED: usize = 0x3B2;
+pub const DOOR_MOVEMENT_NONE: i32 = 0;
+pub const DOOR_MOVEMENT_CLOSING: i32 = 1;
+pub const DOOR_MOVEMENT_OPENING: i32 = 2;
+
+/// Verified `Proto.Door.open (+0x3AC)` enum values (`0 = closed`, `1 = ajar`, `2 = open`).
+pub const DOOR_OPEN_CLOSED: i32 = 0;
+pub const DOOR_OPEN_AJAR: i32 = 1;
+pub const DOOR_OPEN_FULL: i32 = 2;
+
+/// Minimum interval (seconds) between duplicate outbound actions of the same kind for one door
+/// (stops `DoorPivoting::CheckPosition`/`FixedUpdate` from spamming 50 Hz `Close` loops, `#363`).
+pub const DOOR_OUTBOUND_DEDUP_SECS: f64 = 0.35;
+/// Echo-suppression window (seconds) for same-kind local callbacks after applying a remote door action.
+pub const DOOR_REMOTE_SAME_ECHO_SECS: f64 = 0.65;
+/// Rebound-suppression window (seconds) for immediate opposite `Open<->Close` physics bounce echoes.
+pub const DOOR_REMOTE_REBOUND_SUPPRESS_SECS: f64 = 0.25;
+
+/// Coarse door command kind used for per-door echo suppression & outbound deduplication (`#363`).
+#[derive(Debug, Copy, Clone, PartialEq, Eq)]
+pub enum DoorActionKind {
+    Open,
+    Close,
+    Lock,
+    Unlock,
+}
+
+impl DoorActionKind {
+    #[inline]
+    pub fn from_action(action: &DoorAction) -> Self {
+        match action {
+            DoorAction::Open { .. } => Self::Open,
+            DoorAction::Close { .. } => Self::Close,
+            DoorAction::Lock { .. } => Self::Lock,
+            DoorAction::Unlock { .. } => Self::Unlock,
+        }
+    }
+
+    #[inline]
+    pub fn is_opposite_move(self, other: Self) -> bool {
+        matches!(
+            (self, other),
+            (Self::Open, Self::Close) | (Self::Close, Self::Open)
+        )
+    }
+}
+
+/// Per-door anti-oscillation guard preventing 50 Hz Host↔Client `DoorPivoting` ping-pong storms
+/// caused by asynchronous `FixedUpdate`/`CheckPosition`/`autoCloseIn` callbacks (`#363`/`#365`).
+#[derive(Debug, Default)]
+pub struct DoorSyncGuard {
+    last_outbound: HashMap<PersistentGuid, (DoorActionKind, f64)>,
+    last_remote: HashMap<PersistentGuid, (DoorActionKind, f64)>,
+}
+
+impl DoorSyncGuard {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn clear(&mut self) {
+        self.last_outbound.clear();
+        self.last_remote.clear();
+    }
+
+    /// Record that a remote authoritative `ApplyDoorState` was applied for `guid` at `now_secs`.
+    pub fn record_remote_applied(
+        &mut self,
+        guid: PersistentGuid,
+        action: &DoorAction,
+        now_secs: f64,
+    ) {
+        if guid.is_empty() {
+            return;
+        }
+        self.last_remote
+            .insert(guid, (DoorActionKind::from_action(action), now_secs));
+    }
+
+    /// Returns `true` if a locally captured `DoorAction` should be broadcast, suppressing
+    /// asynchronous remote echoes and rapid same-kind duplicates (`DoorPivoting` motor spam).
+    pub fn allow_local_outbound(
+        &mut self,
+        guid: PersistentGuid,
+        action: &DoorAction,
+        now_secs: f64,
+    ) -> bool {
+        if guid.is_empty() {
+            return false;
+        }
+        let kind = DoorActionKind::from_action(action);
+        if let Some(&(remote_kind, remote_t)) = self.last_remote.get(&guid) {
+            let elapsed = now_secs - remote_t;
+            if elapsed >= 0.0 {
+                if remote_kind == kind && elapsed < DOOR_REMOTE_SAME_ECHO_SECS {
+                    return false;
+                }
+                if kind.is_opposite_move(remote_kind) && elapsed < DOOR_REMOTE_REBOUND_SUPPRESS_SECS
+                {
+                    return false;
+                }
+            }
+        }
+        if let Some(&(prev_kind, prev_t)) = self.last_outbound.get(&guid) {
+            let elapsed = now_secs - prev_t;
+            if prev_kind == kind && (0.0..DOOR_OUTBOUND_DEDUP_SECS).contains(&elapsed) {
+                return false;
+            }
+        }
+        self.last_outbound.insert(guid, (kind, now_secs));
+        true
+    }
+}
+
+/// Returns `true` if applying `action` would be redundant given the door's live
+/// `(cur_movement, cur_open, cur_locked)` state, preventing `DoorPivoting::StartClose`/`StartOpen`
+/// from re-kicking an already moving or settled hinge motor (`#363`/`#365`).
+#[inline]
+pub fn should_skip_redundant_door_action(
+    action: &DoorAction,
+    cur_movement: i32,
+    cur_open: i32,
+    cur_locked: bool,
+) -> bool {
+    match action {
+        DoorAction::Open { .. } => {
+            cur_movement == DOOR_MOVEMENT_OPENING || cur_open == DOOR_OPEN_FULL
+        }
+        DoorAction::Close { .. } => {
+            cur_movement == DOOR_MOVEMENT_CLOSING || cur_open == DOOR_OPEN_CLOSED
+        }
+        DoorAction::Lock { .. } => cur_locked,
+        DoorAction::Unlock { .. } => !cur_locked,
+    }
+}
 
 /// Read `(locked, open)` booleans directly from `Proto.Door` (`+0x3B3`, `+0x3AC`).
 pub(crate) unsafe fn read_door_flags(door: *mut Il2CppObject) -> (bool, bool) {
     let locked_raw: u8 = read_field(door, offsets::proto::door::instance::LOCKED);
-    let open_raw: u8 = read_field(door, offsets::proto::door::instance::OPEN);
-    (locked_raw != 0, open_raw != 0)
+    let open_raw: i32 = read_field(door, offsets::proto::door::instance::OPEN);
+    (locked_raw != 0, open_raw != DOOR_OPEN_CLOSED)
+}
+
+/// Read `(movement, open_state, engaged, locked)` directly from `Proto.Door`.
+unsafe fn read_door_live_state(door: *mut Il2CppObject) -> (i32, i32, bool, bool) {
+    let movement: i32 = read_field(door, OFFSET_DOOR_MOVEMENT);
+    let open_state: i32 = read_field(door, offsets::proto::door::instance::OPEN);
+    let engaged: u8 = read_field(door, OFFSET_DOOR_ENGAGED);
+    let locked: u8 = read_field(door, offsets::proto::door::instance::LOCKED);
+    (movement, open_state, engaged != 0, locked != 0)
 }
 
 /// Read `Proto.Elevator.GetPosition()` (`0x7C3380`), falling back to component transform position.
@@ -123,19 +271,24 @@ impl SceneSyncBridge {
         }
 
         let _guard = SuppressGuard::enter(SuppressCategory::Doors);
+        let (cur_movement, cur_open, cur_engaged, cur_locked) = read_door_live_state(door);
+
         // If the remote action says the door is unlocked (`!authoritative_locked`) while our local
         // door instance is still locked, unlock it virtually before opening/closing (`#305` §3).
         if matches!(action, DoorAction::Open { .. } | DoorAction::Close { .. })
             && !authoritative_locked
+            && cur_locked
         {
-            let (cur_locked, _) = read_door_flags(door);
-            if cur_locked {
-                let mut silent: u8 = 0;
-                let mut u_params: [*mut c_void; 1] = [(&mut silent as *mut u8).cast::<c_void>()];
-                let _ =
-                    invoke_dynamic_instance(door, b"Unlock\0", 1, &mut u_params, "Door::Unlock")
-                        .or_else(|_| METHOD_DOOR_UNLOCK.invoke_instance(door, &mut u_params));
-            }
+            let mut silent: u8 = 0;
+            let mut u_params: [*mut c_void; 1] = [(&mut silent as *mut u8).cast::<c_void>()];
+            let _ = invoke_dynamic_instance(door, b"Unlock\0", 1, &mut u_params, "Door::Unlock")
+                .or_else(|_| METHOD_DOOR_UNLOCK.invoke_instance(door, &mut u_params));
+        }
+
+        // Skip redundant Open/Close/Lock/Unlock when the door is already moving toward or settled
+        // in the target state (prevents `DoorPivoting` motor re-kicks & oscillation, `#363`).
+        if should_skip_redundant_door_action(action, cur_movement, cur_open, cur_locked) {
+            return true;
         }
 
         let res = match *action {
@@ -151,10 +304,11 @@ impl SceneSyncBridge {
                 invoke_dynamic_instance(door, b"Lock\0", 1, &mut params, "Door::Lock")
                     .or_else(|_| METHOD_DOOR_LOCK.invoke_instance(door, &mut params))
             }
-            DoorAction::Open { factor, force: _ } => {
+            DoorAction::Open { factor, force } => {
                 let mut f: f32 = factor;
-                // Always pass force=true on remote Open so DoorPivoting::Engage never drops a latched door.
-                let mut fr: u8 = 1;
+                // Force-disengage latched (`cur_engaged`) cabin doors like `1503`, while avoiding
+                // redundant forced slams on already-disengaged physical hatches.
+                let mut fr: u8 = u8::from(force || cur_engaged);
                 let mut params: [*mut c_void; 2] = [
                     (&mut f as *mut f32).cast::<c_void>(),
                     (&mut fr as *mut u8).cast::<c_void>(),
@@ -162,10 +316,9 @@ impl SceneSyncBridge {
                 invoke_dynamic_instance(door, b"StartOpen\0", 2, &mut params, "Door::StartOpen")
                     .or_else(|_| METHOD_DOOR_START_OPEN.invoke_instance(door, &mut params))
             }
-            DoorAction::Close { factor, force: _ } => {
+            DoorAction::Close { factor, force } => {
                 let mut f: f32 = factor;
-                // Always pass force=true on remote Close so latched/pivoting doors close reliably.
-                let mut fr: u8 = 1;
+                let mut fr: u8 = u8::from(force || cur_engaged);
                 let mut params: [*mut c_void; 2] = [
                     (&mut f as *mut f32).cast::<c_void>(),
                     (&mut fr as *mut u8).cast::<c_void>(),

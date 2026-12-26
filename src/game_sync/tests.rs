@@ -154,7 +154,7 @@ fn all_targeted_rvas_and_offsets_are_non_icf_and_verified() {
     assert!(!rvas::proto::actor::GET_DISPLAY_NAME_A1.icf_shared);
 
     let targets = gameplay_hook_targets();
-    assert_eq!(targets.len(), 19);
+    assert_eq!(targets.len(), 20);
     assert!(targets
         .iter()
         .all(|(_, rva, _, _)| !rva.icf_shared && rva.rva != rvas::proto::actor::GET_NAME.rva));
@@ -457,4 +457,44 @@ fn runtime_invoke_param_counts_match_verified_rvas() {
         );
         assert_eq!(cached.method_name.last(), Some(&0u8));
     }
+}
+
+#[test]
+fn door_engage_action_only_emits_when_door_is_stationary() {
+    assert_eq!(
+        door_engage_action_for_movement(false, DOOR_MOVEMENT_NONE),
+        Some((
+            DoorAction::Open {
+                factor: 1.0,
+                force: false,
+            },
+            true
+        ))
+    );
+    assert_eq!(
+        door_engage_action_for_movement(true, DOOR_MOVEMENT_NONE),
+        Some((
+            DoorAction::Close {
+                factor: 1.0,
+                force: false,
+            },
+            false
+        ))
+    );
+    assert_eq!(
+        door_engage_action_for_movement(false, DOOR_MOVEMENT_OPENING),
+        None
+    );
+    assert_eq!(
+        door_engage_action_for_movement(true, DOOR_MOVEMENT_OPENING),
+        None
+    );
+    assert_eq!(
+        door_engage_action_for_movement(false, DOOR_MOVEMENT_CLOSING),
+        None
+    );
+    assert_eq!(
+        door_engage_action_for_movement(true, DOOR_MOVEMENT_CLOSING),
+        None
+    );
 }

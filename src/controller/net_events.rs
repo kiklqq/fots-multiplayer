@@ -3,7 +3,7 @@
 use crate::avatar::{apply_peer_help_up, apply_peer_push};
 use crate::chat_rp::{
     extract_rp_floating_bubble, filter_incoming_rp_chat, is_preformatted_rp_line,
-    IncomingChatFilter, IC_SPEECH_BUBBLE_DURATION_SECS,
+    resolve_overhead_bubble_speaker, IncomingChatFilter, IC_SPEECH_BUBBLE_DURATION_SECS,
 };
 use crate::controller::{MultiplayerController, PendingHostWornSnapshot, RemotePeerState};
 use crate::game_sync::hooks_anim::set_peer_bound_arms;
@@ -488,11 +488,18 @@ impl MultiplayerController {
             } => {
                 self.shadow_ledger
                     .record_door(door_guid, action.clone(), locked, open);
-                if initiator_peer_id != self.local_peer_id && Il2CppApi::get().is_some() {
-                    let _ = unsafe {
-                        self.scene_bridge
-                            .apply_door_action(door_guid, &action, locked)
-                    };
+                if initiator_peer_id != self.local_peer_id {
+                    self.door_sync_guard.record_remote_applied(
+                        door_guid,
+                        &action,
+                        self.sim_time_secs,
+                    );
+                    if Il2CppApi::get().is_some() {
+                        let _ = unsafe {
+                            self.scene_bridge
+                                .apply_door_action(door_guid, &action, locked)
+                        };
+                    }
                 }
                 self.push_log(
                     LogKind::Door,
@@ -814,15 +821,19 @@ impl MultiplayerController {
                 if data.peer_id != self.local_peer_id {
                     self.autotest_speech_received = true;
                     if Il2CppApi::get().is_some() {
-                        let speaker_name = self
+                        let peer_name = self
                             .peers
                             .get(&data.peer_id)
                             .map(|p| p.info.name.clone())
-                            .unwrap_or_else(|| format!("Peer #{}", data.peer_id));
+                            .unwrap_or_default();
+                        // Omit `[PlayerName]` on overhead system/character bubbles when the
+                        // speaker is the peer themselves; show prefix only if distinct (`#352`).
+                        let bubble_speaker =
+                            resolve_overhead_bubble_speaker(&peer_name, &peer_name);
                         let _ = unsafe {
                             self.scene_bridge.avatars_mut().play_peer_speech(
                                 data.peer_id,
-                                &speaker_name,
+                                bubble_speaker,
                                 &data,
                             )
                         };

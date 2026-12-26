@@ -99,8 +99,11 @@ fn phase2_rvas_and_offsets_are_non_icf_and_verified() {
     assert_eq!(p2.len(), 13);
     assert!(p2.iter().all(|(_, rva, _, _)| !rva.icf_shared));
     let all = all_gameplay_hook_targets();
-    assert_eq!(all.len(), 48);
+    assert_eq!(all.len(), 49);
     assert!(all.iter().all(|(_, rva, _, _)| !rva.icf_shared));
+    assert_eq!(RVA_DOOR_ENGAGE.rva, 0x7BCC20);
+    assert_eq!(RVA_DOOR_ENGAGE.arity, 3);
+    assert!(!RVA_DOOR_ENGAGE.icf_shared);
     assert_eq!(RVA_ITEM_DROP_AT, 0x7E16C0);
     assert_eq!(ARGS_ITEM_DROP_AT, 3);
     assert_eq!(rvas::proto::persistent::GET_PREFAB_NAME.rva, 0x8945C0);
@@ -840,4 +843,113 @@ fn mp_open_inv_is_strictly_gated_on_target_bound_arms() {
     set_peer_bound_arms(2, false);
     assert!(!is_peer_hands_bound(2));
     clear_all_peer_bound_arms();
+}
+
+#[test]
+fn mp_carry_is_strictly_gated_to_ragdolled_targets() {
+    use super::hooks_anim::can_start_carry_remote_peer;
+
+    // Standing target (controlMode == 0) is rejected.
+    assert!(!can_start_carry_remote_peer(0, 0, 0, 0, 2, false));
+    // Conscious ragdoll (1) and unconscious/dead ragdoll (2) are both eligible when neither peer is busy.
+    assert!(can_start_carry_remote_peer(0, 1, 0, 0, 2, false));
+    assert!(can_start_carry_remote_peer(0, 2, 0, 0, 2, false));
+    // Local ragdolled, already carrying, already carried, target busy, or invalid peer ID rejected.
+    assert!(!can_start_carry_remote_peer(1, 1, 0, 0, 2, false));
+    assert!(!can_start_carry_remote_peer(0, 1, 3, 0, 2, false));
+    assert!(!can_start_carry_remote_peer(0, 1, 0, 3, 2, false));
+    assert!(!can_start_carry_remote_peer(0, 1, 0, 0, 2, true));
+    assert!(!can_start_carry_remote_peer(0, 1, 0, 0, 0, false));
+}
+
+#[test]
+fn door_sync_guard_blocks_ping_pong_echoes_and_skips_redundant_moves() {
+    use crate::protocol::DoorAction;
+
+    let guid = PersistentGuid([0x75; 16]);
+    let close = DoorAction::Close {
+        factor: 1.0,
+        force: false,
+    };
+    let open = DoorAction::Open {
+        factor: 1.0,
+        force: false,
+    };
+    let lock = DoorAction::Lock { with_sound: true };
+    let unlock = DoorAction::Unlock { with_sound: true };
+
+    let mut guard = DoorSyncGuard::new();
+    // 1. Outbound dedup: first Close allowed, 20ms physics-frame spam dropped, >0.35s allowed again.
+    assert!(guard.allow_local_outbound(guid, &close, 10.00));
+    assert!(!guard.allow_local_outbound(guid, &close, 10.02));
+    assert!(!guard.allow_local_outbound(guid, &close, 10.30));
+    assert!(guard.allow_local_outbound(guid, &close, 10.40));
+    // Opposite action (Open) is allowed immediately after our own Close.
+    assert!(guard.allow_local_outbound(guid, &open, 10.45));
+
+    // 2. Remote apply suppresses same-kind echoes for 0.65s and opposite physics bounce for 0.25s.
+    guard.record_remote_applied(guid, &close, 20.00);
+    assert!(!guard.allow_local_outbound(guid, &close, 20.02));
+    assert!(!guard.allow_local_outbound(guid, &close, 20.60));
+    assert!(!guard.allow_local_outbound(guid, &open, 20.10));
+    // After 0.25s rebound window, deliberate local Open is allowed; Lock/Unlock are never blocked by Close.
+    assert!(guard.allow_local_outbound(guid, &lock, 20.05));
+    assert!(guard.allow_local_outbound(guid, &open, 20.30));
+    assert!(guard.allow_local_outbound(guid, &close, 20.70));
+
+    // 3. Redundant remote door moves are skipped when already moving toward or settled in target state.
+    assert!(should_skip_redundant_door_action(
+        &close,
+        DOOR_MOVEMENT_CLOSING,
+        DOOR_OPEN_AJAR,
+        false
+    ));
+    assert!(should_skip_redundant_door_action(
+        &close,
+        DOOR_MOVEMENT_NONE,
+        DOOR_OPEN_CLOSED,
+        false
+    ));
+    assert!(!should_skip_redundant_door_action(
+        &close,
+        DOOR_MOVEMENT_NONE,
+        DOOR_OPEN_FULL,
+        false
+    ));
+    assert!(!should_skip_redundant_door_action(
+        &close,
+        DOOR_MOVEMENT_NONE,
+        DOOR_OPEN_AJAR,
+        false
+    ));
+    assert!(should_skip_redundant_door_action(
+        &open,
+        DOOR_MOVEMENT_OPENING,
+        DOOR_OPEN_AJAR,
+        false
+    ));
+    assert!(should_skip_redundant_door_action(
+        &open,
+        DOOR_MOVEMENT_NONE,
+        DOOR_OPEN_FULL,
+        false
+    ));
+    assert!(!should_skip_redundant_door_action(
+        &open,
+        DOOR_MOVEMENT_NONE,
+        DOOR_OPEN_CLOSED,
+        false
+    ));
+    assert!(should_skip_redundant_door_action(
+        &lock,
+        DOOR_MOVEMENT_NONE,
+        DOOR_OPEN_CLOSED,
+        true
+    ));
+    assert!(should_skip_redundant_door_action(
+        &unlock,
+        DOOR_MOVEMENT_NONE,
+        DOOR_OPEN_CLOSED,
+        false
+    ));
 }

@@ -12,6 +12,7 @@
 
 pub mod action_anim;
 pub mod carry;
+pub mod carry_math;
 pub mod clone;
 pub mod clone_guards;
 pub mod clone_traits;
@@ -38,36 +39,45 @@ pub use action_anim::{
     RVA_ANIMATOR_SET_INTEGER_STRING,
 };
 pub use carry::{
-    apply_local_carrier_attachment, carrier_attachment_template_name, carrier_data_key,
-    compute_carry_body_targets, compute_clamped_carry_dv, remove_local_carrier_attachment,
-    set_remote_carrier_attachment, stop_local_carried_physics, tick_local_carried_physics,
-    CarrySpringParams, CARRIER_KEY_FRONT, CARRIER_KEY_SHOULDER, CARRY_GRAVITY_COMP_MPS2,
-    CARRY_MAX_ACCEL_MPS2, CARRY_MAX_DV_PER_FRAME, CARRY_SECONDARY_DAMPING,
-    CARRY_SECONDARY_STIFFNESS, CARRY_SPRING_DAMPING, CARRY_SPRING_STIFFNESS,
-    CARRY_TELEPORT_SNAP_DIST_M, OFFSET_CARRY_DATA_HANDLE, OFFSET_CARRY_DATA_OFFSET_ON_PUTDOWN,
+    apply_local_carrier_attachment, apply_root_relative_handle_pose, carried_data_key,
+    carrier_attachment_template_name, carrier_data_key, compute_carry_body_targets,
+    compute_clamped_angular_velocity, compute_clamped_carry_dv, compute_handle_aligned_rb_target,
+    compute_root_relative_handle_pose, has_active_carrier_attachment,
+    remove_local_carrier_attachment, resolve_character_carry_anchor, set_remote_carrier_attachment,
+    stop_local_carried_physics, tick_local_carried_physics, CarrySpringParams, RelativeHandlePose,
+    CARRIED_KEY_CHEST, CARRIED_KEY_HIP, CARRIER_KEY_FRONT, CARRIER_KEY_SHOULDER,
+    CARRY_ANGULAR_GAIN, CARRY_GRAVITY_COMP_MPS2, CARRY_MAX_ACCEL_MPS2, CARRY_MAX_ANGULAR_VEL_RAD_S,
+    CARRY_MAX_DV_PER_FRAME, CARRY_SECONDARY_DAMPING, CARRY_SECONDARY_STIFFNESS,
+    CARRY_SPRING_DAMPING, CARRY_SPRING_STIFFNESS, CARRY_TELEPORT_SNAP_DIST_M,
+    OFFSET_ACTOR_CARRY_DATA, OFFSET_CARRY_DATA_HANDLE, OFFSET_CARRY_DATA_OFFSET_ON_PUTDOWN,
     OFFSET_CHARACTER_CARRIERS_DATA, OFFSET_CHARACTER_CARRIER_ATTACHMENT,
     OFFSET_RAGDOLL_CONTROLLER_RB_ABDOMEN_UPPER, OFFSET_RAGDOLL_CONTROLLER_RB_HIP,
     OFFSET_REPOSITORY_ATTACHMENT_TEMPLATES, RVA_ATTACHMENT_CTOR, RVA_ITEM_ADD_SINGLE_ATTACHMENT,
     RVA_ITEM_REMOVE_SINGLE_ATTACHMENT, RVA_RIGIDBODY_ADD_FORCE_MODE, RVA_RIGIDBODY_GET_POSITION,
-    RVA_RIGIDBODY_GET_VELOCITY, TMPL_CARRYING_DOUBLE, TMPL_CARRYING_SHOULDER, TYPE_ATTACHMENT,
-    TYPE_ATTACHMENT_TEMPLATE,
+    RVA_RIGIDBODY_GET_ROTATION, RVA_RIGIDBODY_GET_VELOCITY, RVA_RIGIDBODY_SET_ANGULAR_VELOCITY,
+    TMPL_CARRYING_DOUBLE, TMPL_CARRYING_SHOULDER, TYPE_ATTACHMENT, TYPE_ATTACHMENT_TEMPLATE,
 };
 pub use clone::{
-    destroy_cloned_root_go, find_lowest_common_ancestor, neutralize_brain_slots,
-    neutralize_guid_component, reset_cloned_model_traits_to_rested, restore_brain_slots,
-    restore_guid_component, set_trait_rested_and_frozen, should_strip_cloned_dummy_item,
-    verify_and_activate_clone_clickables, LocalCharCloneGuard, SavedBrainSlots, SavedGuidComponent,
-    CHARACTER_ANIMATOR_LAYER_OFFSETS, CHARACTER_CONTROL_MODE_ANIMATED,
-    CHARACTER_MODEL_RESTED_TRAITS, OFFSET_BLEND_SHAPES_CHARACTER, OFFSET_BLEND_SHAPES_SMR_BODY,
-    OFFSET_BLEND_SHAPES_WRAPPERS, OFFSET_BRAIN_SLOTS, OFFSET_CHARACTER_CLICKABLES,
+    destroy_cloned_root_go, find_lowest_common_ancestor, is_stray_leash_handle_name,
+    neutralize_brain_slots, neutralize_guid_component, reset_cloned_model_traits_to_rested,
+    restore_brain_slots, restore_guid_component, set_trait_rested_and_frozen,
+    should_strip_cloned_dummy_item, verify_and_activate_clone_clickables, LocalCharCloneGuard,
+    SavedBrainSlots, SavedGuidComponent, CHARACTER_ANIMATOR_LAYER_OFFSETS,
+    CHARACTER_CONTROL_MODE_ANIMATED, CHARACTER_MODEL_RESTED_TRAITS, OFFSET_BLEND_SHAPES_CHARACTER,
+    OFFSET_BLEND_SHAPES_SMR_BODY, OFFSET_BLEND_SHAPES_WRAPPERS, OFFSET_BRAIN_SLOTS,
+    OFFSET_CHARACTER_BASE_ANIMATOR_LAYER_INDEX, OFFSET_CHARACTER_CACHED_CROUCH_SPEED_MULTIPLIERS,
+    OFFSET_CHARACTER_CACHED_PRONE_SPEED_MULTIPLIERS,
+    OFFSET_CHARACTER_CACHED_STANDING_SPEED_MULTIPLIERS, OFFSET_CHARACTER_CLICKABLES,
     OFFSET_CHARACTER_HAS_MODEL, OFFSET_CHARACTER_HAS_PUPPET, OFFSET_CHARACTER_HAS_RAGDOLL,
     OFFSET_CHARACTER_INITIALIZED, OFFSET_CHARACTER_MODEL_ALLOW_CHANGING_SKIN_MATERIALS,
-    OFFSET_GUID_COMPONENT_GUID, OFFSET_GUID_COMPONENT_SERIALIZED_GUID, OFFSET_LIST_SIZE,
-    OFFSET_REFERENCE_CHARACTER_CHAR, OFFSET_TRAIT_FROZEN, OFFSET_TRAIT_PREVIOUS_VALUE,
-    OFFSET_TRAIT_VALUE, RVA_BEHAVIOR_DISABLE_BEHAVIOR, RVA_BLEND_SHAPES_REBUILD,
-    RVA_BRAIN_SET_UPDATE_MODE, RVA_BRAIN_SHUTDOWN, RVA_CHARACTER_CACHE_ANIMATED_HIP,
-    RVA_CHARACTER_SET_DEFAULT_AOC, RVA_GAME_OBJECT_GET_COMPONENTS_INTERNAL,
-    RVA_TRANSFORM_SET_PARENT, TYPE_GROVE_BRAIN, TYPE_GUID_COMPONENT, TYPE_REFERENCE_CHARACTER,
+    OFFSET_CHARACTER_RAGDOLL_ANIMATOR_LAYER_INDEX, OFFSET_GUID_COMPONENT_GUID,
+    OFFSET_GUID_COMPONENT_SERIALIZED_GUID, OFFSET_LIST_SIZE, OFFSET_REFERENCE_CHARACTER_CHAR,
+    OFFSET_TRAIT_FROZEN, OFFSET_TRAIT_PREVIOUS_VALUE, OFFSET_TRAIT_VALUE,
+    RVA_BEHAVIOR_DISABLE_BEHAVIOR, RVA_BLEND_SHAPES_REBUILD, RVA_BRAIN_SET_UPDATE_MODE,
+    RVA_BRAIN_SHUTDOWN, RVA_CHARACTER_CACHE_ANIMATED_HIP,
+    RVA_CHARACTER_RECALCULATE_CACHED_SPEED_MULTIPLIERS, RVA_CHARACTER_SET_DEFAULT_AOC,
+    RVA_GAME_OBJECT_GET_COMPONENTS_INTERNAL, RVA_TRANSFORM_SET_PARENT, TYPE_GROVE_BRAIN,
+    TYPE_GUID_COMPONENT, TYPE_REFERENCE_CHARACTER,
 };
 pub use expressions::{
     resolve_expression_descriptor, ExpressionPhase, ExpressionSlot, ExpressionStepOutput,
@@ -82,12 +92,14 @@ pub use expressions::{
 pub use fots_modloader_sdk::unity::{is_unity_object_alive, read_world_ready_flags};
 pub use hair::is_hair_or_face_attachment_name;
 pub use head_look::{
-    clamp_look_dir_to_body_fov, compute_head_look_target, head_look_eye_height_for_stance,
-    read_character_head_look_dir, resolve_head_angle_limit, RemoteHeadLookState,
-    EHA_LOOK_TARGET_SPECIFIC_THING, EHA_UPDATE_TYPE_EXTERNAL, EHA_UPDATE_TYPE_LATE_UPDATE,
-    EYE_HEIGHT_CROUCHING_M, EYE_HEIGHT_PRONE_M, EYE_HEIGHT_STANDING_M,
-    HEAD_ANIMATION_TYPE_SMOOTH_DAMPING, HEAD_LOOK_EMA_RATE_HZ, HEAD_LOOK_MAX_PITCH_DEG,
-    HEAD_LOOK_MAX_YAW_DEG, HEAD_LOOK_TARGET_DISTANCE_M, HEAD_LOOK_TRACK_TARGET_SPEED,
+    apply_clone_head_look_late_update, clamp_look_dir_to_body_fov, compute_head_look_target,
+    compute_neck_and_head_delta_quats, extract_clamped_local_yaw_pitch,
+    head_look_eye_height_for_stance, quat_from_axis_angle, quat_mul, read_character_head_look_dir,
+    resolve_head_angle_limit, RemoteHeadLookState, EHA_LOOK_TARGET_SPECIFIC_THING,
+    EHA_UPDATE_TYPE_EXTERNAL, EHA_UPDATE_TYPE_LATE_UPDATE, EYE_HEIGHT_CROUCHING_M,
+    EYE_HEIGHT_PRONE_M, EYE_HEIGHT_STANDING_M, HEAD_ANIMATION_TYPE_SMOOTH_DAMPING,
+    HEAD_LOOK_EMA_RATE_HZ, HEAD_LOOK_HEAD_SHARE, HEAD_LOOK_MAX_PITCH_DEG, HEAD_LOOK_MAX_YAW_DEG,
+    HEAD_LOOK_NECK_SHARE, HEAD_LOOK_TARGET_DISTANCE_M, HEAD_LOOK_TRACK_TARGET_SPEED,
     OFFSET_CHARACTER_CAN_LOOK_AROUND, OFFSET_CHARACTER_CAN_LOOK_IDLY,
     OFFSET_CHARACTER_CONVERSATION_LOOK_TARGET, OFFSET_CHARACTER_CURRENT_LOOK_TARGET,
     OFFSET_CHARACTER_EYE_AND_HEAD_ANIMATOR, OFFSET_CHARACTER_LOOK_AT_OVERRIDE,
@@ -158,26 +170,27 @@ pub use puppet::{
     RVA_PUPPET_MASTER_INITIATE, RVA_PUPPET_MASTER_TELEPORT,
 };
 pub use ragdoll_pose::{
-    sample_local_ragdoll_pose, slerp_unit_quat, HumanoidBoneCache, RemoteRagdollPoseState,
-    BONE_CHEST, BONE_HEAD, BONE_HIPS, BONE_LEFT_FOOT, BONE_LEFT_HAND, BONE_LEFT_LOWER_ARM,
-    BONE_LEFT_LOWER_LEG, BONE_LEFT_UPPER_ARM, BONE_LEFT_UPPER_LEG, BONE_NECK, BONE_RIGHT_FOOT,
-    BONE_RIGHT_HAND, BONE_RIGHT_LOWER_ARM, BONE_RIGHT_LOWER_LEG, BONE_RIGHT_UPPER_ARM,
-    BONE_RIGHT_UPPER_LEG, BONE_SPINE, OFFSET_CHARACTER_AIM_IK_PRIMARY,
+    resolve_ragdoll_hips_pos, sample_local_ragdoll_pose, slerp_unit_quat, HumanoidBoneCache,
+    RemoteRagdollPoseState, BONE_CHEST, BONE_HEAD, BONE_HIPS, BONE_LEFT_FOOT, BONE_LEFT_HAND,
+    BONE_LEFT_LOWER_ARM, BONE_LEFT_LOWER_LEG, BONE_LEFT_UPPER_ARM, BONE_LEFT_UPPER_LEG, BONE_NECK,
+    BONE_RIGHT_FOOT, BONE_RIGHT_HAND, BONE_RIGHT_LOWER_ARM, BONE_RIGHT_LOWER_LEG,
+    BONE_RIGHT_UPPER_ARM, BONE_RIGHT_UPPER_LEG, BONE_SPINE, OFFSET_CHARACTER_AIM_IK_PRIMARY,
     OFFSET_CHARACTER_AIM_IK_SECONDARY, OFFSET_CHARACTER_FULL_BODY_BIPED_IK,
     OFFSET_CHARACTER_GROUNDER, OFFSET_CHARACTER_LOOK_AT_IK, OFFSET_RAGDOLL_CONTROLLER_HIP,
     RAGDOLL_CHILD_BONES, RVA_ANIMATOR_GET_BONE_TRANSFORM, RVA_TRANSFORM_GET_LOCAL_ROTATION,
     RVA_TRANSFORM_SET_LOCAL_ROTATION,
 };
 pub use reactions::{
-    format_remote_subtitle_text, play_remote_speech_on_clone, play_remote_vocal_on_clone,
-    refresh_clone_audio_muffling, PendingVocalQueue, OFFSET_ACTOR_AUDIO_SOURCE_CONVERSATION,
-    OFFSET_ACTOR_SUBTITLE, OFFSET_CHARACTER_AUDIO_SOURCE_BODY,
-    OFFSET_CHARACTER_AUDIO_SOURCE_BREATHING, OFFSET_GAME_MANAGER_DEFAULT_UI_MANAGER,
-    OFFSET_REPOSITORY_BREATHING_SOUNDS, OFFSET_REPOSITORY_HIT_COMMENT_SOUNDS,
-    OFFSET_REPOSITORY_HIT_SOUNDS, OFFSET_SOUND_TEMPLATE_CLIPS, OFFSET_VOICE_FILE_CLIP,
-    RVA_ACTOR_GET_AUDIO_SOURCE_CONVERSATION, RVA_ACTOR_GET_VOICE, RVA_AUDIO_SOURCE_PLAY,
-    RVA_AUDIO_SOURCE_SET_CLIP, RVA_AUDIO_SOURCE_SET_PITCH, RVA_AUDIO_SOURCE_SET_SPATIAL_BLEND,
-    RVA_AUDIO_SOURCE_SET_VOLUME, RVA_CHARACTER_GET_HEAD, RVA_CHARACTER_GET_OUTERMOST_BREATHING_TAG,
+    format_remote_subtitle_for_peer, format_remote_subtitle_text, play_remote_speech_on_clone,
+    play_remote_vocal_on_clone, refresh_clone_audio_muffling, PendingVocalQueue,
+    OFFSET_ACTOR_AUDIO_SOURCE_CONVERSATION, OFFSET_ACTOR_SUBTITLE,
+    OFFSET_CHARACTER_AUDIO_SOURCE_BODY, OFFSET_CHARACTER_AUDIO_SOURCE_BREATHING,
+    OFFSET_GAME_MANAGER_DEFAULT_UI_MANAGER, OFFSET_REPOSITORY_BREATHING_SOUNDS,
+    OFFSET_REPOSITORY_HIT_COMMENT_SOUNDS, OFFSET_REPOSITORY_HIT_SOUNDS,
+    OFFSET_SOUND_TEMPLATE_CLIPS, OFFSET_VOICE_FILE_CLIP, RVA_ACTOR_GET_AUDIO_SOURCE_CONVERSATION,
+    RVA_ACTOR_GET_VOICE, RVA_AUDIO_SOURCE_PLAY, RVA_AUDIO_SOURCE_SET_CLIP,
+    RVA_AUDIO_SOURCE_SET_PITCH, RVA_AUDIO_SOURCE_SET_SPATIAL_BLEND, RVA_AUDIO_SOURCE_SET_VOLUME,
+    RVA_CHARACTER_GET_HEAD, RVA_CHARACTER_GET_OUTERMOST_BREATHING_TAG,
     RVA_CHARACTER_GET_RACE_FACTION, RVA_CHARACTER_GET_RACE_TAG,
     RVA_CHARACTER_GET_SUBTITLE_READABILITY, RVA_CHARACTER_RECALCULATE_AUDIO_MIXER_GROUPS,
     RVA_CHARACTER_RECALCULATE_OUTERMOST_BREATHING, RVA_GAME_MANAGER_GET_DIALOGUE_NODE,
@@ -200,16 +213,21 @@ pub use vitals::{
     OFFSET_CHARACTER_MODEL_TEMPERATURE, OFFSET_CHARACTER_MODEL_TEMPLATE_SET,
     OFFSET_CHARACTER_MODEL_WETNESS, OFFSET_CHARACTER_MODEL_WILLPOWER, OFFSET_EMOTION_VALUE,
     RVA_CHARACTER_IS_BLINDFOLDED, RVA_CHARACTER_IS_BOUND_ARMS, RVA_CHARACTER_IS_BOUND_LEGS,
-    RVA_CHARACTER_IS_CONSCIOUS, RVA_CHARACTER_IS_GAGGED, RVA_CHARACTER_IS_IN_PAIN,
-    RVA_CHARACTER_MODEL_DESERIALIZE_SPLATS, RVA_CHARACTER_MODEL_REMOVE_ALL_SPLATS,
-    RVA_CHARACTER_MODEL_SERIALIZE_SPLATS, RVA_CHARACTER_SET_EYE_AND_HEAD_ANIMATOR_WEIGHT,
+    RVA_CHARACTER_IS_CONSCIOUS, RVA_CHARACTER_IS_GAGGED, RVA_CHARACTER_IS_HOPPING,
+    RVA_CHARACTER_IS_IN_PAIN, RVA_CHARACTER_IS_SUBMISSIVE, RVA_CHARACTER_MODEL_DESERIALIZE_SPLATS,
+    RVA_CHARACTER_MODEL_REMOVE_ALL_SPLATS, RVA_CHARACTER_MODEL_SERIALIZE_SPLATS,
+    RVA_CHARACTER_SET_EYE_AND_HEAD_ANIMATOR_WEIGHT, RVA_CHARACTER_SET_HOP, RVA_CHARACTER_SET_SUB,
     RVA_CHARACTER_UPDATE_NIPPLES, RVA_CHARACTER_UPDATE_SKIN_SHINE, RVA_CHARACTER_UPDATE_SPLATS,
+    RVA_ITEM_UPDATE_BODY_OVERRIDE_LAYER_WEIGHT, RVA_ITEM_UPDATE_BODY_OVERRIDE_REFERENCES,
     RVA_RAGDOLL_SET_UPRIGHT, RVA_RAGDOLL_UPDATE_MUSCLE_VALUES, STATUS_BUBBLE_COOLDOWN_SECS,
     STATUS_BUBBLE_DURATION_SECS, STATUS_EXHAUSTED_ENTER, STATUS_EXHAUSTED_REARM,
     STATUS_SHIVERING_ENTER, STATUS_SHIVERING_REARM,
 };
 
-use clone::{clone_local_character_dummy, configure_cloned_dummy, rebuild_cloned_blend_shapes};
+use clone::{
+    clone_local_character_dummy, configure_cloned_dummy, rebuild_cloned_blend_shapes,
+    suppress_stray_root_items,
+};
 use pose::drive_dummy_pose;
 use puppet::enforce_cloned_puppet_master_safety;
 use skin::apply_dummy_skin_and_appearance;
@@ -610,6 +628,7 @@ impl RemoteAvatarRegistry {
         let local_char = read_local_character()
             .ok_or_else(|| "local Proto.Character not ready for cloning".to_string())?;
         skin::ensure_pristine_local_base_captured(local_char);
+        carry::cache_vanilla_carrier_handle_offsets_from_local(local_char);
 
         let (clone_root_go, clone_char) =
             clone_local_character_dummy(local_char, initial_pos, initial_rot)?;
@@ -645,10 +664,11 @@ impl RemoteAvatarRegistry {
             apply_dummy_skin_and_appearance(clone_char, preferred_preset, appearance)
                 .unwrap_or_else(|_| preferred_preset.trim().to_string());
 
-        // Re-assert native Operable enablement, clickables, PuppetMaster safety, audio muffling,
-        // and non-empty BlendShapes wrappers after hair/face ItemKit::Unpack.
+        // Re-assert native Operable enablement, clickables, stray root item cleanup (`#341`),
+        // PuppetMaster safety, audio muffling, and non-empty BlendShapes wrappers after hair swap.
         let _ = Behaviour::set_enabled(clone_char, true);
         let _ = verify_and_activate_clone_clickables(clone_char, local_char);
+        let _ = suppress_stray_root_items(clone_root_go, clone_char, local_char);
         enforce_cloned_puppet_master_safety(local_char, clone_char);
         rebuild_cloned_blend_shapes(clone_char, local_char);
         refresh_clone_audio_muffling(clone_char);
@@ -735,6 +755,10 @@ impl RemoteAvatarRegistry {
         };
         match apply_dummy_skin_and_appearance(ptr, &requested, appearance) {
             Ok(applied) => {
+                let local_char = read_local_character().unwrap_or(core::ptr::null_mut());
+                let _ = clone::ensure_cloned_speed_multipliers(ptr, false);
+                enforce_cloned_puppet_master_safety(local_char, ptr);
+                rebuild_cloned_blend_shapes(ptr, local_char);
                 slot.preset_name = applied;
                 true
             }
@@ -857,7 +881,18 @@ impl RemoteAvatarRegistry {
             return false;
         }
         let local_char = read_local_character().unwrap_or(core::ptr::null_mut());
-        let played = play_remote_speech_on_clone(ptr, local_char, speaker_name, speech);
+        // `#352`: omit `[speaker_name] ` when it matches this peer's own display name.
+        let peer_display = NicknameOverrides::global().override_text_for(slot.char_raw_ptr);
+        let effective_speaker = if peer_display
+            .as_deref()
+            .map(str::trim)
+            .is_some_and(|p| !p.is_empty() && p.eq_ignore_ascii_case(speaker_name.trim()))
+        {
+            ""
+        } else {
+            speaker_name
+        };
+        let played = play_remote_speech_on_clone(ptr, local_char, effective_speaker, speech);
         if played && !speech.text.trim().is_empty() {
             let rt = self.runtime.entry(peer_id).or_default();
             rt.vitals.note_speech_bubble_active(speech.duration);
@@ -923,6 +958,15 @@ impl RemoteAvatarRegistry {
         self.runtime
             .get(&peer_id)
             .is_some_and(|rt| rt.action_anim.received_count > 0)
+    }
+
+    /// Override `peer_id`'s ragdoll `Hips` world anchor with a live carrier handle position
+    /// (`Some(anchor)`) to eliminate RTT lag while carried, or `None` to restore normal smoothing.
+    #[inline]
+    pub fn set_peer_carry_anchor_override(&mut self, peer_id: u32, anchor: Option<NetVec3>) {
+        if let Some(rt) = self.runtime.get_mut(&peer_id) {
+            rt.ragdoll_pose.carry_anchor_override = anchor;
+        }
     }
 
     /// Returns `true` if `peer_id`'s latest synced vitals report `character_status::BOUND_ARMS`
@@ -1008,6 +1052,8 @@ impl RemoteAvatarRegistry {
         unregister_protected_ptr(slot.char_raw_ptr);
         unregister_avatar_peer_id(slot.char_raw_ptr);
         carry::forget_carrier_attachment_ptr(slot.char_raw_ptr);
+        head_look::forget_head_look_target(slot.char_raw_ptr);
+        pose::forget_update_animator_diag_ptr(slot.char_raw_ptr);
         NicknameOverrides::global().remove(slot.char_raw_ptr);
         if Il2CppApi::get().is_some() {
             let char_ptr = slot.char_ptr();

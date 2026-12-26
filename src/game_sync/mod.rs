@@ -23,10 +23,17 @@ mod tests;
 mod tests_items;
 pub mod tethers;
 
+pub use doors_elevators::{
+    should_skip_redundant_door_action, DoorActionKind, DoorSyncGuard, DOOR_MOVEMENT_CLOSING,
+    DOOR_MOVEMENT_NONE, DOOR_MOVEMENT_OPENING, DOOR_OPEN_AJAR, DOOR_OPEN_CLOSED, DOOR_OPEN_FULL,
+    DOOR_OUTBOUND_DEDUP_SECS, DOOR_REMOTE_REBOUND_SUPPRESS_SECS, DOOR_REMOTE_SAME_ECHO_SECS,
+    OFFSET_DOOR_ENGAGED, OFFSET_DOOR_MOVEMENT,
+};
 pub use hook_registry::GameplayHooks;
 pub use hooks::{
-    clamp_mp_time_scale, drain_local_events, filter_mp_fast_forward, is_mp_time_lock_active,
-    is_outbound_sync_enabled, set_mp_time_lock_active, set_outbound_sync_enabled,
+    clamp_mp_time_scale, door_engage_action_for_movement, drain_local_events,
+    filter_mp_fast_forward, is_mp_time_lock_active, is_outbound_sync_enabled,
+    set_mp_time_lock_active, set_outbound_sync_enabled, RVA_DOOR_ENGAGE,
     RVA_PLAYER_MANAGER_SET_FAST_FORWARD,
 };
 pub use hooks_items::clear_security_throttle_cache;

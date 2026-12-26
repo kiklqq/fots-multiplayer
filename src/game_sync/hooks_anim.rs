@@ -15,7 +15,9 @@ use crate::avatar::{
     is_protected_avatar_animator_ptr, is_protected_avatar_ptr, is_unity_object_alive,
 };
 use crate::game_sync::hooks::{is_outbound_sync_enabled, push_local_event, GameplayHookTarget};
-pub use crate::game_sync::peer_ops_state::can_open_remote_peer_inventory;
+pub use crate::game_sync::peer_ops_state::{
+    can_open_remote_peer_inventory, can_start_carry_remote_peer,
+};
 pub(crate) use crate::game_sync::peer_ops_state::{
     clear_all_peer_bound_arms, is_peer_busy_in_carry, is_peer_hands_bound,
     local_carried_by_peer_id, local_carrying_style, local_carrying_target_peer_id,
@@ -872,13 +874,14 @@ unsafe extern "C-unwind" fn detour_char_can_execute_operation(
                     target_peer_id,
                     is_peer_hands_bound(target_peer_id),
                 ),
-                MP_CMD_CARRY_SHOULDER | MP_CMD_CARRY_FRONT => {
-                    local_mode == 0
-                        && local_carrying == 0
-                        && local_carried == 0
-                        && target_peer_id != 0
-                        && !target_busy
-                }
+                MP_CMD_CARRY_SHOULDER | MP_CMD_CARRY_FRONT => can_start_carry_remote_peer(
+                    local_mode,
+                    target_mode,
+                    local_carrying,
+                    local_carried,
+                    target_peer_id,
+                    target_busy,
+                ),
                 MP_CMD_CARRY_PUTDOWN => target_peer_id != 0 && local_carrying == target_peer_id,
                 _ => false,
             };
@@ -966,6 +969,11 @@ unsafe extern "C-unwind" fn detour_char_execute_operation(
                         PeerActionKind::HelpStandUp
                     }
                     MP_CMD_CARRY_SHOULDER => {
+                        let target_mode: i32 =
+                            read_field(this, offsets::proto::character::instance::CONTROL_MODE);
+                        if target_mode == 0 {
+                            return OPERATION_STATE_FAILURE;
+                        }
                         play_local_operation_anim(
                             local_char,
                             ANIM_LAYER_SUFFIX_FULL_BODY,
@@ -976,6 +984,11 @@ unsafe extern "C-unwind" fn detour_char_execute_operation(
                         }
                     }
                     MP_CMD_CARRY_FRONT => {
+                        let target_mode: i32 =
+                            read_field(this, offsets::proto::character::instance::CONTROL_MODE);
+                        if target_mode == 0 {
+                            return OPERATION_STATE_FAILURE;
+                        }
                         play_local_operation_anim(
                             local_char,
                             ANIM_LAYER_SUFFIX_FULL_BODY,

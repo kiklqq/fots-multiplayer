@@ -290,6 +290,35 @@ pub struct RemoteRagdollPoseState {
     pub ik_disabled_for_ragdoll: bool,
     pub saved_ik_enabled: [bool; 5],
     pub received_count: u32,
+    /// Optional live world-space carry handle anchor (`#342`/`#346`): when `Some(anchor)`,
+    /// locks `Hips` directly onto `anchor` with zero RTT lag while preserving all 16 live child
+    /// ragdoll bone rotations.
+    pub carry_anchor_override: Option<NetVec3>,
+}
+
+/// Resolve the target world `Hips` position for remote ragdoll playback: when actively carried
+/// (`carry_anchor_override = Some(anchor)`), lock directly onto `anchor` (zero RTT lag);
+/// otherwise EMA-smooth toward `incoming_hips_pos`.
+#[inline]
+pub fn resolve_ragdoll_hips_pos(
+    incoming_hips_pos: NetVec3,
+    current_hips_pos: Option<NetVec3>,
+    alpha: f32,
+    carry_anchor_override: Option<NetVec3>,
+) -> NetVec3 {
+    if let Some(anchor) = carry_anchor_override {
+        if anchor.x.is_finite() && anchor.y.is_finite() && anchor.z.is_finite() {
+            return anchor;
+        }
+    }
+    match current_hips_pos {
+        Some(cur) => NetVec3::new(
+            cur.x + (incoming_hips_pos.x - cur.x) * alpha,
+            cur.y + (incoming_hips_pos.y - cur.y) * alpha,
+            cur.z + (incoming_hips_pos.z - cur.z) * alpha,
+        ),
+        None => incoming_hips_pos,
+    }
 }
 
 impl RemoteRagdollPoseState {
@@ -460,14 +489,12 @@ pub(crate) unsafe fn step_remote_ragdoll_pose(
     let dt = dt_secs.clamp(0.0, 0.25);
     let alpha = 1.0 - (-RAGDOLL_BONE_SMOOTH_HZ * dt).exp();
 
-    let next_hips_pos = match state.current_hips_pos {
-        Some(cur) => NetVec3::new(
-            cur.x + (target.hips_pos.x - cur.x) * alpha,
-            cur.y + (target.hips_pos.y - cur.y) * alpha,
-            cur.z + (target.hips_pos.z - cur.z) * alpha,
-        ),
-        None => target.hips_pos,
-    };
+    let next_hips_pos = resolve_ragdoll_hips_pos(
+        target.hips_pos,
+        state.current_hips_pos,
+        alpha,
+        state.carry_anchor_override,
+    );
     let next_hips_rot = match state.current_hips_rot {
         Some(cur) => slerp_unit_quat(cur, target.hips_rot, alpha),
         None => target.hips_rot.normalized(),

@@ -4,7 +4,8 @@ use crate::avatar::{
     apply_character_preset_and_appearance, compute_right_offset_spawn,
     enumerate_available_character_names, peer_id_for_avatar_ptr, read_local_character_splats,
     read_local_character_vitals, read_world_ready_flags, remove_local_carrier_attachment,
-    set_remote_carrier_attachment, tick_local_carried_physics, tick_pending_peer_push,
+    resolve_character_carry_anchor, set_remote_carrier_attachment, tick_local_carried_physics,
+    tick_pending_peer_push,
 };
 use crate::controller::MultiplayerController;
 use crate::game_sync::{
@@ -171,6 +172,13 @@ impl MultiplayerController {
                         locked,
                         open,
                     } => {
+                        if !self.door_sync_guard.allow_local_outbound(
+                            door_guid,
+                            &action,
+                            self.sim_time_secs,
+                        ) {
+                            continue;
+                        }
                         self.shadow_ledger
                             .record_door(door_guid, action.clone(), locked, open);
                         self.push_log(
@@ -379,6 +387,17 @@ impl MultiplayerController {
         }
 
         // 7. Auto-clone independent remote dummy avatars & apply interpolated poses.
+        // Update live local-carrier anchor BEFORE section 7 pose apply so `carried_clone` has
+        // zero 1-frame lag behind `localChar`'s shoulder/front handle while walking (`#347`).
+        if world_playing_ready && il2cpp_ready && self.local_peer_id != 0 {
+            if let Some((carried_peer_id, style)) = self.carry_table.carrying(self.local_peer_id) {
+                let anchor = unsafe { read_local_character() }
+                    .and_then(|lc| unsafe { resolve_character_carry_anchor(lc, style) });
+                self.scene_bridge
+                    .avatars_mut()
+                    .set_peer_carry_anchor_override(carried_peer_id, anchor);
+            }
+        }
         let avatar_bind_ready = world_playing_ready
             && !self.awaiting_snapshot_load_finish
             && self.pending_world_load_path.is_none()
@@ -473,10 +492,31 @@ impl MultiplayerController {
         }
 
         // 7b. Co-op carry per-frame maintenance:
+        // - Refresh live carrier anchors for any observer-watched remote carry pairs (`#347`).
         // - Auto-drop if the local carrier enters ragdoll/unconscious (`controlMode != 0`).
         // - Drive spring-damper physics on the carried local peer toward the carrier clone's
         //   freshly updated vanilla `carriersData` anchor.
         if world_playing_ready && il2cpp_ready && self.local_peer_id != 0 {
+            let remote_pairs: Vec<(u32, u32, crate::protocol::CarryStyle)> = self
+                .carry_table
+                .map()
+                .iter()
+                .filter_map(|(&carrier_id, &(carried_id, style))| {
+                    (carrier_id != self.local_peer_id && carried_id != self.local_peer_id)
+                        .then_some((carrier_id, carried_id, style))
+                })
+                .collect();
+            for (carrier_id, carried_id, style) in remote_pairs {
+                let anchor = self
+                    .scene_bridge
+                    .avatars()
+                    .bound_raw_ptr(carrier_id)
+                    .and_then(|c| unsafe { resolve_character_carry_anchor(c, style) });
+                self.scene_bridge
+                    .avatars_mut()
+                    .set_peer_carry_anchor_override(carried_id, anchor);
+            }
+
             if let Some(local_char) = unsafe { read_local_character() } {
                 if let Some((carried_peer_id, _style)) =
                     self.carry_table.carrying(self.local_peer_id)
