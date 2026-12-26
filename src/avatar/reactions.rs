@@ -273,19 +273,19 @@ static METHOD_AUDIO_SET_PITCH: CachedMethod = CachedMethod::new(
     "UnityEngine.AudioSource::set_pitch",
 );
 
-/// Global multiplayer character voice/vocal mute flag (`#411` / `#412` / `#414`):
+/// Global multiplayer spoken story voice-over mute flag (`#411` / `#412` / `#414` / `#499`):
 /// set `true` while `mode != NetMode::Offline` and `false` on disconnect so single-player keeps
-/// normal voice-over while MP completely silences Sandy/character voice-over & breathing/groans.
+/// normal voice-over while MP silences Sandy's spoken story voice-over (`audioSourceConversation`)
+/// and leaves natural breathing/panting/gasping (`audioSourceBreathing`) and hit vocalizations audible.
 static MP_MUTE_CHARACTER_VOICES: AtomicBool = AtomicBool::new(false);
 
-/// Set whether multiplayer character voice-over, spoken reaction subtitles, and vocal/breathing
-/// audio are muted (`#411` / `#414`).
+/// Set whether multiplayer spoken story voice-over is muted (`#411` / `#414` / `#499`).
 #[inline]
 pub fn set_character_voices_muted(muted: bool) {
     MP_MUTE_CHARACTER_VOICES.store(muted, Ordering::Release);
 }
 
-/// Returns `true` when multiplayer character voice-over & vocal/breathing audio are muted.
+/// Returns `true` when multiplayer spoken story voice-over is muted.
 #[inline]
 pub fn are_character_voices_muted() -> bool {
     MP_MUTE_CHARACTER_VOICES.load(Ordering::Acquire)
@@ -299,9 +299,10 @@ pub fn should_block_remote_speech_for_voice_mute(voices_muted: bool, node_full_n
     voices_muted && !node_full_name.trim().is_empty()
 }
 
-/// Mute or unmute `character`'s voice `AudioSource`s (`actor.audioSourceConversation +0x1A8` and
-/// `character.audioSourceBreathing +0x938`), calling `AudioSource::Stop()` when muting (`#412`/`#414`).
-/// Leaves body/foot/hand/arm/leg SFX `AudioSource`s completely untouched.
+/// Mute or unmute ONLY `character`'s spoken story voice-over `AudioSource`
+/// (`actor.audioSourceConversation +0x1A8`), calling `AudioSource::Stop()` when muting, while
+/// explicitly keeping `character.audioSourceBreathing (+0x938)` UNMUTED (`set_mute(false)`) so
+/// natural breathing, panting, gasping, and body/foot SFX always play (`#499`).
 ///
 /// # Safety
 /// Must be called on the Unity main thread.
@@ -325,19 +326,21 @@ pub unsafe fn sync_character_voice_audio_mute(character: *mut Il2CppObject, mute
         read_field(character, OFFSET_CHARACTER_AUDIO_SOURCE_BREATHING);
 
     let mut updated = 0usize;
-    let mut prev_ptr: *mut Il2CppObject = core::ptr::null_mut();
-    for src in [conv_src, breath_src] {
-        if !is_unity_object_alive(src) || src == prev_ptr {
-            continue;
-        }
-        prev_ptr = src;
+    if is_unity_object_alive(conv_src) {
         let mut mute_flag: u8 = u8::from(muted);
-        if METHOD_AUDIO_SET_MUTE.call1(src, &mut mute_flag).is_ok() {
+        if METHOD_AUDIO_SET_MUTE
+            .call1(conv_src, &mut mute_flag)
+            .is_ok()
+        {
             updated += 1;
         }
         if muted {
-            let _ = METHOD_AUDIO_STOP.call0(src);
+            let _ = METHOD_AUDIO_STOP.call0(conv_src);
         }
+    }
+    if is_unity_object_alive(breath_src) && breath_src != conv_src {
+        let mut unmuted: u8 = 0;
+        let _ = METHOD_AUDIO_SET_MUTE.call1(breath_src, &mut unmuted);
     }
     updated
 }
@@ -529,14 +532,6 @@ pub unsafe fn play_remote_vocal_on_clone(
     local_char: *mut Il2CppObject,
     event: &CharacterVocalEvent,
 ) -> bool {
-    if are_character_voices_muted()
-        && matches!(
-            event,
-            CharacterVocalEvent::DamageComment { .. } | CharacterVocalEvent::Breathing { .. }
-        )
-    {
-        return false;
-    }
     if !is_unity_object_alive(clone_char) || (!local_char.is_null() && clone_char == local_char) {
         return false;
     }
@@ -565,9 +560,16 @@ pub unsafe fn play_remote_vocal_on_clone(
             ..
         } => {
             let type_tag = resolve_string_tag(repo, type_str);
+            // When spoken story voice-over mutes `audioSourceConversation (+0x1A8)`, play remote
+            // hit/pain vocal reactions on unmuted `audioSourceBreathing (+0x938)` (`#499`).
+            let audio_off = if are_character_voices_muted() {
+                OFFSET_CHARACTER_AUDIO_SOURCE_BREATHING
+            } else {
+                OFFSET_ACTOR_AUDIO_SOURCE_CONVERSATION
+            };
             (
                 OFFSET_REPOSITORY_HIT_COMMENT_SOUNDS,
-                OFFSET_ACTOR_AUDIO_SOURCE_CONVERSATION,
+                audio_off,
                 vec![race_tag, type_tag, core::ptr::null_mut(), breath_tag],
                 intensity.clamp(0.25, 1.0),
                 true,

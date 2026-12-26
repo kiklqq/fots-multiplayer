@@ -288,9 +288,6 @@ unsafe extern "C-unwind" fn detour_char_play_damage_comment(
     can_interrupt_conversation: u8,
     method: *const MethodInfo,
 ) {
-    if should_mute_actor_voice(this) {
-        return;
-    }
     let orig_addr = ORIG_CHAR_PLAY_DAMAGE_COMMENT.load(Ordering::Acquire);
     if orig_addr != 0 {
         let orig: FnCharPlayDamageComment = core::mem::transmute(orig_addr);
@@ -468,9 +465,6 @@ unsafe extern "C-unwind" fn detour_char_exec_breathing(
     direction_str: *mut RawIl2CppString,
     method: *const MethodInfo,
 ) {
-    if should_mute_actor_voice(this) {
-        return;
-    }
     let orig_addr = ORIG_CHAR_EXEC_BREATHING.load(Ordering::Acquire);
     if orig_addr != 0 {
         let orig: FnCharExecBreathing = core::mem::transmute(orig_addr);
