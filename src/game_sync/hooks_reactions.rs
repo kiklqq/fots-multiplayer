@@ -459,6 +459,63 @@ unsafe extern "C-unwind" fn detour_char_stop_body_expression(
     }
 }
 
+/// Resolve the effective `Proto.Character::ExecBreathing` sound tag (`#547`/`#548`):
+/// - `orgasm > 0.0` -> `"pleasurehigh"`
+/// - `pleasure >= 0.25 && pleasure > fatigue` -> `"pleasurelow"`
+/// - otherwise `raw_type.trim()` (e.g. `"fast"` or `"soft"`).
+pub fn resolve_effective_breathing_type(
+    raw_type: &str,
+    orgasm: f32,
+    pleasure: f32,
+    fatigue: f32,
+) -> String {
+    if orgasm.is_finite() && orgasm > 0.0 {
+        "pleasurehigh".to_string()
+    } else if pleasure.is_finite() && fatigue.is_finite() && pleasure >= 0.25 && pleasure > fatigue
+    {
+        "pleasurelow".to_string()
+    } else {
+        raw_type.trim().to_string()
+    }
+}
+
+unsafe fn read_model_trait_unit(model: *mut Il2CppObject, field_off: usize, default: f32) -> f32 {
+    let trait_ptr: *mut Il2CppObject = read_field(model, field_off);
+    if trait_ptr.is_null() {
+        return default;
+    }
+    let val: f32 = read_field(trait_ptr, crate::avatar::clone_traits::OFFSET_TRAIT_VALUE);
+    if val.is_finite() {
+        val.clamp(0.0, 1.0)
+    } else {
+        default
+    }
+}
+
+unsafe fn read_local_breathing_traits(character: *mut Il2CppObject) -> (f32, f32, f32) {
+    let model: *mut Il2CppObject =
+        read_field(character, offsets::proto::character::instance::MODEL);
+    if !crate::avatar::is_unity_object_alive(model) {
+        return (0.0, 0.0, 0.0);
+    }
+    let orgasm = read_model_trait_unit(
+        model,
+        crate::avatar::vitals::OFFSET_CHARACTER_MODEL_ORGASM,
+        0.0,
+    );
+    let pleasure = read_model_trait_unit(
+        model,
+        crate::avatar::vitals::OFFSET_CHARACTER_MODEL_PLEASURE,
+        0.0,
+    );
+    let stamina = read_model_trait_unit(
+        model,
+        crate::avatar::vitals::OFFSET_CHARACTER_MODEL_STAMINA,
+        1.0,
+    );
+    (orgasm, pleasure, (1.0 - stamina).clamp(0.0, 1.0))
+}
+
 unsafe extern "C-unwind" fn detour_char_exec_breathing(
     this: *mut Il2CppObject,
     type_str: *mut RawIl2CppString,
@@ -469,6 +526,31 @@ unsafe extern "C-unwind" fn detour_char_exec_breathing(
     if orig_addr != 0 {
         let orig: FnCharExecBreathing = core::mem::transmute(orig_addr);
         orig(this, type_str, direction_str, method);
+    }
+
+    if is_outbound_sync_enabled()
+        && !is_suppressed(SuppressCategory::Speech)
+        && is_local_player_ptr(this)
+        && read_field::<u8>(this, offsets::proto::actor::instance::IS_SPEAKING) == 0
+    {
+        let raw_type = Il2CppString::from_raw(type_str)
+            .map(|s| s.to_rust_string())
+            .unwrap_or_default();
+        let dir = Il2CppString::from_raw(direction_str)
+            .map(|s| s.to_rust_string().trim().to_string())
+            .unwrap_or_default();
+        let (orgasm, pleasure, fatigue) = read_local_breathing_traits(this);
+        let effective_type = resolve_effective_breathing_type(&raw_type, orgasm, pleasure, fatigue);
+        if !effective_type.is_empty()
+            && should_emit_vocal("breath", &format!("{effective_type}:{dir}"))
+        {
+            push_local_event(LocalGameEvent::CharacterVocal(
+                CharacterVocalEvent::Breathing {
+                    type_str: effective_type,
+                    direction_str: dir,
+                },
+            ));
+        }
     }
 }
 
@@ -511,4 +593,33 @@ pub(crate) fn reaction_hook_targets() -> [GameplayHookTarget; 6] {
             &ORIG_CHAR_EXEC_BREATHING,
         ),
     ]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::resolve_effective_breathing_type;
+
+    #[test]
+    fn breathing_type_resolves_orgasm_pleasure_and_fatigue_fallback() {
+        assert_eq!(
+            resolve_effective_breathing_type("fast", 0.4, 0.1, 0.9),
+            "pleasurehigh"
+        );
+        assert_eq!(
+            resolve_effective_breathing_type("soft", 0.0, 0.45, 0.2),
+            "pleasurelow"
+        );
+        assert_eq!(
+            resolve_effective_breathing_type("fast", 0.0, 0.45, 0.6),
+            "fast"
+        );
+        assert_eq!(
+            resolve_effective_breathing_type(" soft ", 0.0, 0.24, 0.0),
+            "soft"
+        );
+        assert_eq!(
+            resolve_effective_breathing_type("fast", f32::NAN, f32::NAN, 0.0),
+            "fast"
+        );
+    }
 }

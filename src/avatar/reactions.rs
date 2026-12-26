@@ -19,7 +19,7 @@ use fots_modloader_sdk::unity::{
     get_game_manager_instance, is_unity_object_alive, read_repository, Component, Transform,
 };
 use std::collections::VecDeque;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
 /// Verified `Proto.Actor` / `Proto.Character` audio & subtitle offsets (`dump.cs`).
 pub const OFFSET_ACTOR_SUBTITLE: usize = 0x1A0;
@@ -455,6 +455,19 @@ pub unsafe fn refresh_clone_audio_muffling(clone_char: *mut Il2CppObject) {
     }
 }
 
+/// Cycling index for multi-clip `DetectableSoundTemplate` banks so panting/moaning/zap audio
+/// varies naturally instead of always replaying `clips[0]` (`#547`/`#548`).
+static CLIPS_CYCLE_COUNTER: AtomicUsize = AtomicUsize::new(0);
+
+#[inline]
+pub(crate) fn next_sound_clip_index(len: usize) -> usize {
+    if len <= 1 {
+        0
+    } else {
+        CLIPS_CYCLE_COUNTER.fetch_add(1, Ordering::Relaxed) % len
+    }
+}
+
 pub(crate) unsafe fn play_clip_on_audio_source(
     clone_src: *mut Il2CppObject,
     local_src: *mut Il2CppObject,
@@ -468,6 +481,7 @@ pub(crate) unsafe fn play_clip_on_audio_source(
     if !local_src.is_null() && clone_src == local_src {
         return false;
     }
+    let mut unmuted: u8 = 0;
     let mut spatial_3d: f32 = 1.0;
     let mut vol = if volume.is_finite() {
         volume.clamp(0.0, 1.0)
@@ -479,6 +493,7 @@ pub(crate) unsafe fn play_clip_on_audio_source(
     } else {
         1.0
     };
+    let _ = METHOD_AUDIO_SET_MUTE.call1(clone_src, &mut unmuted);
     let _ = METHOD_AUDIO_SET_SPATIAL_BLEND.call1(clone_src, &mut spatial_3d);
     if METHOD_AUDIO_SET_CLIP.call1(clone_src, clip).is_err() {
         return false;
@@ -624,9 +639,16 @@ pub unsafe fn play_remote_vocal_on_clone(
     let Some(clips) = Il2CppList::<*mut Il2CppObject>::from_raw(clips_ptr) else {
         return false;
     };
-    let Some(&clip) = clips.as_slice().iter().find(|&&c| is_unity_object_alive(c)) else {
+    let live_clips: Vec<*mut Il2CppObject> = clips
+        .as_slice()
+        .iter()
+        .copied()
+        .filter(|&c| is_unity_object_alive(c))
+        .collect();
+    if live_clips.is_empty() {
         return false;
-    };
+    }
+    let clip = live_clips[next_sound_clip_index(live_clips.len())];
 
     let pitch_min: f32 = read_field(tmpl, OFFSET_SOUND_TEMPLATE_PITCH_RANGE);
     let pitch_max: f32 = read_field(tmpl, OFFSET_SOUND_TEMPLATE_PITCH_RANGE + 4);

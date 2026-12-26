@@ -10,7 +10,12 @@
 //!   (`0x8F8780`) and `Trait::set_Value` (`0x8F8E80`) use `invoke_managed_instance`.
 //! - Every RVA used here is verified non-ICF (`count=1`) in `dump.cs`.
 
-use crate::avatar::clone_traits::OFFSET_TRAIT_VALUE;
+use crate::avatar::clone_traits::{OFFSET_TRAIT_VALUE, RVA_BEHAVIOUR_GET_IS_ACTIVE_AND_ENABLED};
+use crate::avatar::reactions::{
+    next_sound_clip_index, play_clip_on_audio_source, OFFSET_CHARACTER_AUDIO_SOURCE_BODY,
+    OFFSET_SOUND_TEMPLATE_CLIPS, OFFSET_SOUND_TEMPLATE_PITCH_RANGE,
+    OFFSET_SOUND_TEMPLATE_VOLUME_RANGE,
+};
 use crate::avatar::skin::strip_clone_suffix;
 use crate::avatar::vitals::{
     OFFSET_CHARACTER_MODEL_COMFORT, OFFSET_CHARACTER_MODEL_FOCUS, OFFSET_CHARACTER_MODEL_STAMINA,
@@ -20,21 +25,22 @@ use crate::game_sync::hooks_anim::{
     OFFSET_CHARACTER_OP_LEFT_HAND, OFFSET_CHARACTER_OP_RIGHT_HAND,
     RVA_CHARACTER_GET_ITEMS_ON_OPERATOR,
 };
-use crate::plugin::log_info_host;
+use crate::plugin::{log_info_host, log_warn_host};
 use crate::protocol::{DeviceControlKind, InjectorMode, ShockCommand, VibeCommand};
 use crate::suppress::{SuppressCategory, SuppressGuard};
 use core::ffi::c_void;
 use fots_modloader_il2cpp::Il2CppObject;
 use fots_modloader_sdk::generated::{offsets, types, TypeMeta};
 use fots_modloader_sdk::il2cpp::{
-    read_field, read_string_field, write_value_field, CachedRvaMethod, Il2CppArray, Il2CppList,
+    read_field, read_string_field, resolve_class, write_value_field, CachedRvaMethod, Il2CppArray,
+    Il2CppList,
 };
 use fots_modloader_sdk::il2cpp_args;
 use fots_modloader_sdk::unity::{
     is_unity_object_alive, read_unity_object_name, Component, GameObject,
 };
-use std::collections::HashSet;
-use std::sync::Mutex;
+use std::collections::{HashMap, HashSet};
+use std::sync::{Mutex, OnceLock};
 
 /// Lowercase ActionWheel command identifiers for Wave 2 Remote & Bio-Injector ops (`#447`).
 pub const MP_CMD_PAIR_REMOTE: &str = "mp_pair_remote";
@@ -72,10 +78,27 @@ pub const TYPE_PROTO_TRAIT: TypeMeta = TypeMeta {
     typedef_index: 2783,
 };
 
-/// Verified `Proto.ItemEgg` instance field offsets (`dump.cs` TypeDefIndex 2268).
+/// Verified `Proto.ItemEgg`, `Proto.Item`, and `Proto.ItemZapper` instance field offsets (`dump.cs`).
+pub const OFFSET_ITEM_EXTENSIONS: usize = 0x438;
 pub const OFFSET_ITEM_EGG_VIBRATE_SPEED_FACTOR: usize = 0x68;
 pub const OFFSET_ITEM_EGG_VIBRATE_STRENGTH_FACTOR: usize = 0x6C;
+pub const OFFSET_ITEM_EGG_VIBRATE_TIME: usize = 0x70;
+pub const OFFSET_ITEM_EGG_STIM_INFLATED: usize = 0x74;
+pub const OFFSET_ITEM_EGG_STIM_DEFLATED: usize = 0x78;
+pub const OFFSET_ITEM_EGG_MAX_PLEASURE: usize = 0xBC;
 pub const OFFSET_ITEM_EGG_PATTERNS: usize = 0xC8;
+pub const OFFSET_ITEM_EGG_VIBRATE_MASTER_FACTOR: usize = 0xD0;
+pub const OFFSET_ITEM_ZAPPER_SHORT_EFFECTS: usize = 0x60;
+pub const OFFSET_ITEM_ZAPPER_LONG_EFFECTS: usize = 0x68;
+pub const OFFSET_ITEM_ZAPPER_AUDIO_SOURCE: usize = 0x70;
+pub const OFFSET_ZAP_EFFECT_SOUND: usize = 0x18;
+pub const OFFSET_ZAP_EFFECT_MIN_POWER: usize = 0x2C;
+
+/// Remote Vibe stimulation multiplier bounds (`#548`: default 4x stronger without pitch distortion).
+pub const DEFAULT_VIBE_STIM_MULTIPLIER: f32 = 4.0;
+pub const MIN_VIBE_STIM_MULTIPLIER: f32 = 0.5;
+pub const MAX_VIBE_STIM_MULTIPLIER: f32 = 8.0;
+pub const MIN_VIBE_BASE_STIM: f32 = 0.25;
 
 /// Verified non-ICF (`count=1`) RVAs for Wave 2 device & injector execution (`#438`).
 pub const RVA_ITEM_GET_CONTENTS: usize = 0x7E5740;
@@ -169,6 +192,66 @@ static METHOD_CHAR_UPDATE_SKIN_SHINE_DEV: CachedRvaMethod = CachedRvaMethod::new
     RVA_CHARACTER_UPDATE_SKIN_SHINE,
     "Proto.Character::UpdateSkinShine",
 );
+static METHOD_BEHAVIOUR_IS_ACTIVE_AND_ENABLED_DEV: CachedRvaMethod = CachedRvaMethod::new(
+    types::unity_engine::BEHAVIOUR,
+    b"get_isActiveAndEnabled\0",
+    0,
+    RVA_BEHAVIOUR_GET_IS_ACTIVE_AND_ENABLED,
+    "UnityEngine.Behaviour::get_isActiveAndEnabled",
+);
+
+type EggBaselineMap = HashMap<usize, (f32, f32, f32)>;
+
+/// Per-`ItemEgg` original `(orig_inflated, orig_deflated, current_mult)` baseline so repeated
+/// `VibeCommand::Pattern` / `Strength` calls scale cleanly without compounding (`#548`).
+static EGG_STIM_BASELINES: OnceLock<Mutex<EggBaselineMap>> = OnceLock::new();
+
+fn egg_stim_baselines() -> &'static Mutex<EggBaselineMap> {
+    EGG_STIM_BASELINES.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+/// Pure calculation of scaled `(stim_inflated, stim_deflated, pitch_safe_strength)` for `ItemEgg`
+/// (`#548`): multiplies stimulation up to `8x` while keeping buzz pitch/strength inside `0.8..=1.35`.
+pub fn compute_vibe_egg_params(
+    orig_inflated: f32,
+    orig_deflated: f32,
+    mult: f32,
+) -> (f32, f32, f32) {
+    let m = if mult.is_finite() {
+        mult.clamp(MIN_VIBE_STIM_MULTIPLIER, MAX_VIBE_STIM_MULTIPLIER)
+    } else {
+        DEFAULT_VIBE_STIM_MULTIPLIER
+    };
+    let base_inf = if orig_inflated.is_finite() {
+        orig_inflated.max(MIN_VIBE_BASE_STIM)
+    } else {
+        MIN_VIBE_BASE_STIM
+    };
+    let base_def = if orig_deflated.is_finite() {
+        orig_deflated.max(MIN_VIBE_BASE_STIM)
+    } else {
+        MIN_VIBE_BASE_STIM
+    };
+    let pitch_safe_strength = (0.8 + (m / MAX_VIBE_STIM_MULTIPLIER) * 0.55).clamp(0.8, 1.35);
+    (base_inf * m, base_def * m, pitch_safe_strength)
+}
+
+/// Pure decision for `ItemZapper::Zap(power, duration)` effective duration (`#547`/`#548`):
+/// forces synchronous `0.0` (`shortZapEffects`) whenever the worn `ItemZapper` GameObject is
+/// disabled (`!active_and_enabled`) or `longZapEffects` is empty, preventing silent hung zappers.
+pub fn resolve_zapper_effective_duration(
+    requested_duration: f32,
+    active_and_enabled: bool,
+    has_long_effects: bool,
+) -> f32 {
+    if !requested_duration.is_finite() || requested_duration <= 0.0 {
+        return 0.0;
+    }
+    if !active_and_enabled || !has_long_effects {
+        return 0.0;
+    }
+    requested_duration.clamp(0.2, 4.0)
+}
 
 fn normalize_device_name(name: &str) -> String {
     strip_clone_suffix(name).trim().to_ascii_lowercase()
@@ -294,25 +377,97 @@ unsafe fn collect_worn_item_extensions(
     let Some(list) = Il2CppList::<*mut Il2CppObject>::from_raw(list_ptr) else {
         return Vec::new();
     };
+    let target_cls = resolve_class(ext_meta).ok();
     let mut seen: HashSet<usize> = HashSet::new();
     let mut found = Vec::new();
     for &item in list.as_slice() {
         if !is_unity_object_alive(item) {
             continue;
         }
-        let Some(item_go) = Component::game_object(item) else {
-            continue;
-        };
-        for comp in GameObject::get_components_in_children(item_go, ext_meta, true) {
-            if is_unity_object_alive(comp) && seen.insert(comp as usize) {
-                found.push(comp);
+        // Scan `Item.extensions (+0x438)` directly in case attachment forms were reparented (`#547`).
+        if let Some(cls) = target_cls {
+            let exts_ptr: *mut Il2CppObject = read_field(item, OFFSET_ITEM_EXTENSIONS);
+            if let Some(exts) = Il2CppList::<*mut Il2CppObject>::from_raw(exts_ptr) {
+                for &ext in exts.as_slice() {
+                    if is_unity_object_alive(ext)
+                        && (*ext).klass == cls
+                        && seen.insert(ext as usize)
+                    {
+                        found.push(ext);
+                    }
+                }
+            }
+        }
+        if let Some(item_go) = Component::game_object(item) {
+            for comp in GameObject::get_components_in_children(item_go, ext_meta, true) {
+                if is_unity_object_alive(comp) && seen.insert(comp as usize) {
+                    found.push(comp);
+                }
             }
         }
     }
     found
 }
 
-/// Execute a remote [`VibeCommand`] on every worn `Proto.ItemEgg` (`egg1`) on `local_char` (`#447`).
+unsafe fn get_or_update_egg_baseline(
+    egg: *mut Il2CppObject,
+    new_mult: Option<f32>,
+) -> (f32, f32, f32) {
+    let key = egg as usize;
+    let mut map = egg_stim_baselines()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    let entry = map.entry(key).or_insert_with(|| {
+        let orig_inf: f32 = read_field(egg, OFFSET_ITEM_EGG_STIM_INFLATED);
+        let orig_def: f32 = read_field(egg, OFFSET_ITEM_EGG_STIM_DEFLATED);
+        (orig_inf, orig_def, DEFAULT_VIBE_STIM_MULTIPLIER)
+    });
+    if let Some(m) = new_mult {
+        entry.2 = if m.is_finite() {
+            m.clamp(MIN_VIBE_STIM_MULTIPLIER, MAX_VIBE_STIM_MULTIPLIER)
+        } else {
+            DEFAULT_VIBE_STIM_MULTIPLIER
+        };
+    }
+    *entry
+}
+
+unsafe fn ensure_egg_active_stimulation_fields(egg: *mut Il2CppObject, mult_override: Option<f32>) {
+    let (orig_inf, orig_def, mult) = get_or_update_egg_baseline(egg, mult_override);
+    let (new_inf, new_def, pitch_safe_strength) = compute_vibe_egg_params(orig_inf, orig_def, mult);
+
+    write_value_field::<f32>(egg, OFFSET_ITEM_EGG_STIM_INFLATED, new_inf);
+    write_value_field::<f32>(egg, OFFSET_ITEM_EGG_STIM_DEFLATED, new_def);
+    write_value_field::<f32>(egg, OFFSET_ITEM_EGG_VIBRATE_TIME, 0.0);
+
+    let cur_master: f32 = read_field(egg, OFFSET_ITEM_EGG_VIBRATE_MASTER_FACTOR);
+    if !cur_master.is_finite() || cur_master < 0.99 {
+        write_value_field::<f32>(egg, OFFSET_ITEM_EGG_VIBRATE_MASTER_FACTOR, 1.0);
+    }
+    let cur_max_pleasure: f32 = read_field(egg, OFFSET_ITEM_EGG_MAX_PLEASURE);
+    if !cur_max_pleasure.is_finite() || cur_max_pleasure < 10.0 {
+        write_value_field::<f32>(egg, OFFSET_ITEM_EGG_MAX_PLEASURE, 10.0);
+    }
+    if mult_override.is_some() {
+        write_value_field::<f32>(
+            egg,
+            OFFSET_ITEM_EGG_VIBRATE_SPEED_FACTOR,
+            pitch_safe_strength,
+        );
+        write_value_field::<f32>(
+            egg,
+            OFFSET_ITEM_EGG_VIBRATE_STRENGTH_FACTOR,
+            pitch_safe_strength,
+        );
+    } else {
+        let cur_strength: f32 = read_field(egg, OFFSET_ITEM_EGG_VIBRATE_STRENGTH_FACTOR);
+        if !cur_strength.is_finite() || cur_strength < 0.99 {
+            write_value_field::<f32>(egg, OFFSET_ITEM_EGG_VIBRATE_STRENGTH_FACTOR, 1.0);
+        }
+    }
+}
+
+/// Execute a remote [`VibeCommand`] on every worn `Proto.ItemEgg` (`egg1`) on `local_char` (`#447`/`#548`).
 ///
 /// # Safety
 /// Unity main thread only.
@@ -333,6 +488,9 @@ pub unsafe fn apply_local_vibe_command(local_char: *mut Il2CppObject, cmd: VibeC
                     .call1(egg, &mut clamped)
                     .is_ok()
                 {
+                    if clamped >= 0 {
+                        ensure_egg_active_stimulation_fields(egg, None);
+                    }
                     applied = true;
                 }
             }
@@ -347,13 +505,7 @@ pub unsafe fn apply_local_vibe_command(local_char: *mut Il2CppObject, cmd: VibeC
                 }
             }
             VibeCommand::Strength(factor) => {
-                let f = if factor.is_finite() {
-                    factor.clamp(0.2, 2.0)
-                } else {
-                    1.0
-                };
-                write_value_field::<f32>(egg, OFFSET_ITEM_EGG_VIBRATE_SPEED_FACTOR, f);
-                write_value_field::<f32>(egg, OFFSET_ITEM_EGG_VIBRATE_STRENGTH_FACTOR, f);
+                ensure_egg_active_stimulation_fields(egg, Some(factor));
                 applied = true;
             }
         }
@@ -362,7 +514,7 @@ pub unsafe fn apply_local_vibe_command(local_char: *mut Il2CppObject, cmd: VibeC
         log_info_host(
             "mp-avatar",
             format!(
-                "applied remote VibeCommand::{cmd:?} on localChar=0x{:X}",
+                "applied remote VibeCommand::{cmd:?} on char=0x{:X}",
                 local_char as usize
             ),
         );
@@ -370,14 +522,113 @@ pub unsafe fn apply_local_vibe_command(local_char: *mut Il2CppObject, cmd: VibeC
     applied
 }
 
+unsafe fn extract_zapper_audio_clip(
+    zapper: *mut Il2CppObject,
+    power: f32,
+) -> Option<(*mut Il2CppObject, f32, f32)> {
+    let mut best_sound: *mut Il2CppObject = core::ptr::null_mut();
+    let mut best_min_power: f32 = -1.0;
+    let mut fallback_sound: *mut Il2CppObject = core::ptr::null_mut();
+
+    for list_off in [
+        OFFSET_ITEM_ZAPPER_SHORT_EFFECTS,
+        OFFSET_ITEM_ZAPPER_LONG_EFFECTS,
+    ] {
+        let list_ptr: *mut Il2CppObject = read_field(zapper, list_off);
+        let Some(list) = Il2CppList::<*mut Il2CppObject>::from_raw(list_ptr) else {
+            continue;
+        };
+        for &effect in list.as_slice() {
+            if effect.is_null() {
+                continue;
+            }
+            let sound: *mut Il2CppObject = read_field(effect, OFFSET_ZAP_EFFECT_SOUND);
+            if !is_unity_object_alive(sound) {
+                continue;
+            }
+            if fallback_sound.is_null() {
+                fallback_sound = sound;
+            }
+            let min_p: f32 = read_field(effect, OFFSET_ZAP_EFFECT_MIN_POWER);
+            if min_p.is_finite() && min_p <= power + 1e-4 && min_p >= best_min_power {
+                best_min_power = min_p;
+                best_sound = sound;
+            }
+        }
+    }
+    let sound = if is_unity_object_alive(best_sound) {
+        best_sound
+    } else if is_unity_object_alive(fallback_sound) {
+        fallback_sound
+    } else {
+        return None;
+    };
+
+    let clips_ptr: *mut Il2CppObject = read_field(sound, OFFSET_SOUND_TEMPLATE_CLIPS);
+    let clips = Il2CppList::<*mut Il2CppObject>::from_raw(clips_ptr)?;
+    let live_clips: Vec<*mut Il2CppObject> = clips
+        .as_slice()
+        .iter()
+        .copied()
+        .filter(|&c| is_unity_object_alive(c))
+        .collect();
+    if live_clips.is_empty() {
+        return None;
+    }
+    let clip = live_clips[next_sound_clip_index(live_clips.len())];
+    let pitch_min: f32 = read_field(sound, OFFSET_SOUND_TEMPLATE_PITCH_RANGE);
+    let pitch_max: f32 = read_field(sound, OFFSET_SOUND_TEMPLATE_PITCH_RANGE + 4);
+    let vol_min: f32 = read_field(sound, OFFSET_SOUND_TEMPLATE_VOLUME_RANGE);
+    let vol_max: f32 = read_field(sound, OFFSET_SOUND_TEMPLATE_VOLUME_RANGE + 4);
+    let pitch = if pitch_min.is_finite() && pitch_max.is_finite() && pitch_max > 0.0 {
+        (pitch_min + pitch_max) * 0.5
+    } else {
+        1.0
+    };
+    let vol = if vol_min.is_finite() && vol_max.is_finite() && vol_max > 0.0 {
+        ((vol_min + vol_max) * 0.5 * power.clamp(0.35, 1.0)).clamp(0.25, 1.0)
+    } else {
+        power.clamp(0.4, 1.0)
+    };
+    Some((clip, vol, pitch))
+}
+
+unsafe fn play_zapper_sfx_on_character(
+    target_char: *mut Il2CppObject,
+    local_char_for_alias_guard: *mut Il2CppObject,
+    zapper: *mut Il2CppObject,
+    power: f32,
+) -> bool {
+    let Some((clip, vol, pitch)) = extract_zapper_audio_clip(zapper, power) else {
+        return false;
+    };
+    let target_src: *mut Il2CppObject = read_field(target_char, OFFSET_CHARACTER_AUDIO_SOURCE_BODY);
+    let alias_src: *mut Il2CppObject = if is_unity_object_alive(local_char_for_alias_guard) {
+        read_field(
+            local_char_for_alias_guard,
+            OFFSET_CHARACTER_AUDIO_SOURCE_BODY,
+        )
+    } else {
+        core::ptr::null_mut()
+    };
+    play_clip_on_audio_source(target_src, alias_src, clip, vol, pitch)
+}
+
 /// Execute a remote [`ShockCommand`] on every worn `Proto.ItemZapper` (`zapper` /
-/// `electro_nipple_clamps`) on `local_char` (`#447`).
+/// `electro_nipple_clamps`) on `local_char` (`#447`/`#547`/`#548`).
 ///
 /// # Safety
 /// Unity main thread only.
 pub unsafe fn apply_local_shock_command(local_char: *mut Il2CppObject, cmd: ShockCommand) -> bool {
     let zappers = collect_worn_item_extensions(local_char, TYPE_ITEM_ZAPPER);
     if zappers.is_empty() {
+        log_warn_host(
+            "mp-avatar",
+            format!(
+                "apply_local_shock_command: no worn ItemZapper found on char=0x{:X} for {cmd:?}",
+                local_char as usize
+            ),
+        );
         return false;
     }
     let mut applied = false;
@@ -389,20 +640,50 @@ pub unsafe fn apply_local_shock_command(local_char: *mut Il2CppObject, cmd: Shoc
                 } else {
                     0.5
                 };
-                let mut d = if duration.is_finite() {
-                    duration.clamp(0.2, 4.0)
-                } else {
-                    1.0
-                };
-                if METHOD_ITEM_ZAPPER_ZAP.call2(zapper, &mut p, &mut d).is_ok() {
+                let active_and_enabled = METHOD_BEHAVIOUR_IS_ACTIVE_AND_ENABLED_DEV
+                    .call0_unbox::<u8>(zapper)
+                    .is_ok_and(|v| v != 0);
+                let long_ptr: *mut Il2CppObject =
+                    read_field(zapper, OFFSET_ITEM_ZAPPER_LONG_EFFECTS);
+                let has_long_effects = Il2CppList::<*mut Il2CppObject>::from_raw(long_ptr)
+                    .is_some_and(|l| !l.as_slice().is_empty());
+                let mut d = resolve_zapper_effective_duration(
+                    duration,
+                    active_and_enabled,
+                    has_long_effects,
+                );
+                match METHOD_ITEM_ZAPPER_ZAP.call2(zapper, &mut p, &mut d) {
+                    Ok(_) => applied = true,
+                    Err(err) => log_warn_host(
+                        "mp-avatar",
+                        format!(
+                            "ItemZapper::Zap(p={p:.2}, d={d:.2}) failed on char=0x{:X}: {err}",
+                            local_char as usize
+                        ),
+                    ),
+                }
+                let zap_src: *mut Il2CppObject =
+                    read_field(zapper, OFFSET_ITEM_ZAPPER_AUDIO_SOURCE);
+                let zap_src_active = is_unity_object_alive(zap_src)
+                    && METHOD_BEHAVIOUR_IS_ACTIVE_AND_ENABLED_DEV
+                        .call0_unbox::<u8>(zap_src)
+                        .is_ok_and(|v| v != 0);
+                if !zap_src_active
+                    && play_zapper_sfx_on_character(local_char, core::ptr::null_mut(), zapper, p)
+                {
                     applied = true;
                 }
             }
-            ShockCommand::Stop => {
-                if METHOD_ITEM_ZAPPER_STOP_ZAP.call0(zapper).is_ok() {
-                    applied = true;
-                }
-            }
+            ShockCommand::Stop => match METHOD_ITEM_ZAPPER_STOP_ZAP.call0(zapper) {
+                Ok(_) => applied = true,
+                Err(err) => log_warn_host(
+                    "mp-avatar",
+                    format!(
+                        "ItemZapper::StopZap failed on char=0x{:X}: {err}",
+                        local_char as usize
+                    ),
+                ),
+            },
         }
     }
     if applied {
@@ -419,7 +700,8 @@ pub unsafe fn apply_local_shock_command(local_char: *mut Il2CppObject, cmd: Shoc
 
 /// Mirror a Vibe or Shock [`DeviceControlKind`] onto a remote peer's cloned dummy `clone_char`
 /// so bystanders and the remote controller holder hear 3D spatial `ItemEgg` buzz / `ItemZapper`
-/// zap SFX & visuals (`#491`). Never runs on `local_char` and suppresses outbound sync hooks.
+/// zap SFX (`#491`/`#547`/`#548`). Never runs on `local_char`, never invokes `ItemZapper::Zap`
+/// on dummy clones (avoids `UpdateMuscleValues` NRE), and suppresses outbound sync hooks.
 ///
 /// # Safety
 /// Must be called on the Unity main thread with a live `clone_char` distinct from `local_char`.
@@ -435,7 +717,22 @@ pub unsafe fn apply_remote_device_command_on_clone(
     let _speech_guard = SuppressGuard::enter(SuppressCategory::Speech);
     match cmd {
         DeviceControlKind::Vibe(vibe_cmd) => apply_local_vibe_command(clone_char, *vibe_cmd),
-        DeviceControlKind::Shock(shock_cmd) => apply_local_shock_command(clone_char, *shock_cmd),
+        DeviceControlKind::Shock(ShockCommand::Zap { power, .. }) => {
+            let zappers = collect_worn_item_extensions(clone_char, TYPE_ITEM_ZAPPER);
+            let p = if power.is_finite() {
+                power.clamp(0.1, 1.0)
+            } else {
+                0.5
+            };
+            let mut played = false;
+            for zapper in zappers {
+                if play_zapper_sfx_on_character(clone_char, local_char, zapper, p) {
+                    played = true;
+                }
+            }
+            played
+        }
+        DeviceControlKind::Shock(ShockCommand::Stop) => true,
         _ => false,
     }
 }
@@ -654,9 +951,33 @@ mod tests {
         assert_eq!(TYPE_ITEM_EGG.typedef_index, 2268);
         assert_eq!(TYPE_ITEM_ZAPPER.typedef_index, 2295);
         assert_eq!(TYPE_PROTO_TRAIT.typedef_index, 2783);
+        assert_eq!(OFFSET_ITEM_EXTENSIONS, 0x438);
         assert_eq!(OFFSET_ITEM_EGG_VIBRATE_SPEED_FACTOR, 0x68);
         assert_eq!(OFFSET_ITEM_EGG_VIBRATE_STRENGTH_FACTOR, 0x6C);
+        assert_eq!(OFFSET_ITEM_EGG_VIBRATE_TIME, 0x70);
+        assert_eq!(OFFSET_ITEM_EGG_STIM_INFLATED, 0x74);
+        assert_eq!(OFFSET_ITEM_EGG_STIM_DEFLATED, 0x78);
+        assert_eq!(OFFSET_ITEM_EGG_MAX_PLEASURE, 0xBC);
         assert_eq!(OFFSET_ITEM_EGG_PATTERNS, 0xC8);
+        assert_eq!(OFFSET_ITEM_EGG_VIBRATE_MASTER_FACTOR, 0xD0);
+        assert_eq!(OFFSET_ITEM_ZAPPER_SHORT_EFFECTS, 0x60);
+        assert_eq!(OFFSET_ITEM_ZAPPER_LONG_EFFECTS, 0x68);
+        assert_eq!(OFFSET_ITEM_ZAPPER_AUDIO_SOURCE, 0x70);
+
+        // `#548`: 4x default vibe scaling with 0.25 base floor & pitch-safe 0.8..=1.35 strength.
+        let (inf4, def4, str4) = compute_vibe_egg_params(0.5, 0.1, DEFAULT_VIBE_STIM_MULTIPLIER);
+        assert!((inf4 - 2.0).abs() < 1e-5);
+        assert!((def4 - 1.0).abs() < 1e-5); // 0.1 clamped up to 0.25 base * 4.0
+        assert!((0.8..=1.35).contains(&str4));
+        let (inf8, _, str8) = compute_vibe_egg_params(1.0, 1.0, 20.0);
+        assert!((inf8 - 8.0).abs() < 1e-5);
+        assert!((str8 - 1.35).abs() < 1e-5);
+
+        // `#547`/`#548`: disabled worn ItemZapper or empty longZapEffects forces synchronous 0.0.
+        assert_eq!(resolve_zapper_effective_duration(1.0, false, true), 0.0);
+        assert_eq!(resolve_zapper_effective_duration(1.0, true, false), 0.0);
+        assert!((resolve_zapper_effective_duration(1.5, true, true) - 1.5).abs() < 1e-5);
+        assert!((resolve_zapper_effective_duration(9.0, true, true) - 4.0).abs() < 1e-5);
         assert_eq!(RVA_ITEM_GET_CONTENTS, 0x7E5740);
         assert_eq!(RVA_ITEM_EGG_SET_VIBRATION_PATTERN, 0x8105F0);
         assert_eq!(RVA_ITEM_EGG_INFLATE, 0x80F8D0);

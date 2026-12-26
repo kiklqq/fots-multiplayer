@@ -140,6 +140,27 @@ unsafe extern "C" fn draw_vibe_row(ui: *mut c_void, api: *const UiApi, user_data
     }
 }
 
+unsafe extern "C" fn draw_vibe_power_row(
+    ui: *mut c_void,
+    api: *const UiApi,
+    user_data: *mut c_void,
+) {
+    if ui.is_null() || api.is_null() || user_data.is_null() {
+        return;
+    }
+    let api = &*api;
+    let target_peer_id = *(user_data as *const u32);
+    ui_label(ui, api, "Power:");
+    for (lbl, factor) in [("1x", 1.0f32), ("2x", 2.0), ("4x", 4.0), ("6x", 6.0)] {
+        if ui_button(ui, api, lbl) {
+            crate::send_command(MpCommand::SendDeviceControl {
+                target_peer_id,
+                command: DeviceControlKind::Vibe(VibeCommand::Strength(factor)),
+            });
+        }
+    }
+}
+
 unsafe extern "C" fn draw_shock_row(ui: *mut c_void, api: *const UiApi, user_data: *mut c_void) {
     if ui.is_null() || api.is_null() || user_data.is_null() {
         return;
@@ -269,6 +290,11 @@ pub(crate) unsafe fn draw_players_subtab(ui: *mut c_void, api: &UiApi, snap: &Mp
         if let Some(target_pid) = snap.paired_remote_peer_id {
             let pid_ref = target_pid;
             (api.horizontal_begin)(ui, draw_vibe_row, (&pid_ref as *const u32) as *mut c_void);
+            (api.horizontal_begin)(
+                ui,
+                draw_vibe_power_row,
+                (&pid_ref as *const u32) as *mut c_void,
+            );
             (api.horizontal_begin)(ui, draw_shock_row, (&pid_ref as *const u32) as *mut c_void);
         }
         (api.separator)(ui);
