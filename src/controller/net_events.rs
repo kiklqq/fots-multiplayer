@@ -1062,6 +1062,17 @@ impl MultiplayerController {
                     self.handle_host_timed_lock_command(actor_peer_id, target_peer_id, command);
                 } else if target_peer_id == self.local_peer_id {
                     self.apply_local_device_command(actor_peer_id, &command);
+                } else if matches!(
+                    command,
+                    crate::protocol::DeviceControlKind::Vibe(_)
+                        | crate::protocol::DeviceControlKind::Shock(_)
+                ) && Il2CppApi::get().is_some()
+                {
+                    let _ = unsafe {
+                        self.scene_bridge
+                            .avatars()
+                            .apply_remote_device_command(target_peer_id, &command)
+                    };
                 }
             }
             NetToGame::TimedLockStatusUpdated { locks } => {

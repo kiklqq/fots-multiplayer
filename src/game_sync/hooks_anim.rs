@@ -306,6 +306,7 @@ pub(crate) fn is_non_wear_param(param: &str) -> bool {
 unsafe fn is_wearable_item(item: *mut Il2CppObject) -> bool {
     if !is_unity_object_alive(item)
         || read_field::<u8>(item, offsets::proto::actor::instance::MARKED_FOR_DESTROY) != 0
+        || crate::game_sync::sit_melee::is_excluded_device_wearable_item(item)
     {
         return false;
     }

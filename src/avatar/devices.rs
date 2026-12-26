@@ -21,7 +21,8 @@ use crate::game_sync::hooks_anim::{
     RVA_CHARACTER_GET_ITEMS_ON_OPERATOR,
 };
 use crate::plugin::log_info_host;
-use crate::protocol::{InjectorMode, ShockCommand, VibeCommand};
+use crate::protocol::{DeviceControlKind, InjectorMode, ShockCommand, VibeCommand};
+use crate::suppress::{SuppressCategory, SuppressGuard};
 use core::ffi::c_void;
 use fots_modloader_il2cpp::Il2CppObject;
 use fots_modloader_sdk::generated::{offsets, types, TypeMeta};
@@ -414,6 +415,29 @@ pub unsafe fn apply_local_shock_command(local_char: *mut Il2CppObject, cmd: Shoc
         );
     }
     applied
+}
+
+/// Mirror a Vibe or Shock [`DeviceControlKind`] onto a remote peer's cloned dummy `clone_char`
+/// so bystanders and the remote controller holder hear 3D spatial `ItemEgg` buzz / `ItemZapper`
+/// zap SFX & visuals (`#491`). Never runs on `local_char` and suppresses outbound sync hooks.
+///
+/// # Safety
+/// Must be called on the Unity main thread with a live `clone_char` distinct from `local_char`.
+pub unsafe fn apply_remote_device_command_on_clone(
+    clone_char: *mut Il2CppObject,
+    local_char: *mut Il2CppObject,
+    cmd: &DeviceControlKind,
+) -> bool {
+    if !is_unity_object_alive(clone_char) || (!local_char.is_null() && clone_char == local_char) {
+        return false;
+    }
+    let _items_guard = SuppressGuard::enter(SuppressCategory::Items);
+    let _speech_guard = SuppressGuard::enter(SuppressCategory::Speech);
+    match cmd {
+        DeviceControlKind::Vibe(vibe_cmd) => apply_local_vibe_command(clone_char, *vibe_cmd),
+        DeviceControlKind::Shock(shock_cmd) => apply_local_shock_command(clone_char, *shock_cmd),
+        _ => false,
+    }
 }
 
 /// Active timed Bio-Injector effect timers on `localChar` (`#447`).

@@ -94,15 +94,16 @@ pub use crop_hit::{
 };
 pub use devices::{
     apply_local_injector_effect, apply_local_shock_command, apply_local_vibe_command,
-    clamp_vibe_pattern_index, clear_local_injector_effects, find_held_bio_injector,
-    find_held_remote_controller, is_bio_injector_prefab, is_remote_controller_prefab,
-    tick_local_injector_effects, ActiveInjectorEffects, InjectorTickOutput,
-    MP_CMD_INJECT_APHRODISIAC, MP_CMD_INJECT_SEDATIVE, MP_CMD_INJECT_STIMULANT, MP_CMD_PAIR_REMOTE,
+    apply_remote_device_command_on_clone, clamp_vibe_pattern_index, clear_local_injector_effects,
+    find_held_bio_injector, find_held_remote_controller, is_bio_injector_prefab,
+    is_remote_controller_prefab, tick_local_injector_effects, ActiveInjectorEffects,
+    InjectorTickOutput, MP_CMD_INJECT_APHRODISIAC, MP_CMD_INJECT_SEDATIVE, MP_CMD_INJECT_STIMULANT,
+    MP_CMD_PAIR_REMOTE,
 };
 pub use equip_submenu::{
     filter_and_dedup_wear_options, format_equip_submenu_root_label,
-    refresh_equip_held_submenu_for_clone, WearOptionSpec, EQUIP_SUBMENU_POOL_SIZE,
-    MP_CMD_EQUIP_HELD_OPT, OFFSET_OP_TMPL_ICON,
+    is_excluded_device_wearable_name, refresh_equip_held_submenu_for_clone, WearOptionSpec,
+    EQUIP_SUBMENU_POOL_SIZE, MP_CMD_EQUIP_HELD_OPT, OFFSET_OP_TMPL_ICON,
 };
 pub use expressions::{
     resolve_expression_descriptor, ExpressionPhase, ExpressionSlot, ExpressionStepOutput,
@@ -151,37 +152,7 @@ pub use leash::{
     MP_CMD_TIE_LEASH_HERE, MP_CMD_UNLEASH, MP_CMD_YANK_LEASH,
 };
 pub use nicknames::NicknameOverrides;
-pub use peer_actions::{
-    apply_peer_help_up, apply_peer_push, can_peer_be_helped_up, compute_push_vector_with_lift,
-    step_pending_push_slot, tick_pending_peer_push, PendingPushImpulse, CMD_MP_CARRY_FRONT,
-    CMD_MP_CARRY_PUTDOWN, CMD_MP_CARRY_SHOULDER, CMD_MP_EQUIP_HELD, CMD_MP_HELP_UP,
-    CMD_MP_OPEN_INV, CMD_MP_PUSH, DEFAULT_PUSH_IMPULSE, DEFAULT_PUSH_UPWARD_LIFT,
-    LABEL_MP_CARRY_FRONT, LABEL_MP_CARRY_PUTDOWN, LABEL_MP_CARRY_SHOULDER, LABEL_MP_EQUIP_HELD,
-    LABEL_MP_HELP_UP, LABEL_MP_OPEN_INV, LABEL_MP_PUSH, MAX_PUSH_IMPULSE, MIN_PUSH_IMPULSE,
-    OFFSET_CHARACTER_SITTING_ON, OFFSET_OPERABLE_CACHED_COMMANDS, OFFSET_OPERABLE_DEFAULT_RANGE,
-    OFFSET_OPERABLE_DETECT_DIST_FROM_CENTER, OFFSET_OPERABLE_OPERATIONS,
-    OFFSET_OPERABLE_OPERATIONS_ORIG, OFFSET_OPERABLE_SQR_RANGE,
-    OFFSET_OP_TMPL_ABILITY_REQUIREMENTS, OFFSET_OP_TMPL_ALLOW_EQUIVALENTS,
-    OFFSET_OP_TMPL_BEST_OPERATOR_ONLY, OFFSET_OP_TMPL_CHILDREN, OFFSET_OP_TMPL_COMBO,
-    OFFSET_OP_TMPL_COMMAND, OFFSET_OP_TMPL_COMMENT, OFFSET_OP_TMPL_COMPLEX,
-    OFFSET_OP_TMPL_CONDITIONS_GROUPS, OFFSET_OP_TMPL_CONDITIONS_OP, OFFSET_OP_TMPL_CONTAINED,
-    OFFSET_OP_TMPL_DATA_EXECUTING, OFFSET_OP_TMPL_DATA_INITIATING, OFFSET_OP_TMPL_DATA_TERMINATING,
-    OFFSET_OP_TMPL_DISPLAYED_ON_SCREEN, OFFSET_OP_TMPL_HELD, OFFSET_OP_TMPL_IS_DEBUG,
-    OFFSET_OP_TMPL_LABEL, OFFSET_OP_TMPL_MOBILE, OFFSET_OP_TMPL_PARAM,
-    OFFSET_OP_TMPL_PREFERRED_INDEX, OFFSET_OP_TMPL_PRIORITY, OFFSET_OP_TMPL_RANGE,
-    OFFSET_OP_TMPL_SHOW_OPERATOR_NAME, OFFSET_OP_TMPL_TAGS_REQUIREMENTS, OFFSET_OP_TMPL_WORN,
-    OFFSET_PHASE_DATA_DURATION, OFFSET_PHASE_DATA_FREE, OFFSET_TAG_REQ_ALL_FORBIDDEN,
-    OFFSET_TAG_REQ_ALL_REQUIRED, OFFSET_TAG_REQ_ONE_FORBIDDEN, OFFSET_TAG_REQ_ONE_REQUIRED,
-    PEER_ACTION_COOLDOWN_SECS, PEER_ACTION_RANGE_M, PEER_DETECT_DIST_FROM_CENTER_M,
-    PENDING_PUSH_TTL_TICKS, PRIORITY_MP_CARRY_FRONT, PRIORITY_MP_CARRY_PUTDOWN,
-    PRIORITY_MP_CARRY_SHOULDER, PRIORITY_MP_EQUIP_HELD, PRIORITY_MP_HELP_UP, PRIORITY_MP_OPEN_INV,
-    PRIORITY_MP_PUSH, RVA_CHARACTER_ACTIVATE_PUPPET, RVA_CHARACTER_CACHE_COMMANDS,
-    RVA_CHARACTER_IS_CONTROL_MODE_ALLOWED, RVA_CHARACTER_IS_FORCED_RAGDOLL_BY_TETHERS,
-    RVA_CHARACTER_SWITCH_TO_ANIMATED_MODE, RVA_CHARACTER_SWITCH_TO_RAGDOLL_MODE, RVA_ITEM_HANDLES,
-    RVA_RAGDOLL_CONTROLLER_ADD_FORCE, RVA_RAGDOLL_CONTROLLER_KILL_VELOCITY,
-    RVA_RAGDOLL_CONTROLLER_SET_UPRIGHT, TYPE_CONDITION_GROUP, TYPE_OPERATION_COMBO_ENTRY,
-    TYPE_OPERATION_TEMPLATE, TYPE_OPERATOR_ABILITY, TYPE_RAGDOLL_CONTROLLER, TYPE_TAG,
-};
+pub use peer_actions::*;
 pub use pose::{
     call_character_set_active, call_character_teleport, clickable_target_chest_y,
     compute_local_animator_input, compute_right_offset_spawn, is_driving_remote_animator,
@@ -286,8 +257,8 @@ use crate::plugin::log_info_host;
 use crate::profile::{is_compatible_human_preset_name, merge_available_presets};
 use crate::protocol::{
     CharacterAnimEventData, CharacterAppearance, CharacterSitState, CharacterSpeechData,
-    CharacterVitalsData, CharacterVocalEvent, ExpressionAction, NetQuat, NetVec3,
-    PlayerRagdollPoseData,
+    CharacterVitalsData, CharacterVocalEvent, DeviceControlKind, ExpressionAction, NetQuat,
+    NetVec3, PlayerRagdollPoseData,
 };
 use fots_modloader_il2cpp::{Il2CppApi, Il2CppObject, Il2CppString as RawIl2CppString};
 use fots_modloader_sdk::generated::offsets;
@@ -1125,6 +1096,23 @@ impl RemoteAvatarRegistry {
             }
         }
         updated
+    }
+
+    /// Mirror a Vibe/Shock [`DeviceControlKind`] onto `peer_id`'s remote clone for bystander 3D
+    /// spatial buzz/zap audio & visuals (`#491`).
+    ///
+    /// # Safety
+    /// Must be called on the Unity main thread.
+    pub unsafe fn apply_remote_device_command(
+        &self,
+        peer_id: u32,
+        cmd: &DeviceControlKind,
+    ) -> bool {
+        let Some(slot) = self.bound.get(&peer_id) else {
+            return false;
+        };
+        let local_char = read_local_character().unwrap_or(core::ptr::null_mut());
+        devices::apply_remote_device_command_on_clone(slot.char_ptr(), local_char, cmd)
     }
 
     /// Unbind `peer_id`, unregistering protection & nickname override, destroying `cloneRootGo`

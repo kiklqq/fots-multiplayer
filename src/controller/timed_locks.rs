@@ -344,9 +344,21 @@ impl MultiplayerController {
             self.handle_host_timed_lock_command(self.local_peer_id, target_peer_id, command);
             return;
         }
+        let is_audible_device = matches!(
+            command,
+            DeviceControlKind::Vibe(_) | DeviceControlKind::Shock(_)
+        );
         if target_peer_id == self.local_peer_id {
             self.apply_local_device_command(self.local_peer_id, &command);
-            return;
+            if !is_audible_device {
+                return;
+            }
+        } else if self.mode == NetMode::Host && is_audible_device && Il2CppApi::get().is_some() {
+            let _ = unsafe {
+                self.scene_bridge
+                    .avatars()
+                    .apply_remote_device_command(target_peer_id, &command)
+            };
         }
         if let Some(rt) = &self.runtime {
             let _ = rt.send(GameToNet::SendPeerDeviceControl {

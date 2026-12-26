@@ -13,6 +13,7 @@
 
 use crate::avatar::clone_guards::OFFSET_LIST_SIZE;
 use crate::avatar::clone_traits::allocate_empty_string_array;
+use crate::avatar::devices::{is_bio_injector_prefab, is_remote_controller_prefab};
 use crate::avatar::hair::clone_unity_object;
 use crate::avatar::peer_actions::{
     configure_cloned_operation_template, LABEL_MP_EQUIP_HELD, OFFSET_OPERABLE_OPERATIONS,
@@ -232,10 +233,22 @@ pub(crate) unsafe fn init_equip_submenu_pool(
     count
 }
 
+/// Returns `true` if `name` identifies a scripted handheld device (Remote Controller or
+/// Bio-Injector) that must NEVER be offered as a wearable `"Put on"` item on a peer (`#491`).
+pub fn is_excluded_device_wearable_name(name: &str) -> bool {
+    is_remote_controller_prefab(name) || is_bio_injector_prefab(name)
+}
+
 unsafe fn is_wearable_item_local(item: *mut Il2CppObject) -> bool {
     if !is_unity_object_alive(item)
         || read_field::<u8>(item, offsets::proto::actor::instance::MARKED_FOR_DESTROY) != 0
     {
+        return false;
+    }
+    let prefab = read_string_field(item, offsets::proto::persistent::instance::PREFAB_NAME)
+        .unwrap_or_default();
+    let obj_name = read_unity_object_name(item).unwrap_or_default();
+    if is_excluded_device_wearable_name(&prefab) || is_excluded_device_wearable_name(&obj_name) {
         return false;
     }
     let templates_ptr: *mut Il2CppObject = read_field(item, OFFSET_ITEM_ATTACHMENT_TEMPLATES);
@@ -607,5 +620,15 @@ mod tests {
         );
         assert_eq!(format_equip_submenu_root_label(Some("   ")), "Put on");
         assert_eq!(format_equip_submenu_root_label(None), "Put on");
+
+        // Scripted handheld devices must never appear as "Put on" wearables (`#491`).
+        assert!(is_excluded_device_wearable_name("dru_larus_1(Clone)"));
+        assert!(is_excluded_device_wearable_name(
+            "tape_player_robert_on_sirens"
+        ));
+        assert!(is_excluded_device_wearable_name("Sci-Fi Handlight(Clone)"));
+        assert!(is_excluded_device_wearable_name("drive_spinning_orbit"));
+        assert!(!is_excluded_device_wearable_name("armbinder(Clone)"));
+        assert!(!is_excluded_device_wearable_name("chaincollar"));
     }
 }

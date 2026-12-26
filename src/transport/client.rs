@@ -719,7 +719,13 @@ fn handle_client_packet(
             actor_peer_id,
             target_peer_id,
             command,
-        } if target_peer_id == st.local_peer_id => {
+        } if target_peer_id == st.local_peer_id
+            || matches!(
+                command,
+                crate::protocol::DeviceControlKind::Vibe(_)
+                    | crate::protocol::DeviceControlKind::Shock(_)
+            ) =>
+        {
             let _ = from_net_tx.send(NetToGame::ApplyPeerDeviceControl {
                 actor_peer_id,
                 target_peer_id,

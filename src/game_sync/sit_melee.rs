@@ -457,3 +457,15 @@ pub unsafe fn trigger_held_melee_strike_anim(
     }
     label
 }
+
+/// Returns `true` if `item` is a scripted handheld device (Remote Controller or Bio-Injector)
+/// that must never be offered as a wearable `"Put on"` item on a remote peer (`#491`).
+///
+/// # Safety
+/// Must be called on the Unity main thread with a live `Proto.Item` pointer.
+pub(crate) unsafe fn is_excluded_device_wearable_item(item: *mut Il2CppObject) -> bool {
+    let prefab = read_canonical_prefab_name(item);
+    let obj_name = crate::game_sync::il2cpp_ops::read_unity_object_name(item).unwrap_or_default();
+    crate::avatar::is_excluded_device_wearable_name(&prefab)
+        || crate::avatar::is_excluded_device_wearable_name(&obj_name)
+}

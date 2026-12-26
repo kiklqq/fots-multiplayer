@@ -751,7 +751,26 @@ pub(crate) fn handle_host_command(cmd: GameToNet, ctx: &mut HostCommandContext<'
                 crate::protocol::DeviceControlKind::TimedLockSet { .. }
                     | crate::protocol::DeviceControlKind::TimedLockCancel { .. }
             );
-            if is_timed_lock || target_peer_id == ctx.host_peer_id {
+            let is_audible_device = matches!(
+                command,
+                crate::protocol::DeviceControlKind::Vibe(_)
+                    | crate::protocol::DeviceControlKind::Shock(_)
+            );
+            if is_audible_device {
+                // Broadcast Vibe/Shock to ALL connected clients so both target and bystanders hear
+                // 3D spatial buzz/zap (Host mirrors locally in `send_local_device_control`).
+                server_broadcast_pkt(
+                    ctx.server,
+                    None,
+                    Channel::ReliableOrdered,
+                    &Packet::PeerDeviceControl {
+                        actor_peer_id: ctx.host_peer_id,
+                        target_peer_id,
+                        command,
+                    },
+                    ctx.counters,
+                );
+            } else if is_timed_lock || target_peer_id == ctx.host_peer_id {
                 let _ = ctx.from_net_tx.send(NetToGame::ApplyPeerDeviceControl {
                     actor_peer_id: ctx.host_peer_id,
                     target_peer_id,

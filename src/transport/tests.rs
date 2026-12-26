@@ -709,3 +709,139 @@ fn localhost_renet2_vitals_reactions_and_late_join_catchup() {
     client.shutdown();
     host.shutdown();
 }
+
+#[test]
+fn bystander_vibe_shock_broadcast_while_inject_stays_targeted() {
+    use crate::protocol::{
+        DeviceControlKind, InjectorMode, ShockCommand, VibeCommand, HOST_PEER_ID,
+    };
+
+    let mut host = NetRuntime::start_host(
+        SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), 0),
+        "Host".to_string(),
+        2,
+        CharacterAppearance::default(),
+    )
+    .expect("host start failed");
+    let host_addr = host.bound_addr();
+
+    let mut cass = NetRuntime::start_client(
+        host_addr,
+        "Cass".to_string(),
+        CharacterAppearance::default(),
+    )
+    .expect("cass start failed");
+    let cass_pid = match wait_for_event(cass.receiver(), Duration::from_secs(3), |ev| {
+        matches!(ev, NetToGame::Connected { .. })
+    }) {
+        NetToGame::Connected { local_peer_id, .. } => local_peer_id,
+        _ => unreachable!(),
+    };
+
+    let mut kali = NetRuntime::start_client(
+        host_addr,
+        "Kali".to_string(),
+        CharacterAppearance::default(),
+    )
+    .expect("kali start failed");
+    let kali_pid = match wait_for_event(kali.receiver(), Duration::from_secs(3), |ev| {
+        matches!(ev, NetToGame::Connected { .. })
+    }) {
+        NetToGame::Connected { local_peer_id, .. } => local_peer_id,
+        _ => unreachable!(),
+    };
+    assert_ne!(cass_pid, kali_pid);
+
+    // 1. Cass -> Kali Vibe: Host, Kali (target), AND Cass (remote holder) all receive it.
+    let vibe_cmd = DeviceControlKind::Vibe(VibeCommand::Pattern(2));
+    cass.send(GameToNet::SendPeerDeviceControl {
+        target_peer_id: kali_pid,
+        command: vibe_cmd.clone(),
+    })
+    .unwrap();
+    let host_vibe = wait_for_event(host.receiver(), Duration::from_secs(2), |ev| {
+        matches!(ev, NetToGame::ApplyPeerDeviceControl { .. })
+    });
+    let kali_vibe = wait_for_event(kali.receiver(), Duration::from_secs(2), |ev| {
+        matches!(ev, NetToGame::ApplyPeerDeviceControl { .. })
+    });
+    let cass_vibe = wait_for_event(cass.receiver(), Duration::from_secs(2), |ev| {
+        matches!(ev, NetToGame::ApplyPeerDeviceControl { .. })
+    });
+    for ev in [host_vibe, kali_vibe, cass_vibe] {
+        assert!(matches!(
+            ev,
+            NetToGame::ApplyPeerDeviceControl {
+                actor_peer_id,
+                target_peer_id,
+                command: DeviceControlKind::Vibe(VibeCommand::Pattern(2)),
+            } if actor_peer_id == cass_pid && target_peer_id == kali_pid
+        ));
+    }
+
+    // 2. Host -> Kali Shock: BOTH Kali (target) and bystander Cass receive it.
+    let shock_cmd = DeviceControlKind::Shock(ShockCommand::Zap {
+        power: 0.75,
+        duration: 1.0,
+    });
+    host.send(GameToNet::SendPeerDeviceControl {
+        target_peer_id: kali_pid,
+        command: shock_cmd,
+    })
+    .unwrap();
+    let kali_shock = wait_for_event(kali.receiver(), Duration::from_secs(2), |ev| {
+        matches!(ev, NetToGame::ApplyPeerDeviceControl { .. })
+    });
+    let cass_shock = wait_for_event(cass.receiver(), Duration::from_secs(2), |ev| {
+        matches!(ev, NetToGame::ApplyPeerDeviceControl { .. })
+    });
+    for ev in [kali_shock, cass_shock] {
+        assert!(matches!(
+            ev,
+            NetToGame::ApplyPeerDeviceControl {
+                actor_peer_id: HOST_PEER_ID,
+                target_peer_id,
+                command: DeviceControlKind::Shock(ShockCommand::Zap { .. }),
+            } if target_peer_id == kali_pid
+        ));
+    }
+
+    // 3. Cass -> Kali Inject: ONLY Kali receives it (Host bystander does not).
+    cass.send(GameToNet::SendPeerDeviceControl {
+        target_peer_id: kali_pid,
+        command: DeviceControlKind::Inject(InjectorMode::Sedative),
+    })
+    .unwrap();
+    let kali_inj = wait_for_event(kali.receiver(), Duration::from_secs(2), |ev| {
+        matches!(ev, NetToGame::ApplyPeerDeviceControl { .. })
+    });
+    assert!(matches!(
+        kali_inj,
+        NetToGame::ApplyPeerDeviceControl {
+            actor_peer_id,
+            target_peer_id,
+            command: DeviceControlKind::Inject(InjectorMode::Sedative),
+        } if actor_peer_id == cass_pid && target_peer_id == kali_pid
+    ));
+    let host_got_inject = (0..10).any(|_| {
+        host.receiver()
+            .recv_timeout(Duration::from_millis(15))
+            .is_ok_and(|ev| {
+                matches!(
+                    ev,
+                    NetToGame::ApplyPeerDeviceControl {
+                        command: DeviceControlKind::Inject(_),
+                        ..
+                    }
+                )
+            })
+    });
+    assert!(
+        !host_got_inject,
+        "Inject must stay targeted to target_peer_id only"
+    );
+
+    kali.shutdown();
+    cass.shutdown();
+    host.shutdown();
+}

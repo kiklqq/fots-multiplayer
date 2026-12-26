@@ -1088,7 +1088,32 @@ pub(crate) fn handle_host_packet(
                 crate::protocol::DeviceControlKind::TimedLockSet { .. }
                     | crate::protocol::DeviceControlKind::TimedLockCancel { .. }
             );
-            if is_timed_lock || target_peer_id == host_peer_id {
+            let is_audible_device = matches!(
+                command,
+                crate::protocol::DeviceControlKind::Vibe(_)
+                    | crate::protocol::DeviceControlKind::Shock(_)
+            );
+            if is_audible_device {
+                // Deliver to Host AND broadcast to all observers (excluding self only on self-target
+                // where the sender already applied locally) so bystanders hear 3D spatial buzz/zap.
+                let _ = from_net_tx.send(NetToGame::ApplyPeerDeviceControl {
+                    actor_peer_id,
+                    target_peer_id,
+                    command: command.clone(),
+                });
+                let exclude = (target_peer_id == actor_peer_id).then_some(client_id);
+                server_broadcast_pkt(
+                    server,
+                    exclude,
+                    Channel::ReliableOrdered,
+                    &Packet::PeerDeviceControl {
+                        actor_peer_id,
+                        target_peer_id,
+                        command,
+                    },
+                    counters,
+                );
+            } else if is_timed_lock || target_peer_id == host_peer_id {
                 let _ = from_net_tx.send(NetToGame::ApplyPeerDeviceControl {
                     actor_peer_id,
                     target_peer_id,
