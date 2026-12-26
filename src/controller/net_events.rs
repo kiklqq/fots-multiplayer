@@ -425,6 +425,31 @@ impl MultiplayerController {
                     }
                 }
                 self.cleanup_carry_for_departed_peer(peer_id);
+                if self.leash_table.remove_peer(peer_id) {
+                    let remaining = self.leash_table.snapshot();
+                    crate::game_sync::peer_ops_state::set_active_leashes_hook_state(
+                        self.local_peer_id,
+                        &remaining,
+                    );
+                    if Il2CppApi::get().is_some() {
+                        if let Some(lc) = unsafe { read_local_character() } {
+                            let gravity = self
+                                .latest_host_gravity
+                                .or(self.last_broadcast_gravity)
+                                .map(|g| g.gravity)
+                                .unwrap_or(crate::game_sync::GRAVITY_PRESET_SHIP);
+                            unsafe {
+                                crate::avatar::sync_visual_leashes(
+                                    &remaining,
+                                    self.local_peer_id,
+                                    lc,
+                                    self.scene_bridge.avatars(),
+                                    gravity,
+                                );
+                            }
+                        }
+                    }
+                }
                 set_peer_bound_arms(peer_id, false);
                 crate::game_sync::peer_ops_state::set_peer_has_collar(peer_id, false);
                 self.scene_bridge.unbind_remote_proxy(peer_id);
@@ -643,10 +668,8 @@ impl MultiplayerController {
                         IncomingChatFilter::DropOutOfRange => return,
                         IncomingChatFilter::FadedWhisper(faded) => (faded, None),
                         IncomingChatFilter::Deliver(msg) => {
-                            let bubble = is_remote
-                                .then(|| extract_rp_floating_bubble(&msg, &sender_name))
-                                .flatten()
-                                .map(|b| b.rich_text);
+                            let bubble =
+                                extract_rp_floating_bubble(&msg, &sender_name).map(|b| b.rich_text);
                             (msg, bubble)
                         }
                     };
@@ -664,13 +687,23 @@ impl MultiplayerController {
                             clarity: 1.0,
                             duration: IC_SPEECH_BUBBLE_DURATION_SECS,
                         };
-                        let _ = unsafe {
-                            self.scene_bridge.avatars_mut().play_peer_speech(
-                                sender_peer_id,
-                                "",
-                                &speech,
-                            )
-                        };
+                        match resolve_chat_bubble_target(sender_peer_id, self.local_peer_id) {
+                            Some(ChatBubbleTarget::Remote(pid)) => {
+                                let _ = unsafe {
+                                    self.scene_bridge
+                                        .avatars_mut()
+                                        .play_peer_speech(pid, "", &speech)
+                                };
+                            }
+                            Some(ChatBubbleTarget::Local) => {
+                                if let Some(lc) = unsafe { read_local_character() } {
+                                    let _ = unsafe {
+                                        crate::avatar::play_local_speech_bubble(lc, "", &speech)
+                                    };
+                                }
+                            }
+                            None => {}
+                        }
                     }
                 }
 
@@ -1049,5 +1082,27 @@ impl MultiplayerController {
                 self.push_log(LogKind::Error, None, msg);
             }
         }
+    }
+}
+
+/// Resolved target character for rendering a 3D floating RP chat / `/me` bubble (`#470`/`#472`).
+#[derive(Debug, Copy, Clone, PartialEq, Eq)]
+pub(crate) enum ChatBubbleTarget {
+    Local,
+    Remote(u32),
+}
+
+/// Resolve whether an incoming chat bubble should display over `local_char` or a remote `clone_char`.
+#[inline]
+pub(crate) fn resolve_chat_bubble_target(
+    sender_peer_id: u32,
+    local_peer_id: u32,
+) -> Option<ChatBubbleTarget> {
+    if sender_peer_id == 0 {
+        None
+    } else if sender_peer_id == local_peer_id {
+        Some(ChatBubbleTarget::Local)
+    } else {
+        Some(ChatBubbleTarget::Remote(sender_peer_id))
     }
 }

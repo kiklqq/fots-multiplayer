@@ -1072,3 +1072,92 @@ fn wave3_coop_leash_start_tie_length_yank_unleash_and_disconnect_end_to_end() {
     client.shutdown();
     host.shutdown();
 }
+
+#[test]
+fn duplicate_player_uid_evicts_stale_peer_on_rejoin_and_local_bubble_target_resolves() {
+    let _lock = crate::game_sync::hooks::outbound_sync_test_lock();
+    use crate::chat_rp::extract_rp_floating_bubble;
+    use crate::controller::net_events::{resolve_chat_bubble_target, ChatBubbleTarget};
+
+    // 1. Local & remote floating bubble dispatch (`#470`/`#472`).
+    assert_eq!(resolve_chat_bubble_target(0, 1), None);
+    assert_eq!(
+        resolve_chat_bubble_target(1, 1),
+        Some(ChatBubbleTarget::Local)
+    );
+    assert_eq!(
+        resolve_chat_bubble_target(2, 1),
+        Some(ChatBubbleTarget::Remote(2))
+    );
+    assert!(extract_rp_floating_bubble("Cass says: hello!", "Cass").is_some());
+    assert!(extract_rp_floating_bubble("* Cass waves cheerfully.", "Cass").is_some());
+    assert!(extract_rp_floating_bubble("[OOC] Cass: brb", "Cass").is_none());
+
+    // 2. Duplicate `player_uid` rejoin immediately evicts stale peer before 60s netcode timeout.
+    let mut host = MultiplayerController::new();
+    let mut c1 = MultiplayerController::new();
+    let mut c2 = MultiplayerController::new();
+    let shared_uid = "cass-rejoin-uid-0001".to_string();
+    c1.profile.player_uid = shared_uid.clone();
+    c2.profile.player_uid = shared_uid;
+
+    host.on_scene_loaded(2);
+    host.handle_command(MpCommand::StartHost {
+        port: 0,
+        name: "Host".to_string(),
+    });
+    let host_port = host.snapshot().bound_addr.expect("host bound_addr").port();
+    let host_addr = SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), host_port);
+
+    c1.handle_command(MpCommand::Connect {
+        addr: host_addr,
+        name: "Cass".to_string(),
+    });
+    for _ in 0..160 {
+        host.tick(0.016);
+        c1.tick(0.016);
+        if c1.snapshot().local_peer_id == 2 && host.peers.contains_key(&2) {
+            break;
+        }
+        thread::sleep(Duration::from_millis(10));
+    }
+    assert_eq!(c1.snapshot().local_peer_id, 2);
+    assert!(host.peers.contains_key(&2));
+
+    // Simulate c1 hanging/relaunching (do NOT disconnect c1!) while c2 rejoins with the same UID.
+    c2.handle_command(MpCommand::Connect {
+        addr: host_addr,
+        name: "Cass".to_string(),
+    });
+    for _ in 0..160 {
+        host.tick(0.016);
+        c2.tick(0.016);
+        if c2.snapshot().local_peer_id != 0
+            && !host.peers.contains_key(&2)
+            && host.peers.contains_key(&c2.snapshot().local_peer_id)
+        {
+            break;
+        }
+        thread::sleep(Duration::from_millis(10));
+    }
+    assert!(
+        !host.peers.contains_key(&2),
+        "stale duplicate UID peer #2 must be evicted immediately on rejoin"
+    );
+    assert_eq!(
+        host.peers.len(),
+        1,
+        "Host must have only the new rejoined peer (no duplicate clone!)"
+    );
+    assert!(
+        host.snapshot()
+            .recent_log
+            .iter()
+            .any(|e| e.text.contains("Cass left (reconnected)")),
+        "Host log must record immediate 'reconnected' eviction"
+    );
+
+    c2.shutdown();
+    c1.shutdown();
+    host.shutdown();
+}

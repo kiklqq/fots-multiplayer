@@ -1032,5 +1032,8 @@ pub unsafe fn destroy_cloned_root_go(root_go: *mut Il2CppObject) {
     if Il2CppApi::get().is_none() || !is_unity_object_alive(root_go) {
         return;
     }
+    // Deactivate immediately so the disconnected peer vanishes on the exact frame `PeerLeft`
+    // arrives rather than lingering until Unity's deferred end-of-frame `Object::Destroy` (`#471`).
+    let _ = GameObject::set_active(root_go, false);
     let _ = METHOD_OBJECT_DESTROY.invoke_static(&mut il2cpp_args![root_go]);
 }

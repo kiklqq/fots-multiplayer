@@ -216,12 +216,14 @@ pub use ragdoll_pose::{
     RVA_TRANSFORM_SET_LOCAL_ROTATION,
 };
 pub use reactions::{
-    are_character_voices_muted, format_remote_subtitle_for_peer, format_remote_subtitle_text,
+    are_character_voices_muted, compute_floating_subtitle_readability,
+    format_remote_subtitle_for_peer, format_remote_subtitle_text, play_local_speech_bubble,
     play_remote_speech_on_clone, play_remote_vocal_on_clone, refresh_clone_audio_muffling,
     set_character_voices_muted, should_block_remote_speech_for_voice_mute,
-    sync_character_voice_audio_mute, PendingVocalQueue, OFFSET_ACTOR_AUDIO_SOURCE_CONVERSATION,
-    OFFSET_ACTOR_SUBTITLE, OFFSET_CHARACTER_AUDIO_SOURCE_BODY,
-    OFFSET_CHARACTER_AUDIO_SOURCE_BREATHING, OFFSET_GAME_MANAGER_DEFAULT_UI_MANAGER,
+    sync_character_voice_audio_mute, PendingVocalQueue, MP_TEXT_BUBBLE_MIN_READABILITY,
+    OFFSET_ACTOR_AUDIO_SOURCE_CONVERSATION, OFFSET_ACTOR_SUBTITLE,
+    OFFSET_CHARACTER_AUDIO_SOURCE_BODY, OFFSET_CHARACTER_AUDIO_SOURCE_BREATHING,
+    OFFSET_GAME_MANAGER_DEFAULT_UI_MANAGER, OFFSET_GAME_MANAGER_SUBTITLES_ACTIVE,
     OFFSET_REPOSITORY_BREATHING_SOUNDS, OFFSET_REPOSITORY_HIT_COMMENT_SOUNDS,
     OFFSET_REPOSITORY_HIT_SOUNDS, OFFSET_SOUND_TEMPLATE_CLIPS, OFFSET_VOICE_FILE_CLIP,
     RVA_ACTOR_GET_AUDIO_SOURCE_CONVERSATION, RVA_ACTOR_GET_VOICE, RVA_AUDIO_SOURCE_PLAY,

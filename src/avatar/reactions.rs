@@ -12,7 +12,8 @@ use crate::suppress::{SuppressCategory, SuppressGuard};
 use fots_modloader_il2cpp::{Il2CppApi, Il2CppArrayHeader, Il2CppObject};
 use fots_modloader_sdk::generated::{types, TypeMeta};
 use fots_modloader_sdk::il2cpp::{
-    read_field, resolve_class, CachedMethod, CachedRvaMethod, Il2CppList, Il2CppString,
+    read_field, resolve_class, write_value_field, CachedMethod, CachedRvaMethod, Il2CppList,
+    Il2CppString,
 };
 use fots_modloader_sdk::unity::{
     get_game_manager_instance, is_unity_object_alive, read_repository, Component, Transform,
@@ -26,6 +27,10 @@ pub const OFFSET_ACTOR_AUDIO_SOURCE_CONVERSATION: usize = 0x1A8;
 pub const OFFSET_CHARACTER_AUDIO_SOURCE_BODY: usize = 0x930;
 pub const OFFSET_CHARACTER_AUDIO_SOURCE_BREATHING: usize = 0x938;
 pub const OFFSET_GAME_MANAGER_DEFAULT_UI_MANAGER: usize = 0x400;
+/// Verified `Proto.GameManager.subtitlesActive` (`bool`) offset (`dump.cs`, `#470`/`#471`).
+pub const OFFSET_GAME_MANAGER_SUBTITLES_ACTIVE: usize = 0x470;
+/// Minimum readability floor for MP text-only RP/status floating bubbles (`#470`/`#471`).
+pub const MP_TEXT_BUBBLE_MIN_READABILITY: f32 = 0.45;
 
 /// Verified `Proto.Repository` sound bank offsets (`dump.cs`).
 pub const OFFSET_REPOSITORY_BREATHING_SOUNDS: usize = 0x218;
@@ -658,6 +663,135 @@ pub unsafe fn play_remote_vocal_on_clone(
     play_clip_on_audio_source(clone_src, local_src, clip, base_vol * volume_mul, pitch)
 }
 
+/// Compute final floating subtitle readability: MP text-only RP/status bubbles
+/// (`node_full_name` empty) keep a `>= 0.45` floor so earplugs/unconsciousness never hide floating
+/// chat text, while voiced dialogue nodes still respect local hearing/focus attenuation (`#471`).
+pub fn compute_floating_subtitle_readability(
+    node_full_name: &str,
+    clarity: f32,
+    local_readability: f32,
+) -> f32 {
+    let base = if clarity.is_finite() { clarity } else { 1.0 };
+    if node_full_name.trim().is_empty() {
+        base.clamp(MP_TEXT_BUBBLE_MIN_READABILITY, 1.0)
+    } else {
+        let local = if local_readability.is_finite() {
+            local_readability
+        } else {
+            1.0
+        };
+        base.clamp(0.0, 1.0).min(local.clamp(0.0, 1.0))
+    }
+}
+
+unsafe fn display_floating_subtitle_on_character(
+    gm_ptr: *mut Il2CppObject,
+    target_char: *mut Il2CppObject,
+    local_char: *mut Il2CppObject,
+    speaker_name: &str,
+    speech: &CharacterSpeechData,
+) -> bool {
+    let formatted = format_remote_subtitle_text(speaker_name, &speech.text);
+    if formatted.is_empty() {
+        return false;
+    }
+    let ui = METHOD_GM_GET_UI
+        .call0(gm_ptr)
+        .ok()
+        .filter(|&p| is_unity_object_alive(p))
+        .unwrap_or_else(|| read_field(gm_ptr, OFFSET_GAME_MANAGER_DEFAULT_UI_MANAGER));
+    if !is_unity_object_alive(ui) {
+        return false;
+    }
+
+    // Pass `force_anim = 1` so `Character::GetHead` (`0x732F20`) always returns the live animated
+    // Head bone across Standing, Sitting, Ragdoll, and 0G (`#470`/`#471`).
+    let mut force_anim: u8 = 1;
+    let source_tf = METHOD_GET_HEAD
+        .call1(target_char, &mut force_anim)
+        .ok()
+        .filter(|&t| is_unity_object_alive(t))
+        .or_else(|| Component::transform(target_char));
+    let (Some(src_tf), Ok(text_il)) = (source_tf, Il2CppString::new(&formatted)) else {
+        return false;
+    };
+
+    let local_readability = if speech.node_full_name.trim().is_empty() {
+        1.0
+    } else if is_unity_object_alive(local_char) {
+        let mut st_i32 = i32::from(speech.speech_type);
+        METHOD_GET_SUBTITLE_READABILITY
+            .call1_unbox::<f32, _>(local_char, &mut st_i32)
+            .unwrap_or(1.0)
+    } else {
+        1.0
+    };
+    let mut vol = speech.volume.clamp(0.1, 1.0);
+    let mut dur = speech.duration.clamp(1.0, 15.0);
+    let mut readability = compute_floating_subtitle_readability(
+        &speech.node_full_name,
+        speech.clarity,
+        local_readability,
+    );
+
+    // `UIManager::DisplaySubtitle` (`0x8636A0`) early-returns if `GameManager.subtitlesActive`
+    // (`+0x470`) is 0; temporarily force it to 1 and restore immediately afterward (`#470`/`#471`).
+    let prev_subtitles_active: u8 = read_field(gm_ptr, OFFSET_GAME_MANAGER_SUBTITLES_ACTIVE);
+    if prev_subtitles_active == 0 {
+        write_value_field::<u8>(gm_ptr, OFFSET_GAME_MANAGER_SUBTITLES_ACTIVE, 1);
+    }
+    let ok = METHOD_UI_DISPLAY_SUBTITLE
+        .invoke_instance(
+            ui,
+            &mut fots_modloader_sdk::il2cpp_args![
+                src_tf,
+                target_char,
+                text_il,
+                &mut vol,
+                &mut dur,
+                &mut readability
+            ],
+        )
+        .is_ok();
+    if prev_subtitles_active == 0 {
+        write_value_field::<u8>(
+            gm_ptr,
+            OFFSET_GAME_MANAGER_SUBTITLES_ACTIVE,
+            prev_subtitles_active,
+        );
+    }
+    ok
+}
+
+/// Display an MP text-only RP/emote floating world-space subtitle above the local player's own
+/// head (`local_char`) so 3rd-person senders see their own floating text too (`#471`).
+///
+/// # Safety
+/// Must be called on the Unity main thread with a live local `Proto.Character`.
+pub unsafe fn play_local_speech_bubble(
+    local_char: *mut Il2CppObject,
+    speaker_name: &str,
+    speech: &CharacterSpeechData,
+) -> bool {
+    if speech.speech_type == 2 || !speech.node_full_name.trim().is_empty() {
+        return false;
+    }
+    if !is_unity_object_alive(local_char) {
+        return false;
+    }
+    let _guard = SuppressGuard::enter(SuppressCategory::Speech);
+    let Some(gm) = get_game_manager_instance() else {
+        return false;
+    };
+    display_floating_subtitle_on_character(
+        gm.as_ptr(),
+        local_char,
+        local_char,
+        speaker_name,
+        speech,
+    )
+}
+
 /// Replay a remote peer's spoken/emoted line on `clone_char` using 3D `AudioSourceConversation`
 /// (with gag muffling preserved) and native floating world-space subtitle
 /// (`UIManager::DisplaySubtitle` `0x8636A0`). Never touches camera, `DialogueViewer`, or personal
@@ -774,56 +908,36 @@ pub unsafe fn play_remote_speech_on_clone(
     }
 
     // 2. Native 3D floating world-space subtitle above clone_char's head.
-    let formatted = format_remote_subtitle_text(speaker_name, &speech.text);
-    if !formatted.is_empty() {
-        let ui = METHOD_GM_GET_UI
-            .call0(gm_ptr)
-            .ok()
-            .filter(|&p| is_unity_object_alive(p))
-            .unwrap_or_else(|| read_field(gm_ptr, OFFSET_GAME_MANAGER_DEFAULT_UI_MANAGER));
-
-        if is_unity_object_alive(ui) {
-            let mut force_anim: u8 = 0;
-            let source_tf = METHOD_GET_HEAD
-                .call1(clone_char, &mut force_anim)
-                .ok()
-                .filter(|&t| is_unity_object_alive(t))
-                .or_else(|| Component::transform(clone_char));
-
-            if let (Some(src_tf), Ok(text_il)) = (source_tf, Il2CppString::new(&formatted)) {
-                let mut st_i32 = i32::from(speech.speech_type);
-                let local_readability = if is_unity_object_alive(local_char) {
-                    METHOD_GET_SUBTITLE_READABILITY
-                        .call1_unbox::<f32, _>(local_char, &mut st_i32)
-                        .unwrap_or(1.0)
-                } else {
-                    1.0
-                };
-                let mut vol = speech.volume.clamp(0.1, 1.0);
-                let mut dur = speech.duration.clamp(1.0, 15.0);
-                let mut readability = speech
-                    .clarity
-                    .clamp(0.0, 1.0)
-                    .min(local_readability.clamp(0.0, 1.0));
-                if METHOD_UI_DISPLAY_SUBTITLE
-                    .invoke_instance(
-                        ui,
-                        &mut fots_modloader_sdk::il2cpp_args![
-                            src_tf,
-                            clone_char,
-                            text_il,
-                            &mut vol,
-                            &mut dur,
-                            &mut readability
-                        ],
-                    )
-                    .is_ok()
-                {
-                    played_any = true;
-                }
-            }
-        }
+    if display_floating_subtitle_on_character(gm_ptr, clone_char, local_char, speaker_name, speech)
+    {
+        played_any = true;
     }
 
     played_any
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    #[allow(clippy::assertions_on_constants)]
+    fn floating_subtitle_readability_and_subtitles_active_offset() {
+        assert_eq!(OFFSET_GAME_MANAGER_SUBTITLES_ACTIVE, 0x470);
+        // Text-only MP RP/status bubbles stay legible even if earplugs drop local_readability to 0.
+        assert!((compute_floating_subtitle_readability("", 1.0, 0.0) - 1.0).abs() < 1e-6);
+        assert!(
+            (compute_floating_subtitle_readability("  ", 0.1, 0.0)
+                - MP_TEXT_BUBBLE_MIN_READABILITY)
+                .abs()
+                < 1e-6
+        );
+        // Voiced dialogue nodes still attenuate with local hearing/focus readability.
+        assert!(
+            (compute_floating_subtitle_readability("Intro/Line1", 1.0, 0.25) - 0.25).abs() < 1e-6
+        );
+        assert!(
+            (compute_floating_subtitle_readability("Intro/Line1", 0.2, 0.9) - 0.2).abs() < 1e-6
+        );
+    }
 }

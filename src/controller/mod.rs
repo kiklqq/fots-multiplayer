@@ -675,11 +675,11 @@ impl MultiplayerController {
         set_mp_time_lock_active(false);
         let _ = drain_local_events();
         self.flush_world_peers_to_disk();
-        self.leave_active_relay_room();
         if let Some(mut rt) = self.runtime.take() {
             rt.shutdown();
             self.push_log(LogKind::System, None, format!("Disconnected ({reason})"));
         }
+        self.leave_active_relay_room();
         self.clear_all_carry_state(reason != "shutdown");
         self.reset_session_state();
         self.counters = PacketCounters::default();

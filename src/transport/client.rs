@@ -371,8 +371,10 @@ fn run_client_loop(
             &mut st.counters,
         );
         let _ = transport.send_packets(&mut client);
+        thread::sleep(std::time::Duration::from_millis(25));
     }
     client.disconnect();
+    let _ = transport.send_packets(&mut client);
     transport.disconnect();
 
     // In Relay mode, losing the Host without an explicit shutdown triggers zero-reload Host

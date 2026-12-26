@@ -71,6 +71,104 @@ pub(crate) fn handle_host_packet(
                 server.disconnect(client_id);
                 return;
             }
+            // Immediately evict any stale peer session sharing the same `player_uid` (e.g. fast
+            // crash/relaunch rejoin before the 60s netcode timeout expires, `#470`/`#472`).
+            let trimmed_uid = player_uid.trim();
+            if !trimmed_uid.is_empty() {
+                let stale: Vec<(u32, ClientId)> = peers
+                    .iter()
+                    .filter(|(_, e)| {
+                        e.client_id != client_id && e.info.player_uid.trim() == trimmed_uid
+                    })
+                    .map(|(&pid, e)| (pid, e.client_id))
+                    .collect();
+                for (old_pid, old_cid) in stale {
+                    client_to_peer.remove(&old_cid);
+                    peers.remove(&old_pid);
+                    ch0_filter.remove(old_pid);
+                    vitals_state.remove_peer(old_pid);
+                    if vitals_state.leash_table.remove_peer(old_pid) {
+                        let leash_pkt = vitals_state.leash_table.state_packet();
+                        server_broadcast_pkt(
+                            server,
+                            Some(old_cid),
+                            Channel::ReliableOrdered,
+                            &leash_pkt,
+                            counters,
+                        );
+                        let _ = from_net_tx.send(NetToGame::LeashStateChanged {
+                            leashes: vitals_state.leash_table.snapshot(),
+                        });
+                    }
+                    for carry_pkt in carry_table.remove_peer(old_pid) {
+                        if let Packet::CarryState {
+                            carrier_peer_id,
+                            carried_peer_id,
+                            style,
+                        } = carry_pkt
+                        {
+                            server_broadcast_pkt(
+                                server,
+                                Some(old_cid),
+                                Channel::ReliableOrdered,
+                                &carry_pkt,
+                                counters,
+                            );
+                            let _ = from_net_tx.send(NetToGame::CarryStateChanged {
+                                carrier_peer_id,
+                                carried_peer_id,
+                                style,
+                            });
+                        }
+                    }
+                    for released_guid in ownership.release_all_for_peer(old_pid) {
+                        server_broadcast_pkt(
+                            server,
+                            Some(old_cid),
+                            Channel::ReliableOrdered,
+                            &Packet::OwnershipRelease {
+                                object_guid: released_guid,
+                                former_owner_peer_id: old_pid,
+                            },
+                            counters,
+                        );
+                        let _ = from_net_tx.send(NetToGame::OwnershipReleased {
+                            object_guid: released_guid,
+                            former_owner_peer_id: old_pid,
+                        });
+                    }
+                    if loading_barrier.is_active() {
+                        loading_barrier.remove_peer(old_pid);
+                        check_and_flush_host_barrier(
+                            loading_barrier,
+                            server,
+                            from_net_tx,
+                            now,
+                            counters,
+                        );
+                    }
+                    let reason = "reconnected".to_string();
+                    let _ = from_net_tx.send(NetToGame::PeerLeft {
+                        peer_id: old_pid,
+                        reason: reason.clone(),
+                    });
+                    for other in peers.values() {
+                        if other.client_id != client_id && other.client_id != old_cid {
+                            server_send_pkt(
+                                server,
+                                other.client_id,
+                                Channel::ReliableOrdered,
+                                &Packet::PeerLeft {
+                                    peer_id: old_pid,
+                                    reason: reason.clone(),
+                                },
+                                counters,
+                            );
+                        }
+                    }
+                    server.disconnect(old_cid);
+                }
+            }
             let assigned_peer_id = match previous_peer_id {
                 Some(prev) if prev != 0 && prev != host_peer_id && !peers.contains_key(&prev) => {
                     if prev >= *next_peer_id {
