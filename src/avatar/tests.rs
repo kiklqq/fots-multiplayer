@@ -807,11 +807,35 @@ fn mp_character_voice_mute_flag_speech_filter_and_audio_rvas() {
     assert_eq!(TYPE_MAGICA_MESH_CLOTH.name, "MagicaMeshCloth");
     assert_eq!(TYPE_MAGICA_MESH_CLOTH.typedef_index, 11996);
 
-    // `#430`: verified `Proto.Character.Attitude` offset, non-ICF RVA, and normalization.
+    // `#430` / `#530` / `#531`: verified `Proto.Character.Attitude`, `SubToggle` override from
+    // Dominant/Casual, `containedAttachments (+0x448)`, and `OverrideArms` fade-out preservation.
     assert_eq!(OFFSET_CHARACTER_ATTITUDE, 0x668);
+    assert_eq!(OFFSET_ITEM_CONTAINED_ATTACHMENTS, 0x448);
     assert_eq!(RVA_CHARACTER_SET_ATTITUDE, 0x756FB0);
     assert_eq!(normalize_character_attitude(100), 100);
     assert_eq!(normalize_character_attitude(200), 200);
     assert_eq!(normalize_character_attitude(300), 300);
     assert_eq!(normalize_character_attitude(0), 200);
+    assert_eq!(resolve_effective_character_attitude(300, true), 100);
+    assert_eq!(resolve_effective_character_attitude(200, true), 100);
+    assert_eq!(resolve_effective_character_attitude(300, false), 300);
+    assert_eq!(resolve_effective_character_attitude(200, false), 200);
+
+    // Without an active override, Shift release cleanly fades down to 0.0.
+    assert_eq!(
+        resolve_override_arms_layer_weight(0.05, 1.0, false),
+        Some(0.05)
+    );
+    assert_eq!(
+        resolve_override_arms_layer_weight(0.0, 0.5, false),
+        Some(0.0)
+    );
+    // With an active attitude/carry/restraint override, fade-out never lowers below current weight,
+    // while Shift press (> current) can still raise it to 1.0.
+    assert_eq!(resolve_override_arms_layer_weight(0.05, 1.0, true), None);
+    assert_eq!(resolve_override_arms_layer_weight(0.0, 0.8, true), None);
+    assert_eq!(
+        resolve_override_arms_layer_weight(1.0, 0.6, true),
+        Some(1.0)
+    );
 }

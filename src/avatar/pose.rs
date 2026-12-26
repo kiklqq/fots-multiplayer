@@ -29,8 +29,9 @@ use crate::avatar::ragdoll_pose::{step_remote_ragdoll_pose, RemoteRagdollPoseSta
 use crate::avatar::reactions::{play_remote_vocal_on_clone, PendingVocalQueue};
 use crate::avatar::sit_pose::{drive_clone_sit_pose, RemoteSitPoseState};
 use crate::avatar::vitals::{
-    apply_vitals_to_clone_model, clone_has_active_arms_override, tick_remote_vitals_timers,
-    RemoteVitalsState,
+    apply_vitals_to_clone_model, clone_has_active_arms_override,
+    resolve_override_arms_layer_weight, tick_remote_vitals_timers,
+    update_character_body_override_layer_weight, RemoteVitalsState,
 };
 use crate::game_sync::{
     METHOD_ANIMATOR_SET_FLOAT_ID, METHOD_CHARACTER_SET_ACTIVE, METHOD_CHARACTER_TELEPORT,
@@ -289,7 +290,7 @@ unsafe fn read_animator_layer_weight_safe(animator: *mut Il2CppObject, mut idx: 
 ///
 /// # Safety
 /// Must be called on the Unity main thread with a live `clone_char` distinct from `local_char`.
-pub(crate) unsafe fn assert_clone_animated_base_layers(
+pub unsafe fn assert_clone_animated_base_layers(
     clone_char: *mut Il2CppObject,
     local_anim: *mut Il2CppObject,
 ) {
@@ -930,11 +931,16 @@ pub(crate) unsafe fn drive_dummy_pose(
         offsets::proto::character::instance::IS_GROUNDED,
         u8::from(smoothed.is_grounded),
     );
+    let prev_stance: i32 = read_field(clone_char, offsets::proto::character::instance::STANCE);
+    let next_stance = pose.stance as i32;
     write_value_field::<i32>(
         clone_char,
         offsets::proto::character::instance::STANCE,
-        pose.stance as i32,
+        next_stance,
     );
+    if pose.control_mode == 0 && (prev_stance != next_stance || mode_changed) {
+        update_character_body_override_layer_weight(clone_char, next_stance);
+    }
     write_value_field::<u8>(
         clone_char,
         offsets::proto::character::instance::WAS_MOVING,
@@ -1095,10 +1101,17 @@ pub(crate) unsafe fn drive_dummy_pose(
                 u8::from(arms_weight > 0.5),
             );
         }
-        if arms_weight > 0.01 || !clone_has_active_arms_override(clone_char) {
-            let mut arms_layer = cached_override_arms_layer_index(clone_char, animator);
-            if arms_layer >= 0 {
-                let mut weight = arms_weight;
+        let mut arms_layer = cached_override_arms_layer_index(clone_char, animator);
+        if arms_layer >= 0 {
+            let has_override = clone_has_active_arms_override(clone_char);
+            let cur_weight = if has_override {
+                read_animator_layer_weight_safe(animator, arms_layer)
+            } else {
+                0.0
+            };
+            if let Some(mut weight) =
+                resolve_override_arms_layer_weight(arms_weight, cur_weight, has_override)
+            {
                 let _ = METHOD_ANIMATOR_SET_LAYER_WEIGHT_POSE.call2(
                     animator,
                     &mut arms_layer,

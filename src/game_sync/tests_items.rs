@@ -414,9 +414,35 @@ fn phase2_rvas_and_offsets_are_non_icf_and_verified() {
         0x7EC4B0
     );
     assert_eq!(
-        crate::game_sync::methods_items::METHOD_CHARACTER_REFRESH_POSTURES.expected_rva,
-        0x74ED00
+        crate::game_sync::methods_items::METHOD_ITEM_RESET_POSTURES.expected_rva,
+        0x7F0D20
     );
+    assert!(!rvas::proto::item::RESET_POSTURES.icf_shared);
+    assert_eq!(
+        crate::game_sync::methods_items::METHOD_ITEM_RECALCULATE_POSTURES.expected_rva,
+        0x7EC640
+    );
+    assert!(!rvas::proto::item::RECALCULATE_POSTURES.icf_shared);
+    // Active item-less virtual attachments (Attitude/Sub/Hop/Carrier) MUST NOT be purged (#530/#531).
+    use crate::game_sync::items::should_purge_character_attachment;
+    assert!(!should_purge_character_attachment(
+        true, true, false, false, false
+    ));
+    assert!(should_purge_character_attachment(
+        false, true, false, false, false
+    ));
+    assert!(!should_purge_character_attachment(
+        true, false, true, false, false
+    ));
+    assert!(should_purge_character_attachment(
+        true, false, false, false, false
+    ));
+    assert!(should_purge_character_attachment(
+        true, false, true, true, false
+    ));
+    assert!(should_purge_character_attachment(
+        true, false, true, false, true
+    ));
     assert_eq!(
         crate::game_sync::methods_items::METHOD_CHARACTER_SET_CURRENT_RESTRAINT.expected_rva,
         0x7589A0

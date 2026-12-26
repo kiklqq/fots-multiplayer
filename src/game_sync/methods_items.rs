@@ -60,7 +60,8 @@ pub const ARGS_ITEM_UPDATE_BODY_OVERRIDE_LAYER_WEIGHT: i32 = 2;
 pub const ARGS_ITEM_RECALCULATE_IK_TARGETS: i32 = 1;
 pub const ARGS_ITEM_RESET_PHYSIC_CONSTRAINTS: i32 = 0;
 pub const ARGS_ITEM_RECALCULATE_PHYSIC_CONSTRAINTS: i32 = 2;
-pub const ARGS_CHARACTER_REFRESH_POSTURES: i32 = 1;
+pub const ARGS_ITEM_RESET_POSTURES: i32 = 0;
+pub const ARGS_ITEM_RECALCULATE_POSTURES: i32 = 0;
 pub const ARGS_CHARACTER_SET_CURRENT_RESTRAINT: i32 = 2;
 pub const ARGS_BLEND_SHAPES_REBUILD: i32 = 0;
 
@@ -73,7 +74,6 @@ pub const RVA_ITEM_UPDATE_BODY_OVERRIDE_LAYER_WEIGHT: usize = 0x7F5380;
 pub const RVA_ITEM_RECALCULATE_IK_TARGETS: usize = 0x7EBEE0;
 pub const RVA_ITEM_RESET_PHYSIC_CONSTRAINTS: usize = 0x7F0C00;
 pub const RVA_ITEM_RECALCULATE_PHYSIC_CONSTRAINTS: usize = 0x7EC4B0;
-pub const RVA_CHARACTER_REFRESH_POSTURES: usize = 0x74ED00;
 pub const RVA_CHARACTER_SET_CURRENT_RESTRAINT: usize = 0x7589A0;
 pub const RVA_BLEND_SHAPES_REBUILD: usize = 0x717D30;
 /// Verified `Proto.Item::DropAt(Vector3, Quaternion, float)` (`dump.cs` L81960, invoke-only).
@@ -319,12 +319,19 @@ pub(crate) static METHOD_ITEM_RECALCULATE_PHYSIC_CONSTRAINTS: CachedRvaMethod =
         RVA_ITEM_RECALCULATE_PHYSIC_CONSTRAINTS,
         "Proto.Item::RecalculatePhysicConstraints(bool,float)",
     );
-pub(crate) static METHOD_CHARACTER_REFRESH_POSTURES: CachedRvaMethod = CachedRvaMethod::new(
-    types::proto::CHARACTER,
-    b"RefreshPostures\0",
-    ARGS_CHARACTER_REFRESH_POSTURES,
-    RVA_CHARACTER_REFRESH_POSTURES,
-    "Proto.Character::RefreshPostures(bool)",
+pub(crate) static METHOD_ITEM_RESET_POSTURES: CachedRvaMethod = CachedRvaMethod::new(
+    types::proto::ITEM,
+    b"ResetPostures\0",
+    ARGS_ITEM_RESET_POSTURES,
+    rvas::proto::item::RESET_POSTURES.rva,
+    "Proto.Item::ResetPostures()",
+);
+pub(crate) static METHOD_ITEM_RECALCULATE_POSTURES: CachedRvaMethod = CachedRvaMethod::new(
+    types::proto::ITEM,
+    b"RecalculatePostures\0",
+    ARGS_ITEM_RECALCULATE_POSTURES,
+    rvas::proto::item::RECALCULATE_POSTURES.rva,
+    "Proto.Item::RecalculatePostures()",
 );
 pub(crate) static METHOD_CHARACTER_SET_CURRENT_RESTRAINT: CachedRvaMethod = CachedRvaMethod::new(
     types::proto::CHARACTER,
@@ -340,6 +347,51 @@ pub(crate) static METHOD_BLEND_SHAPES_REBUILD: CachedRvaMethod = CachedRvaMethod
     RVA_BLEND_SHAPES_REBUILD,
     "Proto.BlendShapesController::Rebuild()",
 );
+
+/// Pure purge predicate for `cleanup_detached_character_attachments` (`#530`/`#531`):
+/// - Inactive attachments (`!att_active`) are always stale and purged.
+/// - Active item-less virtual attachments (`att_active && att_item_is_null` — e.g. `SetAttitude`,
+///   `SetSub`, `SetHop`, carrier, and initial attachments) are NEVER purged.
+/// - Active item-backed attachments are purged if the backing item is dead, matches the removed
+///   or replaced item, or is no longer owned by `old_owner`.
+#[inline]
+pub fn should_purge_character_attachment(
+    att_active: bool,
+    att_item_is_null: bool,
+    att_item_alive: bool,
+    matches_removed: bool,
+    owner_mismatch: bool,
+) -> bool {
+    if !att_active {
+        return true;
+    }
+    if att_item_is_null {
+        return false;
+    }
+    !att_item_alive || matches_removed || owner_mismatch
+}
+
+/// Rebuild `Character.postures (+0xC98)` from surviving `containedAttachments` (`Item::ResetPostures`
+/// `0x7F0D20` + `Item::RecalculatePostures` `0x7EC640`) and keep remote clone base Animator layers
+/// intact (`#530`/`#531`).
+///
+/// # Safety
+/// Must be called on the Unity main thread with a live `Proto.Character`.
+pub(crate) unsafe fn rebuild_character_postures_after_detach(character: *mut Il2CppObject) {
+    let _ = METHOD_ITEM_RESET_POSTURES.invoke_instance(character, &mut []);
+    let _ = METHOD_ITEM_RECALCULATE_POSTURES.invoke_instance(character, &mut []);
+    if crate::avatar::is_protected_avatar_ptr(character) {
+        let local_anim = crate::game_sync::il2cpp_ops::read_local_character()
+            .filter(|&lc| is_unity_object_alive(lc))
+            .map_or(core::ptr::null_mut(), |lc| {
+                fots_modloader_sdk::il2cpp::read_field::<*mut Il2CppObject>(
+                    lc,
+                    offsets::proto::character::instance::ANIMATOR,
+                )
+            });
+        crate::avatar::pose::assert_clone_animated_base_layers(character, local_anim);
+    }
+}
 
 /// Stamp canonical `guid` onto `persistent` via `Proto.Persistent::SetGuid(Guid)` (`0x893FA0`,
 /// which re-registers in `GuidManager`) and mirror it into `Persistent.cachedGuid (+0x60)`.

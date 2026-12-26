@@ -13,6 +13,7 @@ use crate::avatar::puppet::{
     is_puppet_master_live_and_safe, read_character_puppet_master, read_character_ragdoll,
 };
 use crate::avatar::reactions::play_remote_speech_on_clone;
+use crate::plugin::log_warn_host;
 use crate::protocol::{
     character_attitude, character_status, dequantize_signed_i8, dequantize_unit_u8,
     quantize_signed_f32, quantize_unit_f32, CharacterSpeechData, CharacterVitalsData, PeerId,
@@ -65,12 +66,13 @@ pub const RVA_CHARACTER_IS_HOPPING: usize = 0x738DE0;
 pub const RVA_CHARACTER_SET_HOP: usize = 0x759590;
 pub const RVA_CHARACTER_IS_SUBMISSIVE: usize = 0x73A540;
 pub const RVA_CHARACTER_SET_SUB: usize = 0x75A690;
-/// Verified `Proto.Character` attitude & body-override attachment offsets (`dump.cs`, `#430`/`#464`).
+/// Verified `Proto.Item` & `Proto.Character` attitude / body-override offsets (`dump.cs`, `#430`/`#464`/`#530`).
+pub const OFFSET_ITEM_CONTAINED_ATTACHMENTS: usize = 0x448;
 pub const OFFSET_CHARACTER_BODY_OVERRIDE_ATTACHMENTS: usize = 0x450;
 pub const OFFSET_CHARACTER_ATTITUDE: usize = 0x668;
 pub const OFFSET_CHARACTER_CURRENT_SUB_ATTACHMENT: usize = 0xBF8;
 pub const OFFSET_CHARACTER_CURRENT_ATTITUDE_ATTACHMENT: usize = 0xC00;
-pub const BODY_OVERRIDE_ZONE_ARMS: usize = 3;
+const BODY_OVERRIDE_ZONE_ARMS: usize = 3;
 pub const RVA_CHARACTER_SET_ATTITUDE: usize = 0x756FB0;
 pub const RVA_ITEM_UPDATE_BODY_OVERRIDE_REFERENCES: usize = 0x7F5590;
 pub const RVA_ITEM_UPDATE_BODY_OVERRIDE_LAYER_WEIGHT: usize = 0x7F5380;
@@ -203,6 +205,20 @@ pub const fn normalize_character_attitude(raw: i32) -> i16 {
         _ => character_attitude::CASUAL,
     }
 }
+
+/// Resolve effective character attitude from `Proto.Character.attitude (+0x668)` and
+/// `currentSubAttachment (+0xBF8)` so `SubToggle` overrides BOTH `Casual` and `Dominant` (`#530`/`#531`).
+#[inline]
+pub const fn resolve_effective_character_attitude(
+    raw_attitude: i32,
+    has_sub_attachment: bool,
+) -> i16 {
+    if has_sub_attachment {
+        character_attitude::SUBMISSIVE
+    } else {
+        normalize_character_attitude(raw_attitude)
+    }
+}
 static METHOD_UPDATE_BODY_OVERRIDE_REFERENCES: CachedRvaMethod = CachedRvaMethod::new(
     types::proto::ITEM,
     b"UpdateBodyOverrideReferences\0",
@@ -217,6 +233,24 @@ static METHOD_UPDATE_BODY_OVERRIDE_LAYER_WEIGHT: CachedRvaMethod = CachedRvaMeth
     RVA_ITEM_UPDATE_BODY_OVERRIDE_LAYER_WEIGHT,
     "Proto.Item::UpdateBodyOverrideLayerWeight",
 );
+
+/// Synchronously update stance-dependent `BodyOverride` Animator layer weights
+/// (`Standing +0x24C`, `Crouching +0x250`, `Prone +0x254`, `Sitting +0x258`) matching vanilla
+/// `Character::SetStance` (`0x75A340`, `#530`/`#531`).
+///
+/// # Safety
+/// Must be called on the Unity main thread with a live `Proto.Character`.
+pub(crate) unsafe fn update_character_body_override_layer_weight(
+    character: *mut Il2CppObject,
+    mut stance: i32,
+) {
+    if !is_unity_object_alive(character) {
+        return;
+    }
+    let _guard = SuppressGuard::enter(SuppressCategory::Items);
+    let mut duration: f32 = 0.0;
+    let _ = METHOD_UPDATE_BODY_OVERRIDE_LAYER_WEIGHT.call2(character, &mut stance, &mut duration);
+}
 
 /// Synchronously refresh `Proto.Character`'s body-override Animator layer references & weights
 /// (`duration = 0.0` skips DOTween and writes `Animator.SetLayerWeight` immediately, `#345`).
@@ -327,6 +361,7 @@ pub struct RemoteVitalsState {
     pub shivering_armed: bool,
     pub status_cooldowns: [f32; StatusBubbleKind::COUNT],
     pub speech_bubble_active_secs: f32,
+    pub attitude_null_after_set: Option<i16>,
 }
 
 impl Default for RemoteVitalsState {
@@ -342,6 +377,7 @@ impl Default for RemoteVitalsState {
             shivering_armed: true,
             status_cooldowns: [0.0; StatusBubbleKind::COUNT],
             speech_bubble_active_secs: 0.0,
+            attitude_null_after_set: None,
         }
     }
 }
@@ -578,13 +614,10 @@ pub unsafe fn read_local_character_vitals(
         flags |= character_status::HOPPING;
     }
     let attitude_raw: i32 = read_field(local_char, OFFSET_CHARACTER_ATTITUDE);
-    let mut attitude = normalize_character_attitude(attitude_raw);
     let has_sub_attachment =
         !read_field::<*mut Il2CppObject>(local_char, OFFSET_CHARACTER_CURRENT_SUB_ATTACHMENT)
             .is_null();
-    if has_sub_attachment && attitude == character_attitude::CASUAL {
-        attitude = character_attitude::SUBMISSIVE;
-    }
+    let attitude = resolve_effective_character_attitude(attitude_raw, has_sub_attachment);
     if has_sub_attachment
         || attitude == character_attitude::SUBMISSIVE
         || METHOD_IS_SUBMISSIVE
@@ -851,21 +884,19 @@ pub(crate) unsafe fn apply_remote_vitals_with_state(
         normalize_character_attitude(i32::from(p.attitude))
     });
     let now_att = normalize_character_attitude(i32::from(vitals.attitude));
-    let attitude_changed =
-        prev_att != now_att || (prev.is_none() && now_att != character_attitude::CASUAL);
-    if was_hopping != now_hopping || attitude_changed {
+    let attitude_needs_apply = prev.is_none()
+        || prev_att != now_att
+        || (state.attitude_null_after_set != Some(now_att)
+            && !is_clone_attitude_attachment_healthy(clone_char, now_att));
+    if was_hopping != now_hopping || attitude_needs_apply {
         let _guard = SuppressGuard::enter(SuppressCategory::Items);
         if was_hopping != now_hopping {
             let mut val: u8 = u8::from(now_hopping);
             let _ = METHOD_SET_HOP.call1(clone_char, &mut val);
         }
-        if attitude_changed {
-            let mut att_i32 = i32::from(now_att);
-            if METHOD_SET_ATTITUDE.call1(clone_char, &mut att_i32).is_err() {
-                write_value_field::<i32>(clone_char, OFFSET_CHARACTER_ATTITUDE, att_i32);
-                let mut sub_val: u8 = u8::from(now_att == character_attitude::SUBMISSIVE);
-                let _ = METHOD_SET_SUB.call1(clone_char, &mut sub_val);
-            }
+        if attitude_needs_apply {
+            let has_att = apply_clone_attitude_core(clone_char, now_att);
+            state.attitude_null_after_set = (!has_att).then_some(now_att);
         }
         refresh_character_body_overrides(clone_char);
         let local_anim: *mut Il2CppObject = if is_unity_object_alive(local_char) {
@@ -890,6 +921,104 @@ pub(crate) unsafe fn apply_remote_vitals_with_state(
     }
 
     state.last_visual_applied = Some(*vitals);
+}
+
+/// Returns `true` if `clone_char`'s live `attitude (+0x668)` matches `expected_att` AND its
+/// `currentAttitudeAttachment (+0xC00)` is non-null and still present in `containedAttachments (+0x448)`.
+unsafe fn is_clone_attitude_attachment_healthy(
+    clone_char: *mut Il2CppObject,
+    expected_att: i16,
+) -> bool {
+    let live_att =
+        normalize_character_attitude(read_field::<i32>(clone_char, OFFSET_CHARACTER_ATTITUDE));
+    if live_att != expected_att {
+        return false;
+    }
+    let att_ptr: *mut Il2CppObject =
+        read_field(clone_char, OFFSET_CHARACTER_CURRENT_ATTITUDE_ATTACHMENT);
+    if att_ptr.is_null() {
+        return false;
+    }
+    let list_ptr: *mut Il2CppObject = read_field(clone_char, OFFSET_ITEM_CONTAINED_ATTACHMENTS);
+    Il2CppList::<*mut Il2CppObject>::from_raw(list_ptr)
+        .is_some_and(|l| l.as_slice().contains(&att_ptr))
+}
+
+unsafe fn apply_clone_attitude_core(clone_char: *mut Il2CppObject, target_att: i16) -> bool {
+    let mut att_i32 = i32::from(target_att);
+    if let Err(err) = METHOD_SET_ATTITUDE.call1(clone_char, &mut att_i32) {
+        log_warn_host(
+            "mp-avatar",
+            format!(
+                "Character::SetAttitude({att_i32}) failed on clone=0x{:X}: {err}",
+                clone_char as usize
+            ),
+        );
+        // Call `SetSub` BEFORE writing `OFFSET_CHARACTER_ATTITUDE` because `SetSub(true)`
+        // early-returns whenever `controlMode == 0 && attitude == 100` (`#530`/`#531`).
+        let mut sub_val: u8 = u8::from(target_att == character_attitude::SUBMISSIVE);
+        let _ = METHOD_SET_SUB.call1(clone_char, &mut sub_val);
+        write_value_field::<i32>(clone_char, OFFSET_CHARACTER_ATTITUDE, att_i32);
+    }
+    !read_field::<*mut Il2CppObject>(clone_char, OFFSET_CHARACTER_CURRENT_ATTITUDE_ATTACHMENT)
+        .is_null()
+}
+
+/// Re-apply a peer's active `Attitude` after `apply_dummy_skin_and_appearance` swaps
+/// `clone_model.template` so preset swaps never drop Submissive/Casual/Dominant posture (`#531`).
+///
+/// # Safety
+/// Must be called on the Unity main thread with a live `clone_char` distinct from `local_char`.
+pub(crate) unsafe fn reapply_clone_attitude_after_appearance(
+    clone_char: *mut Il2CppObject,
+    local_char: *mut Il2CppObject,
+    state: &mut RemoteVitalsState,
+) {
+    if !is_unity_object_alive(clone_char) || (!local_char.is_null() && clone_char == local_char) {
+        return;
+    }
+    state.attitude_null_after_set = None;
+    let target_att = state.latest.map_or(character_attitude::CASUAL, |v| {
+        normalize_character_attitude(i32::from(v.attitude))
+    });
+    let _guard = SuppressGuard::enter(SuppressCategory::Items);
+    let has_att = apply_clone_attitude_core(clone_char, target_att);
+    state.attitude_null_after_set = (!has_att).then_some(target_att);
+    refresh_character_body_overrides(clone_char);
+    let local_anim: *mut Il2CppObject = if is_unity_object_alive(local_char) {
+        read_field(local_char, offsets::proto::character::instance::ANIMATOR)
+    } else {
+        core::ptr::null_mut()
+    };
+    assert_clone_animated_base_layers(clone_char, local_anim);
+}
+
+/// Resolve the target `OverrideArms` Animator layer weight: when `has_active_arms_override` is
+/// `true` (attitude/carry/restraint), never lower the layer below its current weight during
+/// `Shift` release fade-out (`1.0 -> 0.05 -> 0.0`), returning `None` to skip writing (`#530`/`#531`).
+pub fn resolve_override_arms_layer_weight(
+    requested: f32,
+    current_layer_weight: f32,
+    has_active_arms_override: bool,
+) -> Option<f32> {
+    let req = if requested.is_finite() {
+        requested.clamp(0.0, 1.0)
+    } else {
+        0.0
+    };
+    if !has_active_arms_override {
+        return Some(req);
+    }
+    let cur = if current_layer_weight.is_finite() && current_layer_weight >= 0.0 {
+        current_layer_weight.clamp(0.0, 1.0)
+    } else {
+        0.0
+    };
+    if req > cur + 1e-3 {
+        Some(req)
+    } else {
+        None
+    }
 }
 
 /// Returns `true` when `clone_char` has an active Arms body-override source (carry attachment,

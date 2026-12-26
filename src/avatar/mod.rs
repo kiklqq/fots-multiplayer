@@ -154,17 +154,18 @@ pub use leash::{
 pub use nicknames::NicknameOverrides;
 pub use peer_actions::*;
 pub use pose::{
-    call_character_set_active, call_character_teleport, clickable_target_chest_y,
-    compute_local_animator_input, compute_right_offset_spawn, is_driving_remote_animator,
-    quat_yaw_radians, read_character_override_arms_weight, rotate_vec_by_quat,
-    sanitize_ragdoll_clone_pos, wrap_angle_pi, ClickableAnchorState, DrivingRemoteAnimatorGuard,
-    LocalAnimatorInput, RemoteAnimatorSmoother, SmoothedAnimatorState, ANIM_EMA_RATE_HZ,
-    BODY_OVERRIDE_ZONE_ARMS, CLICKABLE_CHEST_Y_CROUCHING, CLICKABLE_CHEST_Y_PRONE,
-    CLICKABLE_CHEST_Y_STANDING, CLICKABLE_RAGDOLL_DEADBAND_M, CLICKABLE_RAGDOLL_HIPS_Y_OFFSET,
-    CLICKABLE_SMOOTH_RATE_HZ, OFFSET_CHARACTER_ARMS_ALTERNATE, OFFSET_CHARACTER_ARMS_HORIZONTAL,
-    OFFSET_CHARACTER_ARMS_VERTICAL, OFFSET_CHARACTER_GUARD_HEIGHT,
-    OFFSET_RAGDOLL_CONTROLLER_BODY_OVERRIDE_INDEXES, OFFSET_RAGDOLL_CONTROLLER_IS_USING_ARMS,
-    PACKET_LOSS_IDLE_TIMEOUT_SECS, PUPPET_TELEPORT_SNAP_DIST_M, RVA_ANIMATOR_GET_LAYER_WEIGHT,
+    assert_clone_animated_base_layers, call_character_set_active, call_character_teleport,
+    clickable_target_chest_y, compute_local_animator_input, compute_right_offset_spawn,
+    is_driving_remote_animator, quat_yaw_radians, read_character_override_arms_weight,
+    rotate_vec_by_quat, sanitize_ragdoll_clone_pos, wrap_angle_pi, ClickableAnchorState,
+    DrivingRemoteAnimatorGuard, LocalAnimatorInput, RemoteAnimatorSmoother, SmoothedAnimatorState,
+    ANIM_EMA_RATE_HZ, BODY_OVERRIDE_ZONE_ARMS, CLICKABLE_CHEST_Y_CROUCHING,
+    CLICKABLE_CHEST_Y_PRONE, CLICKABLE_CHEST_Y_STANDING, CLICKABLE_RAGDOLL_DEADBAND_M,
+    CLICKABLE_RAGDOLL_HIPS_Y_OFFSET, CLICKABLE_SMOOTH_RATE_HZ, OFFSET_CHARACTER_ARMS_ALTERNATE,
+    OFFSET_CHARACTER_ARMS_HORIZONTAL, OFFSET_CHARACTER_ARMS_VERTICAL,
+    OFFSET_CHARACTER_GUARD_HEIGHT, OFFSET_RAGDOLL_CONTROLLER_BODY_OVERRIDE_INDEXES,
+    OFFSET_RAGDOLL_CONTROLLER_IS_USING_ARMS, PACKET_LOSS_IDLE_TIMEOUT_SECS,
+    PUPPET_TELEPORT_SNAP_DIST_M, RVA_ANIMATOR_GET_LAYER_WEIGHT,
 };
 pub use puppet::{
     is_puppet_master_safe_to_enable, puppet_master_mode_for_control_mode,
@@ -218,30 +219,7 @@ pub use sit_pose::{
 pub use skin::{
     is_cloned_template_name, is_compatible_template_sex, pad_skin_materials_len, strip_clone_suffix,
 };
-pub use vitals::{
-    apply_remote_splats, apply_remote_vitals_to_clone, apply_vitals_to_clone_model,
-    normalize_character_attitude, read_local_character_splats, read_local_character_vitals,
-    RemoteVitalsState, StatusBubbleKind, OFFSET_CHARACTER_ATTITUDE,
-    OFFSET_CHARACTER_MODEL_AFTERGLOW, OFFSET_CHARACTER_MODEL_BALANCE,
-    OFFSET_CHARACTER_MODEL_COMFORT, OFFSET_CHARACTER_MODEL_CONTENTMENT,
-    OFFSET_CHARACTER_MODEL_DESIRE, OFFSET_CHARACTER_MODEL_EXCITATION, OFFSET_CHARACTER_MODEL_FOCUS,
-    OFFSET_CHARACTER_MODEL_HEALTH, OFFSET_CHARACTER_MODEL_MOTIVATION, OFFSET_CHARACTER_MODEL_OIL,
-    OFFSET_CHARACTER_MODEL_ORGASM, OFFSET_CHARACTER_MODEL_PLEASURE, OFFSET_CHARACTER_MODEL_SPLATS,
-    OFFSET_CHARACTER_MODEL_STAMINA, OFFSET_CHARACTER_MODEL_SWEAT,
-    OFFSET_CHARACTER_MODEL_TEMPERATURE, OFFSET_CHARACTER_MODEL_TEMPLATE_SET,
-    OFFSET_CHARACTER_MODEL_WETNESS, OFFSET_CHARACTER_MODEL_WILLPOWER, OFFSET_EMOTION_VALUE,
-    RVA_CHARACTER_IS_BLINDFOLDED, RVA_CHARACTER_IS_BOUND_ARMS, RVA_CHARACTER_IS_BOUND_LEGS,
-    RVA_CHARACTER_IS_CONSCIOUS, RVA_CHARACTER_IS_GAGGED, RVA_CHARACTER_IS_HOPPING,
-    RVA_CHARACTER_IS_IN_PAIN, RVA_CHARACTER_IS_SUBMISSIVE, RVA_CHARACTER_MODEL_DESERIALIZE_SPLATS,
-    RVA_CHARACTER_MODEL_REMOVE_ALL_SPLATS, RVA_CHARACTER_MODEL_SERIALIZE_SPLATS,
-    RVA_CHARACTER_SET_ATTITUDE, RVA_CHARACTER_SET_EYE_AND_HEAD_ANIMATOR_WEIGHT,
-    RVA_CHARACTER_SET_HOP, RVA_CHARACTER_SET_SUB, RVA_CHARACTER_UPDATE_NIPPLES,
-    RVA_CHARACTER_UPDATE_SKIN_SHINE, RVA_CHARACTER_UPDATE_SPLATS,
-    RVA_ITEM_UPDATE_BODY_OVERRIDE_LAYER_WEIGHT, RVA_ITEM_UPDATE_BODY_OVERRIDE_REFERENCES,
-    RVA_RAGDOLL_SET_UPRIGHT, RVA_RAGDOLL_UPDATE_MUSCLE_VALUES, STATUS_BUBBLE_COOLDOWN_SECS,
-    STATUS_BUBBLE_DURATION_SECS, STATUS_EXHAUSTED_ENTER, STATUS_EXHAUSTED_REARM,
-    STATUS_SHIVERING_ENTER, STATUS_SHIVERING_REARM,
-};
+pub use vitals::*;
 
 use clone::{
     clone_local_character_dummy, configure_cloned_dummy, rebuild_cloned_blend_shapes,
@@ -789,6 +767,13 @@ impl RemoteAvatarRegistry {
                 let _ = clone::ensure_cloned_speed_multipliers(ptr, false);
                 enforce_cloned_puppet_master_safety(local_char, ptr);
                 rebuild_cloned_blend_shapes(ptr, local_char);
+                if let Some(rt) = self.runtime.get_mut(&peer_id) {
+                    vitals::reapply_clone_attitude_after_appearance(
+                        ptr,
+                        local_char,
+                        &mut rt.vitals,
+                    );
+                }
                 slot.preset_name = applied;
                 true
             }

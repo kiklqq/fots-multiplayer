@@ -18,20 +18,21 @@ use crate::game_sync::items_prefab::{find_item_template_by_prefab, read_item_pre
 use crate::game_sync::methods::{
     CachedMethod, METHOD_GAME_OBJECT_GET_COMPONENT, METHOD_RIGIDBODY_SET_IS_KINEMATIC,
 };
+pub use crate::game_sync::methods_items::should_purge_character_attachment;
 use crate::game_sync::methods_items::{
     build_managed_string_array, game_object_scene_handle, lookup_actor_by_guid,
-    stamp_canonical_guid, COLLISION_DETECTION_MODE_CONTINUOUS, METHOD_BLEND_SHAPES_REBUILD,
-    METHOD_CHARACTER_REFRESH_POSTURES, METHOD_CHARACTER_SET_CURRENT_RESTRAINT,
-    METHOD_GAME_MANAGER_INSTANTIATE_ITEM, METHOD_GAME_MANAGER_INSTANTIATE_ITEM_GO,
-    METHOD_GAME_MANAGER_INSTANTIATE_PERSISTENT, METHOD_GAME_MANAGER_INSTANTIATE_PREFAB,
-    METHOD_ITEM_COPY, METHOD_ITEM_DROP_AT, METHOD_ITEM_IS_CHARACTER, METHOD_ITEM_LOCK_LOCK,
-    METHOD_ITEM_RECALCULATE_IK_TARGETS, METHOD_ITEM_RECALCULATE_PHYSIC_CONSTRAINTS,
-    METHOD_ITEM_REMOVE_ATTACHMENT_AT, METHOD_ITEM_RESET_BODY_OVERRIDE_LAYERS_WEIGHTS,
-    METHOD_ITEM_RESET_PHYSIC_CONSTRAINTS, METHOD_ITEM_RESTRAINT_SET_SECURITY,
-    METHOD_ITEM_SET_OWNER, METHOD_ITEM_SET_QUANTITY, METHOD_ITEM_UPDATE_BODY_OVERRIDE_LAYER_WEIGHT,
-    METHOD_ITEM_UPDATE_BODY_OVERRIDE_REFS, METHOD_PERSISTENT_DO_DESTROY,
-    METHOD_RIGIDBODY_GET_ANGULAR_VELOCITY, METHOD_RIGIDBODY_IS_SLEEPING,
-    METHOD_RIGIDBODY_MOVE_POSITION, METHOD_RIGIDBODY_MOVE_ROTATION,
+    rebuild_character_postures_after_detach, stamp_canonical_guid,
+    COLLISION_DETECTION_MODE_CONTINUOUS, METHOD_BLEND_SHAPES_REBUILD,
+    METHOD_CHARACTER_SET_CURRENT_RESTRAINT, METHOD_GAME_MANAGER_INSTANTIATE_ITEM,
+    METHOD_GAME_MANAGER_INSTANTIATE_ITEM_GO, METHOD_GAME_MANAGER_INSTANTIATE_PERSISTENT,
+    METHOD_GAME_MANAGER_INSTANTIATE_PREFAB, METHOD_ITEM_COPY, METHOD_ITEM_DROP_AT,
+    METHOD_ITEM_IS_CHARACTER, METHOD_ITEM_LOCK_LOCK, METHOD_ITEM_RECALCULATE_IK_TARGETS,
+    METHOD_ITEM_RECALCULATE_PHYSIC_CONSTRAINTS, METHOD_ITEM_REMOVE_ATTACHMENT_AT,
+    METHOD_ITEM_RESET_BODY_OVERRIDE_LAYERS_WEIGHTS, METHOD_ITEM_RESET_PHYSIC_CONSTRAINTS,
+    METHOD_ITEM_RESTRAINT_SET_SECURITY, METHOD_ITEM_SET_OWNER, METHOD_ITEM_SET_QUANTITY,
+    METHOD_ITEM_UPDATE_BODY_OVERRIDE_LAYER_WEIGHT, METHOD_ITEM_UPDATE_BODY_OVERRIDE_REFS,
+    METHOD_PERSISTENT_DO_DESTROY, METHOD_RIGIDBODY_GET_ANGULAR_VELOCITY,
+    METHOD_RIGIDBODY_IS_SLEEPING, METHOD_RIGIDBODY_MOVE_POSITION, METHOD_RIGIDBODY_MOVE_ROTATION,
     METHOD_RIGIDBODY_SET_ANGULAR_VELOCITY, METHOD_RIGIDBODY_SET_COLLISION_DETECTION_MODE,
     METHOD_RIGIDBODY_SET_USE_GRAVITY, METHOD_RIGIDBODY_SET_VELOCITY, METHOD_RIGIDBODY_SLEEP,
 };
@@ -396,19 +397,25 @@ pub unsafe fn cleanup_detached_character_attachments(
             let is_stale = if att.is_null() {
                 true
             } else {
-                let att_active: u8 = read_field(att, OFFSET_ATTACHMENT_ACTIVE);
+                let att_active = read_field::<u8>(att, OFFSET_ATTACHMENT_ACTIVE) != 0;
                 let att_item: *mut Il2CppObject = read_field(att, OFFSET_ATTACHMENT_ITEM);
-                if att_active == 0
-                    || !is_unity_object_alive(att_item)
-                    || att_item == old_item
-                    || (!returned_item.is_null() && att_item == returned_item)
-                {
-                    true
-                } else {
-                    let item_owner: *mut Il2CppObject =
-                        read_field(att_item, offsets::proto::item::instance::CONTAINED_IN);
-                    item_owner != old_owner
-                }
+                let att_item_is_null = att_item.is_null();
+                let att_item_alive = !att_item_is_null && is_unity_object_alive(att_item);
+                let matches_removed = !att_item_is_null
+                    && (att_item == old_item
+                        || (!returned_item.is_null() && att_item == returned_item));
+                let owner_mismatch = att_item_alive
+                    && read_field::<*mut Il2CppObject>(
+                        att_item,
+                        offsets::proto::item::instance::CONTAINED_IN,
+                    ) != old_owner;
+                should_purge_character_attachment(
+                    att_active,
+                    att_item_is_null,
+                    att_item_alive,
+                    matches_removed,
+                    owner_mismatch,
+                )
             };
             if is_stale {
                 let mut i = idx as i32;
@@ -457,9 +464,7 @@ pub unsafe fn cleanup_detached_character_attachments(
     ];
     let _ = METHOD_ITEM_RECALCULATE_PHYSIC_CONSTRAINTS.invoke_instance(old_owner, &mut phys_params);
 
-    let mut reset_first: u8 = 1;
-    let mut posture_params: [*mut c_void; 1] = [(&mut reset_first as *mut u8).cast::<c_void>()];
-    let _ = METHOD_CHARACTER_REFRESH_POSTURES.invoke_instance(old_owner, &mut posture_params);
+    rebuild_character_postures_after_detach(old_owner);
 
     // 4. Clear stale `Character.currentRestraint (+0x670)` if it belonged to the detached item.
     let cur_restraint: *mut Il2CppObject =
