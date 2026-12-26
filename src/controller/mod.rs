@@ -22,8 +22,9 @@ use crate::discovery::{DiscoveryWorker, RoomSummary};
 use crate::game_sync::hooks_anim::{clear_all_peer_bound_arms, set_local_carry_hook_state};
 use crate::game_sync::{
     clear_security_throttle_cache, clear_vocal_cooldown_cache, drain_local_events,
-    read_local_character, set_mp_time_lock_active, set_outbound_sync_enabled, DoorSyncGuard,
-    GameplayHooks, SceneSyncBridge,
+    is_additive_deck_stream, is_game_manager_loading_game, read_local_character,
+    set_mp_time_lock_active, set_outbound_sync_enabled, DoorSyncGuard, GameplayHooks, GravityState,
+    SceneSyncBridge,
 };
 use crate::interpolation::InterpolationBuffer;
 use crate::ownership::OwnershipTable;
@@ -158,6 +159,12 @@ pub struct MultiplayerController {
     pub(crate) local_scene_handle: i32,
     pub(crate) in_playable_world: bool,
     pub(crate) session_entered_playable_world: bool,
+    pub(crate) last_local_char_ptr: usize,
+    pub(crate) prev_loading_scenes: bool,
+    pub(crate) pre_deck_load_gravity: Option<GravityState>,
+    pub(crate) gravity_poll_accum_secs: f32,
+    pub(crate) last_broadcast_gravity: Option<GravityState>,
+    pub(crate) latest_host_gravity: Option<GravityState>,
     pub(crate) chat_rp_seq: u64,
     pub(crate) local_appearance: CharacterAppearance,
     pub(crate) local_nickname_char_ptr: usize,
@@ -170,6 +177,7 @@ pub struct MultiplayerController {
     pub(crate) pending_world_load_path: Option<PathBuf>,
     pub(crate) pending_host_worn_snapshot: Option<PendingHostWornSnapshot>,
     pub(crate) awaiting_host_snapshot_load: bool,
+    pub(crate) expecting_migration_resume: bool,
     pub(crate) awaiting_snapshot_load_finish: bool,
     pub(crate) snapshot_load_started_in_world: bool,
     pub(crate) snapshot_load_pre_local_char_ptr: usize,
@@ -252,6 +260,12 @@ impl MultiplayerController {
             local_scene_handle: 0,
             in_playable_world: false,
             session_entered_playable_world: false,
+            last_local_char_ptr: 0,
+            prev_loading_scenes: false,
+            pre_deck_load_gravity: None,
+            gravity_poll_accum_secs: 0.0,
+            last_broadcast_gravity: None,
+            latest_host_gravity: None,
             chat_rp_seq: 1,
             local_appearance,
             local_nickname_char_ptr: 0,
@@ -262,6 +276,7 @@ impl MultiplayerController {
             pending_world_load_path: None,
             pending_host_worn_snapshot: None,
             awaiting_host_snapshot_load: false,
+            expecting_migration_resume: false,
             awaiting_snapshot_load_finish: false,
             snapshot_load_started_in_world: false,
             snapshot_load_pre_local_char_ptr: 0,
@@ -446,17 +461,19 @@ impl MultiplayerController {
     }
 
     /// Auto-disconnect when a previously in-world Multiplayer session settles back in Main Menu
-    /// (`!is_playing && !loading_scenes`, `#385`), leaving Main Menu joins and mid-load scene
-    /// transitions untouched.
+    /// (`!is_playing && !loading_scenes && !loading_game`, `#385`/`#409`), leaving Main Menu joins
+    /// and mid-load scene transitions untouched.
     pub(crate) fn maybe_auto_disconnect_on_main_menu(
         &mut self,
         is_playing: bool,
         loading_scenes: bool,
+        loading_game: bool,
     ) -> bool {
         if self.mode != NetMode::Offline
             && self.session_entered_playable_world
             && !is_playing
             && !loading_scenes
+            && !loading_game
             && !self.is_client_awaiting_snapshot()
         {
             self.disconnect_internal("returned to Main Menu", false);
@@ -533,6 +550,7 @@ impl MultiplayerController {
         self.pending_world_load_path = None;
         self.pending_host_worn_snapshot = None;
         self.awaiting_host_snapshot_load = false;
+        self.expecting_migration_resume = false;
         self.awaiting_snapshot_load_finish = false;
         self.snapshot_load_started_in_world = false;
         self.snapshot_load_pre_local_char_ptr = 0;
@@ -540,6 +558,10 @@ impl MultiplayerController {
         self.snapshot_scene_loaded_seen = false;
         self.snapshot_load_wait_ticks = 0;
         self.session_entered_playable_world = false;
+        self.pre_deck_load_gravity = None;
+        self.gravity_poll_accum_secs = 0.0;
+        self.last_broadcast_gravity = None;
+        self.latest_host_gravity = None;
         self.snapshot_status.clear();
         self.snapshot_progress = None;
         self.peers.clear();
@@ -605,13 +627,63 @@ impl MultiplayerController {
         self.in_playable_world
     }
 
-    /// Notify controller of a Unity scene load on the main thread.
+    /// Notify controller of a Unity scene load on the main thread (single/full load default).
     pub fn on_scene_loaded(&mut self, scene_handle: i32) {
+        self.on_scene_loaded_with_mode(scene_handle, 0);
+    }
+
+    /// Notify controller of a Unity scene load on the main thread with its `LoadSceneMode`
+    /// (`0 = Single`, `1 = Additive`). Preserves remote avatars, worn items, active carry,
+    /// bound arms, ownership, and outbound sync across in-world additive elevator deck streams
+    /// (`#400`/`#401`).
+    pub fn on_scene_loaded_with_mode(&mut self, scene_handle: i32, mode: i32) {
+        let il2cpp_ready = Il2CppApi::get().is_some();
+        let cur_local_char_ptr = if il2cpp_ready {
+            unsafe { read_local_character() }
+                .filter(|&ch| unsafe { is_unity_object_alive(ch) })
+                .map_or(0, |ch| ch as usize)
+        } else {
+            self.last_local_char_ptr
+        };
+        let loading_game = if il2cpp_ready {
+            unsafe { is_game_manager_loading_game() }
+        } else {
+            false
+        };
+
+        if is_additive_deck_stream(
+            mode,
+            self.in_playable_world,
+            self.awaiting_snapshot_load_finish,
+            loading_game,
+            self.last_local_char_ptr,
+            cur_local_char_ptr,
+        ) {
+            if il2cpp_ready {
+                unsafe {
+                    self.scene_bridge
+                        .avatars()
+                        .preserve_avatars_for_additive_deck_stream();
+                    self.scene_bridge.refresh_scene_objects();
+                }
+            }
+            self.replay_all_pending_entities();
+            self.push_log(
+                LogKind::System,
+                None,
+                format!(
+                    "Additive deck scene loaded (handle={scene_handle}, mode={mode}) — preserving avatars, clothes, and carry"
+                ),
+            );
+            return;
+        }
+
         set_outbound_sync_enabled(false);
         self.last_scene_load_time_secs = self.sim_time_secs;
         let _ = drain_local_events();
         self.local_scene_handle = scene_handle;
-        if Il2CppApi::get().is_none() {
+        self.last_local_char_ptr = if il2cpp_ready { cur_local_char_ptr } else { 0 };
+        if !il2cpp_ready {
             self.in_playable_world = scene_handle != 0;
             if self.in_playable_world
                 && self.mode != NetMode::Offline
@@ -632,7 +704,7 @@ impl MultiplayerController {
         }
         self.ownership.clear();
         self.door_sync_guard.clear();
-        self.clear_all_carry_state(false);
+        self.clear_all_carry_state(il2cpp_ready && cur_local_char_ptr != 0);
         clear_all_peer_bound_arms();
         self.tracked_loose_items.clear();
         self.loose_item_out_seq.clear();
@@ -652,8 +724,14 @@ impl MultiplayerController {
                 self.scene_bridge.refresh_scene_objects();
             }
         }
-        if Il2CppApi::get().is_none() && scene_handle == 0 {
-            let _ = self.maybe_auto_disconnect_on_main_menu(false, false);
+        if !il2cpp_ready && scene_handle == 0 {
+            let _ = self.maybe_auto_disconnect_on_main_menu(false, false, false);
+        } else if il2cpp_ready {
+            let is_playing =
+                unsafe { crate::avatar::read_world_ready_flags() }.is_some_and(|(p, _)| p);
+            if !is_playing && !loading_game {
+                let _ = self.maybe_auto_disconnect_on_main_menu(false, false, false);
+            }
         }
         if !self.is_client_awaiting_snapshot() {
             if let Some(rt) = &self.runtime {

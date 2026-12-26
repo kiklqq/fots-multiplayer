@@ -28,7 +28,7 @@ use fots_modloader_il2cpp::{Quaternion, Vector3};
 use serde::{Deserialize, Serialize};
 
 /// Protocol compatibility version exchanged during `Hello`/`Welcome`.
-pub const PROTOCOL_VERSION: u16 = 6;
+pub const PROTOCOL_VERSION: u16 = 7;
 
 /// 64-bit `renet2_netcode` protocol identifier (unique to FotS co-op v1).
 pub const RENET_PROTOCOL_ID: u64 = 0x464F_5453_434F_0001;
@@ -542,6 +542,12 @@ pub enum Packet {
         carrier_peer_id: PeerId,
         carried_peer_id: PeerId,
         style: Option<CarryStyle>,
+    },
+    /// Host -> All authoritative `Proto.GravityManager` state (`Ch1`, `#400`/`#401`).
+    GravitySync {
+        gravity: NetVec3,
+        target_gravity: NetVec3,
+        change_speed: f32,
     },
 }
 

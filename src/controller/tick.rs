@@ -9,10 +9,11 @@ use crate::avatar::{
 };
 use crate::controller::MultiplayerController;
 use crate::game_sync::{
-    drain_local_events, equip_local_starter_clothes, go_to_main_menu,
-    is_local_character_teleporting, load_client_game_from_disk, read_local_character,
-    read_local_player_pose, save_host_session_to_disk, set_mp_time_lock_active,
-    set_outbound_sync_enabled, set_time_scale, LocalGameEvent,
+    apply_gravity_request, drain_local_events, equip_local_starter_clothes, go_to_main_menu,
+    gravity_changed_significantly, is_game_manager_loading_game, is_local_character_teleporting,
+    load_client_game_from_disk, read_gravity_state, read_local_character, read_local_player_pose,
+    save_host_session_to_disk, set_mp_time_lock_active, set_outbound_sync_enabled, set_time_scale,
+    should_restore_collapsed_gravity, LocalGameEvent,
 };
 use crate::profile::default_host_sync_sav_path;
 use crate::protocol::{
@@ -38,6 +39,9 @@ const VITALS_DELTA_THRESHOLD: u8 = 2;
 
 /// Target local skin splats polling rate (1 Hz = 1.0 s interval).
 const SPLATS_POLL_INTERVAL_SECS: f32 = 1.0;
+
+/// Host periodic `Proto.GravityManager` polling interval (2 Hz = 0.5 s, `#400`/`#401`).
+const GRAVITY_POLL_INTERVAL_SECS: f32 = 0.5;
 
 /// Host periodic persistence interval for `worlds/latest.peers.json`.
 const PEER_SAVE_INTERVAL_SECS: f32 = 15.0;
@@ -114,24 +118,52 @@ impl MultiplayerController {
         // 4a. Drain DiscoveryWorker events, send Relay heartbeats (with loading_scenes 65s grace),
         //     and advance any pending zero-reload Host Migration.
         self.tick_discovery_and_migration(clamped_dt, loading_scenes);
+        let loading_game = if il2cpp_ready {
+            unsafe { is_game_manager_loading_game() }
+        } else {
+            false
+        };
         if loading_scenes {
-            self.last_scene_load_time_secs = self.sim_time_secs;
+            if !self.prev_loading_scenes
+                && il2cpp_ready
+                && self.in_playable_world
+                && !self.is_client_awaiting_snapshot()
+                && !loading_game
+            {
+                self.pre_deck_load_gravity = unsafe { read_gravity_state() };
+            }
+            if loading_game || !self.in_playable_world {
+                self.last_scene_load_time_secs = self.sim_time_secs;
+            }
             set_outbound_sync_enabled(false);
         }
         let world_playing_ready = is_playing && !loading_scenes;
         if il2cpp_ready {
             let local_char_opt = unsafe { read_local_character() };
-            self.in_playable_world = world_playing_ready
-                && local_char_opt
-                    .is_some_and(|c| unsafe { crate::avatar::is_unity_object_alive(c) });
+            let local_char_alive =
+                local_char_opt.is_some_and(|c| unsafe { crate::avatar::is_unity_object_alive(c) });
+            if local_char_alive {
+                if let Some(lc) = local_char_opt {
+                    self.last_local_char_ptr = lc as usize;
+                }
+            }
+            self.in_playable_world = world_playing_ready && local_char_alive;
             if self.mode != NetMode::Offline
                 && self.in_playable_world
                 && !self.is_client_awaiting_snapshot()
             {
                 self.session_entered_playable_world = true;
             }
-            if self.maybe_auto_disconnect_on_main_menu(is_playing, loading_scenes) {
+            if self.maybe_auto_disconnect_on_main_menu(is_playing, loading_scenes, loading_game) {
+                self.prev_loading_scenes = loading_scenes;
                 return;
+            }
+            if self.prev_loading_scenes
+                && !loading_scenes
+                && world_playing_ready
+                && !self.is_client_awaiting_snapshot()
+            {
+                self.handle_post_deck_load_gravity_restore();
             }
             if world_playing_ready {
                 if let Some(lc) = local_char_opt {
@@ -139,6 +171,7 @@ impl MultiplayerController {
                 }
             }
         }
+        self.prev_loading_scenes = loading_scenes;
         let awaiting_client_snapshot = self.is_client_awaiting_snapshot();
         let settle_elapsed =
             (self.sim_time_secs - self.last_scene_load_time_secs) >= OUTBOUND_SYNC_SETTLE_SECS;
@@ -388,6 +421,32 @@ impl MultiplayerController {
                                         serialized_splats: serialized,
                                     }));
                             }
+                        }
+                    }
+                }
+            }
+        }
+
+        // 6c. Host 2 Hz GravityManager poll (ONLY when loadingScenes == 0 so transient 0G
+        //     inhibition during additive deck loads is never broadcast, #400/#401).
+        if self.mode == NetMode::Host
+            && il2cpp_ready
+            && world_playing_ready
+            && !loading_scenes
+            && self.runtime.is_some()
+        {
+            self.gravity_poll_accum_secs += clamped_dt;
+            if self.gravity_poll_accum_secs >= GRAVITY_POLL_INTERVAL_SECS {
+                self.gravity_poll_accum_secs = 0.0;
+                if let Some(cur) = unsafe { read_gravity_state() } {
+                    if gravity_changed_significantly(self.last_broadcast_gravity, cur) {
+                        self.last_broadcast_gravity = Some(cur);
+                        if let Some(rt) = &self.runtime {
+                            let _ = rt.send(GameToNet::BroadcastGravity {
+                                gravity: cur.gravity,
+                                target_gravity: cur.target_gravity,
+                                change_speed: cur.change_speed,
+                            });
                         }
                     }
                 }
@@ -822,6 +881,11 @@ impl MultiplayerController {
                         if self.local_peer_id != 0 {
                             self.replay_pending_for_peer(self.local_peer_id);
                         }
+                        if let Some(host_g) = self.latest_host_gravity {
+                            let _ = unsafe {
+                                apply_gravity_request(host_g.gravity, Some(host_g.change_speed))
+                            };
+                        }
 
                         if let Some(rt) = &self.runtime {
                             let _ = rt.send(GameToNet::NotifySceneLoaded {
@@ -830,6 +894,57 @@ impl MultiplayerController {
                         }
                         self.snapshot_status = "Connected".to_string();
                         self.snapshot_progress = None;
+                    }
+                }
+            }
+        }
+    }
+
+    /// Restore pre-elevator gravity on Host if `LoadScenesCoro` unexpectedly collapsed it to 0G
+    /// (then broadcast authoritative gravity), or re-apply Host's authoritative gravity on Client
+    /// right after `loadingScenes` transitions `true -> false` (`#400`/`#401`).
+    fn handle_post_deck_load_gravity_restore(&mut self) {
+        let pre_grav = self.pre_deck_load_gravity.take();
+        match self.mode {
+            NetMode::Client => {
+                if let Some(host_g) = self.latest_host_gravity {
+                    let _ =
+                        unsafe { apply_gravity_request(host_g.gravity, Some(host_g.change_speed)) };
+                } else if let Some(restore_vec) = unsafe { read_gravity_state() }
+                    .and_then(|post| should_restore_collapsed_gravity(pre_grav, post))
+                {
+                    let _ = unsafe {
+                        apply_gravity_request(restore_vec, pre_grav.map(|g| g.change_speed))
+                    };
+                }
+            }
+            NetMode::Host | NetMode::Offline => {
+                if let Some(restore_vec) = unsafe { read_gravity_state() }
+                    .and_then(|post| should_restore_collapsed_gravity(pre_grav, post))
+                {
+                    if unsafe {
+                        apply_gravity_request(restore_vec, pre_grav.map(|g| g.change_speed))
+                    } {
+                        self.push_log(
+                            LogKind::System,
+                            None,
+                            format!(
+                                "Restored pre-elevator gravity ({:.2}, {:.2}, {:.2}) after additive deck load",
+                                restore_vec.x, restore_vec.y, restore_vec.z
+                            ),
+                        );
+                    }
+                }
+                if self.mode == NetMode::Host {
+                    if let Some(cur) = unsafe { read_gravity_state() } {
+                        self.last_broadcast_gravity = Some(cur);
+                        if let Some(rt) = &self.runtime {
+                            let _ = rt.send(GameToNet::BroadcastGravity {
+                                gravity: cur.gravity,
+                                target_gravity: cur.target_gravity,
+                                change_speed: cur.change_speed,
+                            });
+                        }
                     }
                 }
             }

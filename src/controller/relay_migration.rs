@@ -281,6 +281,7 @@ impl MultiplayerController {
                     Ok(rt) => {
                         self.set_mode(NetMode::Client);
                         self.awaiting_host_snapshot_load = true;
+                        self.expecting_migration_resume = false;
                         self.session_entered_playable_world = false;
                         self.local_peer_id = resp.peer_id;
                         self.host_peer_id = resp.host_peer_id;
@@ -448,6 +449,7 @@ impl MultiplayerController {
                 Ok(new_rt) => {
                     self.runtime = Some(new_rt);
                     self.set_mode(NetMode::Host);
+                    self.session_entered_playable_world = true;
                     self.host_peer_id = self.local_peer_id;
                     self.host_epoch = new_host_epoch;
                     self.pending_migration = None;
@@ -483,8 +485,10 @@ impl MultiplayerController {
             return;
         }
 
-        // Case 2: Another surviving peer was elected Host and is ALREADY ready -> reconnect in place!
+        // Case 2: Another surviving peer was elected Host and is ALREADY ready -> reconnect in place
+        // ONLY if we are actively in the playable world (otherwise perform a fresh join with snapshot, #408).
         if host_ready {
+            let can_resume_in_world = self.in_playable_world && !self.is_client_awaiting_snapshot();
             let shared_udp = self.runtime.as_ref().and_then(NetRuntime::shared_relay_udp);
             if let Some(mut old_rt) = self.runtime.take() {
                 old_rt.shutdown();
@@ -497,7 +501,7 @@ impl MultiplayerController {
                 host_epoch: new_host_epoch,
                 relay_token: relay.relay_token,
                 shared_udp,
-                resume_epoch: Some(new_host_epoch),
+                resume_epoch: can_resume_in_world.then_some(new_host_epoch),
                 player_uid: self.profile.player_uid.clone(),
                 name: self.profile.player_name.clone(),
                 preset: self.profile.preset.clone(),
@@ -509,6 +513,8 @@ impl MultiplayerController {
                     self.host_peer_id = new_host_peer_id;
                     self.host_epoch = new_host_epoch;
                     self.pending_migration = None;
+                    self.expecting_migration_resume = can_resume_in_world;
+                    self.awaiting_host_snapshot_load = !can_resume_in_world;
                     let host_name = self
                         .peers
                         .get(&new_host_peer_id)

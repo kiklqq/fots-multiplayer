@@ -60,13 +60,15 @@ pub use carry::{
 };
 pub use clone::{
     destroy_cloned_root_go, find_lowest_common_ancestor, is_stray_leash_handle_name,
-    neutralize_brain_slots, neutralize_guid_component, reset_cloned_model_traits_to_rested,
-    restore_brain_slots, restore_guid_component, set_trait_rested_and_frozen,
-    should_strip_cloned_dummy_item, verify_and_activate_clone_clickables, LocalCharCloneGuard,
-    SavedBrainSlots, SavedGuidComponent, CHARACTER_ANIMATOR_LAYER_OFFSETS,
-    CHARACTER_CONTROL_MODE_ANIMATED, CHARACTER_MODEL_RESTED_TRAITS, OFFSET_BLEND_SHAPES_CHARACTER,
-    OFFSET_BLEND_SHAPES_SMR_BODY, OFFSET_BLEND_SHAPES_WRAPPERS, OFFSET_BRAIN_SLOTS,
-    OFFSET_CHARACTER_BASE_ANIMATOR_LAYER_INDEX, OFFSET_CHARACTER_CACHED_CROUCH_SPEED_MULTIPLIERS,
+    mark_clone_contents_scene_independent, mark_item_scene_independent,
+    mark_item_scene_independent_raw, neutralize_brain_slots, neutralize_guid_component,
+    reset_cloned_model_traits_to_rested, restore_brain_slots, restore_guid_component,
+    set_trait_rested_and_frozen, should_strip_cloned_dummy_item,
+    verify_and_activate_clone_clickables, LocalCharCloneGuard, SavedBrainSlots, SavedGuidComponent,
+    CHARACTER_ANIMATOR_LAYER_OFFSETS, CHARACTER_CONTROL_MODE_ANIMATED,
+    CHARACTER_MODEL_RESTED_TRAITS, OFFSET_BLEND_SHAPES_CHARACTER, OFFSET_BLEND_SHAPES_SMR_BODY,
+    OFFSET_BLEND_SHAPES_WRAPPERS, OFFSET_BRAIN_SLOTS, OFFSET_CHARACTER_BASE_ANIMATOR_LAYER_INDEX,
+    OFFSET_CHARACTER_CACHED_CROUCH_SPEED_MULTIPLIERS,
     OFFSET_CHARACTER_CACHED_PRONE_SPEED_MULTIPLIERS,
     OFFSET_CHARACTER_CACHED_STANDING_SPEED_MULTIPLIERS, OFFSET_CHARACTER_CLICKABLES,
     OFFSET_CHARACTER_HAS_MODEL, OFFSET_CHARACTER_HAS_PUPPET, OFFSET_CHARACTER_HAS_RAGDOLL,
@@ -1039,6 +1041,25 @@ impl RemoteAvatarRegistry {
         slot.last_pos = effective_pos;
         slot.last_yaw = Some(yaw);
         true
+    }
+
+    /// Belt-and-suspenders protection for additive elevator deck streams (`#400`/`#402`):
+    /// re-stamps `Actor.sceneIndependent (+0xC9) = 1` on every live remote clone and all of its
+    /// worn/contained items so additive deck unloads never destroy clothes, restraints, or hair.
+    ///
+    /// # Safety
+    /// Must be called on the Unity main thread.
+    pub unsafe fn preserve_avatars_for_additive_deck_stream(&self) -> usize {
+        let local_char = read_local_character().unwrap_or(core::ptr::null_mut());
+        let mut marked = 0usize;
+        for slot in self.bound.values() {
+            let ptr = slot.char_ptr();
+            if is_unity_object_alive(ptr) && ptr != local_char {
+                let _ = mark_item_scene_independent_raw(ptr);
+                marked += mark_clone_contents_scene_independent(ptr, local_char);
+            }
+        }
+        marked
     }
 
     /// Unbind `peer_id`, unregistering protection & nickname override, destroying `cloneRootGo`

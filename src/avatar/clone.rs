@@ -11,8 +11,9 @@ pub use crate::avatar::clone_guards::{
     TYPE_GROVE_BRAIN, TYPE_GUID_COMPONENT,
 };
 pub use crate::avatar::clone_traits::{
-    reset_cloned_model_traits_to_rested, set_trait_rested_and_frozen,
-    should_strip_cloned_dummy_item, CHARACTER_MODEL_RESTED_TRAITS,
+    mark_clone_contents_scene_independent, mark_item_scene_independent,
+    mark_item_scene_independent_raw, reset_cloned_model_traits_to_rested,
+    set_trait_rested_and_frozen, should_strip_cloned_dummy_item, CHARACTER_MODEL_RESTED_TRAITS,
     OFFSET_CHARACTER_MODEL_ALLOW_CHANGING_SKIN_MATERIALS, OFFSET_TRAIT_FROZEN,
     OFFSET_TRAIT_PREVIOUS_VALUE, OFFSET_TRAIT_VALUE,
 };
@@ -820,6 +821,7 @@ pub(crate) unsafe fn configure_cloned_dummy(
     let mut visited = HashSet::new();
     visited.insert(clone_char as usize);
     let neutralized_items = neutralize_nested_contents_recursive(clone_char, &mut visited);
+    let _ = mark_clone_contents_scene_independent(clone_char, local_char);
 
     // Populate `BlendShapesController.wrappers (+0x38)` on the cloned dummy so `Item::SetOwner` ->
     // `Character::RefreshShapeDrivers` never hits `ArgumentOutOfRangeException` on `wrappers[0]`.

@@ -498,3 +498,72 @@ fn door_engage_action_only_emits_when_door_is_stationary() {
         None
     );
 }
+
+#[test]
+fn additive_deck_stream_guards_and_gravity_restore_logic() {
+    // Verified GravityManager / GameManager / Actor offsets & non-ICF RVA (#400/#401).
+    assert_eq!(OFFSET_GAME_MANAGER_GRAVITY_MANAGER, 0x3F0);
+    assert_eq!(OFFSET_GAME_MANAGER_LOADING_SCENES, 0x488);
+    assert_eq!(OFFSET_GAME_MANAGER_LOADING_GAME, 0x489);
+    assert_eq!(OFFSET_ACTOR_SCENE_INDEPENDENT, 0xC9);
+    assert_eq!(OFFSET_GRAVITY_MANAGER_GRAVITY, 0xA8);
+    assert_eq!(OFFSET_GRAVITY_MANAGER_TARGET_GRAVITY, 0xB4);
+    assert_eq!(OFFSET_GRAVITY_MANAGER_CHANGE_SPEED, 0xC0);
+    assert_eq!(RVA_GRAVITY_MANAGER_REQUEST_SET_GRAVITY, 0x852290);
+
+    // 1. All 4 additive deck-stream guards must hold simultaneously.
+    let lc = 0x1D38_C190_usize;
+    assert!(is_additive_deck_stream(1, true, false, false, lc, lc));
+    // mode != Additive (Single = 0) -> full reload
+    assert!(!is_additive_deck_stream(0, true, false, false, lc, lc));
+    // Not in playable world -> full reload
+    assert!(!is_additive_deck_stream(1, false, false, false, lc, lc));
+    // Mid-snapshot LoadGame -> full reload
+    assert!(!is_additive_deck_stream(1, true, true, false, lc, lc));
+    // GameManager.loadingGame == true -> full reload
+    assert!(!is_additive_deck_stream(1, true, false, true, lc, lc));
+    // localChar replaced or null -> full reload
+    assert!(!is_additive_deck_stream(1, true, false, false, 0, 0));
+    assert!(!is_additive_deck_stream(
+        1,
+        true,
+        false,
+        false,
+        lc,
+        0x1EE5_3870
+    ));
+
+    // 2. Gravity delta threshold (> 0.01) & non-finite rejection.
+    let g_norm = GravityState {
+        gravity: NetVec3::new(0.0, -5.04, 0.0),
+        target_gravity: NetVec3::new(0.0, -5.04, 0.0),
+        change_speed: 1.0,
+    };
+    let g_tiny = GravityState {
+        gravity: NetVec3::new(0.0, -5.045, 0.0),
+        target_gravity: NetVec3::new(0.0, -5.04, 0.0),
+        change_speed: 1.0,
+    };
+    let g_earth = GravityState {
+        gravity: NetVec3::new(0.0, -9.81, 0.0),
+        target_gravity: NetVec3::new(0.0, -9.81, 0.0),
+        change_speed: 1.0,
+    };
+    let g_zero = GravityState {
+        gravity: NetVec3::ZERO,
+        target_gravity: NetVec3::ZERO,
+        change_speed: 1.0,
+    };
+    assert!(gravity_changed_significantly(None, g_norm));
+    assert!(!gravity_changed_significantly(Some(g_norm), g_tiny));
+    assert!(gravity_changed_significantly(Some(g_norm), g_earth));
+
+    // 3. 0G deck-load collapse detection restores pre-load gravity only when non-zero -> ~0G.
+    assert_eq!(
+        should_restore_collapsed_gravity(Some(g_norm), g_zero),
+        Some(g_norm.gravity)
+    );
+    assert_eq!(should_restore_collapsed_gravity(Some(g_norm), g_norm), None);
+    assert_eq!(should_restore_collapsed_gravity(Some(g_zero), g_zero), None);
+    assert_eq!(should_restore_collapsed_gravity(None, g_zero), None);
+}

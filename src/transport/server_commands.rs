@@ -629,6 +629,24 @@ pub(crate) fn handle_host_command(cmd: GameToNet, ctx: &mut HostCommandContext<'
                 }
             }
         },
+        GameToNet::BroadcastGravity {
+            gravity,
+            target_gravity,
+            change_speed,
+        } => {
+            ctx.vitals_state.latest_gravity = Some((gravity, target_gravity, change_speed));
+            server_broadcast_pkt(
+                ctx.server,
+                None,
+                Channel::ReliableOrdered,
+                &Packet::GravitySync {
+                    gravity,
+                    target_gravity,
+                    change_speed,
+                },
+                ctx.counters,
+            );
+        }
         GameToNet::Shutdown => return true,
     }
     false

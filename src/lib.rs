@@ -95,9 +95,14 @@ pub fn on_main_thread_tick(dt_secs: f32) {
 
 /// Handle a Unity `SceneManager` load callback on the main thread.
 pub fn on_scene_loaded(scene_handle: i32) {
+    on_scene_loaded_with_mode(scene_handle, 0);
+}
+
+/// Handle a Unity `SceneManager` load callback with its `LoadSceneMode` (`0=Single`, `1=Additive`).
+pub fn on_scene_loaded_with_mode(scene_handle: i32, mode: i32) {
     let g = global();
     let mut ctrl = g.controller.lock().unwrap_or_else(|e| e.into_inner());
-    ctrl.on_scene_loaded(scene_handle);
+    ctrl.on_scene_loaded_with_mode(scene_handle, mode);
     let snap = ctrl.snapshot();
     *g.cached_snapshot.write().unwrap_or_else(|e| e.into_inner()) = snap;
 }

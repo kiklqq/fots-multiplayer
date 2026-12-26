@@ -4,7 +4,7 @@ use crate::controller::shadow_ledger::PromotedHostState;
 use crate::ownership::{BarrierState, LoadingBarrier, OwnershipTable};
 use crate::protocol::{
     decode_packet, encode_packet, Channel, CharacterAppearance, CharacterSplatsData,
-    CharacterVitalsData, Packet, PeerInfo, HOST_PEER_ID, RENET_PROTOCOL_ID,
+    CharacterVitalsData, NetVec3, Packet, PeerInfo, HOST_PEER_ID, RENET_PROTOCOL_ID,
 };
 use crate::transport::items_ledger::HostEntityLedger;
 use crate::transport::relay_socket::{
@@ -23,7 +23,7 @@ use renet2::{ClientId, RenetServer, ServerEvent};
 use renet2_netcode::{
     NativeSocket, NetcodeServerTransport, ServerAuthentication, ServerSetupConfig,
 };
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::net::{SocketAddr, UdpSocket};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
@@ -42,6 +42,10 @@ pub(crate) struct HostVitalsState {
     pub(crate) ragdoll_ch0_filter: Ch0SequenceFilter,
     pub(crate) latest_vitals: HashMap<u32, CharacterVitalsData>,
     pub(crate) latest_splats: HashMap<u32, CharacterSplatsData>,
+    pub(crate) latest_gravity: Option<(NetVec3, NetVec3, f32)>,
+    /// Peer IDs that were actively in the session prior to host migration and are eligible for
+    /// one-time zero-reload migration resume (`resume_epoch == Some(host_epoch)`, `#408`).
+    pub(crate) migrated_peer_ids: HashSet<u32>,
 }
 
 impl HostVitalsState {
@@ -259,6 +263,12 @@ fn run_host_loop(
         carry_table = promoted.carry_table;
         vitals_state.latest_vitals = promoted.latest_vitals;
         vitals_state.latest_splats = promoted.latest_splats;
+        vitals_state.migrated_peer_ids = promoted
+            .known_peers
+            .keys()
+            .copied()
+            .filter(|&pid| pid != host_peer_id)
+            .collect();
         next_peer_id = promoted.next_peer_id.max(host_peer_id.saturating_add(1));
         if promoted.scene_handle != 0 {
             scene_handle = promoted.scene_handle;

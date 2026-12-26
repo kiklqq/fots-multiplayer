@@ -5,7 +5,10 @@
 use crate::avatar::clone_guards::{
     clear_item_persistence_flags, neutralize_nested_contents_recursive,
 };
-use crate::avatar::clone_traits::{allocate_empty_string_array, remove_and_destroy_item};
+use crate::avatar::clone_traits::{
+    allocate_empty_string_array, mark_item_scene_independent_raw, remove_and_destroy_item,
+};
+use crate::avatar::is_protected_avatar_ptr;
 use crate::avatar::puppet::RVA_COLLIDER_SET_ENABLED;
 use crate::avatar::read_actor_name;
 use crate::game_sync::{
@@ -325,6 +328,7 @@ pub(crate) unsafe fn swap_hair_and_face_items(
         let _ = METHOD_OBJECT_DESTROY.invoke_static(&mut il2cpp_args![kit_clone]);
     }
 
+    let is_clone = is_protected_avatar_ptr(target_char);
     let contents_after: *mut Il2CppObject =
         read_field(target_char, offsets::proto::item::instance::CONTENTS);
     if let Some(list) = Il2CppList::<*mut Il2CppObject>::from_raw(contents_after) {
@@ -337,6 +341,9 @@ pub(crate) unsafe fn swap_hair_and_face_items(
                 read_field(item, offsets::proto::item::instance::DISPLAYED_ON_SCREEN);
             if displayed == 0 {
                 clear_item_persistence_flags(item);
+                if is_clone {
+                    let _ = mark_item_scene_independent_raw(item);
+                }
                 let _ = neutralize_nested_contents_recursive(item, &mut visited);
             }
         }

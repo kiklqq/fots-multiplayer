@@ -409,13 +409,8 @@ pub(crate) fn active_disconnect_button_label(snap: &MpUiSnapshot) -> Option<&'st
     match snap.mode {
         NetMode::Offline => None,
         NetMode::Host => Some("Stop Hosting"),
-        NetMode::Client => {
-            if snap.active_room_id.is_some() {
-                Some("Leave Room")
-            } else {
-                Some("Disconnect")
-            }
-        }
+        NetMode::Client if snap.active_room_id.is_some() => Some("Leave Room"),
+        NetMode::Client => Some("Disconnect"),
     }
 }
 
@@ -1045,36 +1040,38 @@ unsafe fn draw_character_subtab(
 
     (api.separator)(ui);
 
-    let fallback_presets: Vec<String>;
-    let preset_list: &[String] = if snap.available_presets.is_empty() {
-        fallback_presets = DEFAULT_CHARACTER_PRESETS
-            .iter()
-            .map(|s| (*s).to_string())
-            .collect();
-        &fallback_presets
-    } else {
-        &snap.available_presets
-    };
-
-    if !preset_list.is_empty() {
-        let c_items: Vec<CString> = preset_list.iter().map(|p| to_cstring(p)).collect();
-        let ptrs: Vec<*const c_char> = c_items.iter().map(|s| s.as_ptr()).collect();
-        let mut selected_idx = preset_list
-            .iter()
-            .position(|p| p.eq_ignore_ascii_case(&state.selected_preset))
-            .unwrap_or(0);
-        let combo_label = to_cstring("Character Preset:");
-        if (api.combo_box)(
+    if snap.in_playable_world {
+        ui_label(ui, api, &format!("Character Preset: {}", snap.local_preset));
+        ui_colored_label(
             ui,
-            combo_label.as_ptr(),
-            ptrs.as_ptr(),
-            ptrs.len(),
-            &mut selected_idx,
-        ) != 0
-        {
-            if let Some(chosen) = preset_list.get(selected_idx) {
-                state.selected_preset = chosen.clone();
-                state.profile_notice = None;
+            api,
+            (185, 175, 130),
+            "Character preset can only be changed in the Main Menu.",
+        );
+    } else {
+        let fallback_presets: Vec<String>;
+        let preset_list: &[String] = if snap.available_presets.is_empty() {
+            fallback_presets = DEFAULT_CHARACTER_PRESETS
+                .iter()
+                .map(|s| (*s).to_string())
+                .collect();
+            &fallback_presets
+        } else {
+            &snap.available_presets
+        };
+        if !preset_list.is_empty() {
+            let c_items: Vec<CString> = preset_list.iter().map(|p| to_cstring(p)).collect();
+            let ptrs: Vec<*const c_char> = c_items.iter().map(|s| s.as_ptr()).collect();
+            let mut idx = preset_list
+                .iter()
+                .position(|p| p.eq_ignore_ascii_case(&state.selected_preset))
+                .unwrap_or(0);
+            let lbl = to_cstring("Character Preset:");
+            if (api.combo_box)(ui, lbl.as_ptr(), ptrs.as_ptr(), ptrs.len(), &mut idx) != 0 {
+                if let Some(chosen) = preset_list.get(idx) {
+                    state.selected_preset = chosen.clone();
+                    state.profile_notice = None;
+                }
             }
         }
     }
@@ -1083,7 +1080,11 @@ unsafe fn draw_character_subtab(
 
     if ui_button(ui, api, "Save Profile") {
         let player_name = clean_player_name(state.player_name.as_str());
-        let preset = state.selected_preset.clone();
+        let preset = if snap.in_playable_world {
+            snap.local_preset.clone()
+        } else {
+            state.selected_preset.clone()
+        };
         crate::send_command(MpCommand::SaveProfile {
             player_name: player_name.clone(),
             preset: preset.clone(),

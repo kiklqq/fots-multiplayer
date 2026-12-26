@@ -426,6 +426,12 @@ pub enum GameToNet {
         target_peer_id: u32,
         action: PeerActionKind,
     },
+    /// Host -> All authoritative `Proto.GravityManager` state (`Ch1`, `#400`/`#401`).
+    BroadcastGravity {
+        gravity: NetVec3,
+        target_gravity: NetVec3,
+        change_speed: f32,
+    },
     Shutdown,
 }
 
@@ -589,6 +595,11 @@ pub enum NetToGame {
         carrier_peer_id: u32,
         carried_peer_id: u32,
         style: Option<CarryStyle>,
+    },
+    ApplyGravity {
+        gravity: NetVec3,
+        target_gravity: NetVec3,
+        change_speed: f32,
     },
     StatsUpdated(PacketCounters),
     Error(String),

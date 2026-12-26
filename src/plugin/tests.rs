@@ -670,20 +670,48 @@ fn draw_multiplayer_tab_renders_all_four_subtabs_via_ui_api() {
         .any(|l| l.contains("Avatar bound: Virginia")));
     assert_eq!(rec1.checkboxes.len(), 1);
 
+    // In-world Character subtab locks preset selection to read-only (#407).
+    let mut rec2_world = MockUiRecorder::default();
+    state.active_subtab = SUBTAB_CHARACTER;
+    unsafe {
+        draw_multiplayer_tab_inner(
+            (&mut rec2_world as *mut MockUiRecorder) as *mut c_void,
+            &MOCK_UI_API,
+            &snap,
+            &mut state,
+        );
+    }
+    assert!(rec2_world
+        .selectable_tabs
+        .iter()
+        .any(|(t, sel)| t == "Character" && *sel));
+    assert!(
+        rec2_world.combo_boxes.is_empty(),
+        "in-world Character tab must hide preset combo box"
+    );
+    assert!(rec2_world
+        .labels
+        .iter()
+        .any(|l| l == "Character Preset: Isabelle"));
+    assert!(rec2_world
+        .colored_labels
+        .iter()
+        .any(|(l, _)| l.contains("only be changed in the Main Menu")));
+    assert!(rec2_world.buttons.iter().any(|b| b == "Save Profile"));
+
+    // Main Menu (!in_playable_world) Character subtab exposes editable preset combo box.
+    let mut menu_char_snap = snap.clone();
+    menu_char_snap.in_playable_world = false;
     let mut rec2 = MockUiRecorder::default();
     state.active_subtab = SUBTAB_CHARACTER;
     unsafe {
         draw_multiplayer_tab_inner(
             (&mut rec2 as *mut MockUiRecorder) as *mut c_void,
             &MOCK_UI_API,
-            &snap,
+            &menu_char_snap,
             &mut state,
         );
     }
-    assert!(rec2
-        .selectable_tabs
-        .iter()
-        .any(|(t, sel)| t == "Character" && *sel));
     assert_eq!(rec2.combo_boxes.len(), 1);
     assert_eq!(rec2.combo_boxes[0].0, "Character Preset:");
     assert!(rec2.combo_boxes[0].1.iter().any(|p| p == "Isabelle"));

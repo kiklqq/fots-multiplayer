@@ -4,6 +4,7 @@
 //! must execute strictly on the Unity main thread after `il2cpp_init`.
 
 pub(crate) mod doors_elevators;
+pub(crate) mod gravity;
 pub(crate) mod hook_registry;
 pub(crate) mod hooks;
 pub(crate) mod hooks_anim;
@@ -28,6 +29,15 @@ pub use doors_elevators::{
     DOOR_MOVEMENT_NONE, DOOR_MOVEMENT_OPENING, DOOR_OPEN_AJAR, DOOR_OPEN_CLOSED, DOOR_OPEN_FULL,
     DOOR_OUTBOUND_DEDUP_SECS, DOOR_REMOTE_REBOUND_SUPPRESS_SECS, DOOR_REMOTE_SAME_ECHO_SECS,
     OFFSET_DOOR_ENGAGED, OFFSET_DOOR_MOVEMENT,
+};
+pub use gravity::{
+    apply_gravity_request, gravity_changed_significantly, is_additive_deck_stream,
+    is_game_manager_loading_game, read_gravity_state, should_restore_collapsed_gravity,
+    GravityState, GRAVITY_COLLAPSED_ZERO_MAX_LEN, GRAVITY_NONZERO_MIN_LEN, GRAVITY_SYNC_DELTA_EPS,
+    LOAD_SCENE_MODE_ADDITIVE, OFFSET_ACTOR_SCENE_INDEPENDENT, OFFSET_GAME_MANAGER_GRAVITY_MANAGER,
+    OFFSET_GAME_MANAGER_LOADING_GAME, OFFSET_GAME_MANAGER_LOADING_SCENES,
+    OFFSET_GRAVITY_MANAGER_CHANGE_SPEED, OFFSET_GRAVITY_MANAGER_GRAVITY,
+    OFFSET_GRAVITY_MANAGER_TARGET_GRAVITY, RVA_GRAVITY_MANAGER_REQUEST_SET_GRAVITY,
 };
 pub use hook_registry::GameplayHooks;
 pub use hooks::{

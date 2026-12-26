@@ -112,9 +112,13 @@ pub(crate) fn handle_host_packet(
                 },
             );
 
-            // Migrating/resuming peers skip `.sav` world snapshot transfer (`expects_world_snapshot = false`)
-            // and receive an immediate `Ch1` delta reconcile + entity/vitals catchup burst!
-            let is_migration_resume = resume_epoch.is_some();
+            // ONLY in-world surviving peers from the migrated roster (`resume_epoch == Some(host_epoch)`
+            // AND in `migrated_peer_ids`) skip `.sav` world snapshot transfer (`#408`). Fresh Main-Menu
+            // joiners to an `Epoch >= 2` room MUST go through `PeerHandshakePending` and receive a full
+            // `.sav` world snapshot (`expects_world_snapshot = true`)!
+            let is_migration_resume = host_epoch > 1
+                && resume_epoch == Some(host_epoch)
+                && previous_peer_id.is_some_and(|pid| vitals_state.migrated_peer_ids.remove(&pid));
             if deferred_welcome && !is_migration_resume {
                 let _ = from_net_tx.send(NetToGame::PeerHandshakePending { info });
                 return;
@@ -159,6 +163,19 @@ pub(crate) fn handle_host_packet(
                 }
                 for pkt in carry_table.catchup_packets() {
                     server_send_pkt(server, client_id, Channel::ReliableOrdered, &pkt, counters);
+                }
+                if let Some((gravity, target_gravity, change_speed)) = vitals_state.latest_gravity {
+                    server_send_pkt(
+                        server,
+                        client_id,
+                        Channel::ReliableOrdered,
+                        &Packet::GravitySync {
+                            gravity,
+                            target_gravity,
+                            change_speed,
+                        },
+                        counters,
+                    );
                 }
                 for (&vpid, vitals) in &vitals_state.latest_vitals {
                     if vpid != assigned_peer_id {
@@ -456,6 +473,19 @@ pub(crate) fn handle_host_packet(
             }
             for pkt in carry_table.catchup_packets() {
                 server_send_pkt(server, client_id, Channel::ReliableOrdered, &pkt, counters);
+            }
+            if let Some((gravity, target_gravity, change_speed)) = vitals_state.latest_gravity {
+                server_send_pkt(
+                    server,
+                    client_id,
+                    Channel::ReliableOrdered,
+                    &Packet::GravitySync {
+                        gravity,
+                        target_gravity,
+                        change_speed,
+                    },
+                    counters,
+                );
             }
             for (&other_pid, vitals) in &vitals_state.latest_vitals {
                 if other_pid != peer_id {

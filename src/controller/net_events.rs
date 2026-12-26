@@ -7,7 +7,10 @@ use crate::chat_rp::{
 };
 use crate::controller::{MultiplayerController, PendingHostWornSnapshot, RemotePeerState};
 use crate::game_sync::hooks_anim::set_peer_bound_arms;
-use crate::game_sync::{drain_local_events, read_local_character, set_outbound_sync_enabled};
+use crate::game_sync::{
+    apply_gravity_request, drain_local_events, read_local_character, set_outbound_sync_enabled,
+    GravityState,
+};
 use crate::interpolation::{InterpolationBuffer, TransformSnapshot};
 use crate::ownership::OwnershipEntry;
 use crate::plugin::{log_info_host, log_warn_host};
@@ -140,7 +143,9 @@ impl MultiplayerController {
                 spawn_rot: _,
                 expects_world_snapshot,
             } => {
-                let is_migration_resume = !expects_world_snapshot && host_epoch > 1;
+                let is_migration_resume =
+                    self.expecting_migration_resume && !expects_world_snapshot && host_epoch > 1;
+                self.expecting_migration_resume = false;
                 self.local_peer_id = local_peer_id;
                 self.host_peer_id = host_peer_id;
                 self.host_epoch = host_epoch;
@@ -151,6 +156,8 @@ impl MultiplayerController {
                     "Receiving Host world snapshot...".to_string()
                 } else if is_migration_resume {
                     format!("Resumed session (Host #{host_peer_id}, Epoch #{host_epoch})")
+                } else if !self.in_playable_world {
+                    "Connected (waiting for Host world)".to_string()
                 } else {
                     "Connected".to_string()
                 };
@@ -927,6 +934,25 @@ impl MultiplayerController {
                 style,
             } => {
                 self.apply_carry_state_change(carrier_peer_id, carried_peer_id, style);
+            }
+            NetToGame::ApplyGravity {
+                gravity,
+                target_gravity,
+                change_speed,
+            } => {
+                let state = GravityState {
+                    gravity,
+                    target_gravity,
+                    change_speed,
+                };
+                self.latest_host_gravity = Some(state);
+                if self.mode == NetMode::Client
+                    && Il2CppApi::get().is_some()
+                    && !self.is_client_awaiting_snapshot()
+                    && !self.prev_loading_scenes
+                {
+                    let _ = unsafe { apply_gravity_request(gravity, Some(change_speed)) };
+                }
             }
             NetToGame::StatsUpdated(counters) => {
                 self.counters = counters;

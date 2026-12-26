@@ -833,6 +833,14 @@ impl SceneSyncBridge {
             item
         };
 
+        if is_unity_object_alive(new_owner)
+            && crate::avatar::is_protected_avatar_ptr(new_owner)
+            && is_unity_object_alive(active_item)
+        {
+            // Keep worn items on DontDestroyOnLoad remote clones immune to additive deck unloads (#400).
+            let _ = crate::avatar::mark_item_scene_independent(active_item);
+        }
+
         if data.target == TargetRef::None && is_unity_object_alive(active_item) {
             let _t_guard = SuppressGuard::enter(SuppressCategory::Transforms);
             if let Some(go) = get_component_game_object(active_item) {

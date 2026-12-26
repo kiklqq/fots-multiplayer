@@ -527,6 +527,14 @@ fn postcard_roundtrip_all_packet_variants() {
                 style: None,
             },
         ),
+        (
+            Channel::ReliableOrdered,
+            Packet::GravitySync {
+                gravity: NetVec3::new(0.0, -5.04, 0.0),
+                target_gravity: NetVec3::new(0.0, -5.04, 0.0),
+                change_speed: 2.5,
+            },
+        ),
     ];
 
     for (idx, (channel, payload)) in packets.into_iter().enumerate() {
@@ -814,7 +822,7 @@ fn sanitize_client_snapshot_neutralizes_and_extracts_host_tethers_only() {
 
 #[test]
 fn character_vitals_quantization_delta_gating_and_status_edge() {
-    assert_eq!(PROTOCOL_VERSION, 6);
+    assert_eq!(PROTOCOL_VERSION, 7);
     assert_eq!(character_status::HOPPING, 1 << 9);
     assert_eq!(character_status::SUBMISSIVE, 1 << 10);
     let lower_mask = character_status::CONSCIOUS

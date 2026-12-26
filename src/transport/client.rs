@@ -699,6 +699,17 @@ fn handle_client_packet(
                 style,
             });
         }
+        Packet::GravitySync {
+            gravity,
+            target_gravity,
+            change_speed,
+        } => {
+            let _ = from_net_tx.send(NetToGame::ApplyGravity {
+                gravity,
+                target_gravity,
+                change_speed,
+            });
+        }
         _ => {}
     }
     false

@@ -280,9 +280,9 @@ unsafe fn host_log(host: &HostApi, level: u32, msg: &str) {
     (host.log)(level, LOG_TAG_C.as_ptr() as *const c_char, cmsg.as_ptr());
 }
 
-unsafe extern "C" fn cb_on_scene_loaded(scene_handle: i32, _mode: i32, _user_data: *mut c_void) {
+unsafe extern "C" fn cb_on_scene_loaded(scene_handle: i32, mode: i32, _user_data: *mut c_void) {
     guard_ffi("mp_on_scene_loaded", (), || {
-        crate::on_scene_loaded(scene_handle);
+        crate::on_scene_loaded_with_mode(scene_handle, mode);
     });
 }
 

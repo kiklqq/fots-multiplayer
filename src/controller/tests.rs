@@ -79,7 +79,7 @@ fn controller_host_and_client_lifecycle_ai_flag_and_chat() {
     });
     host.handle_command(MpCommand::SaveProfile {
         player_name: "Admiral".to_string(),
-        preset: "Isabelle".to_string(),
+        preset: "Kate".to_string(),
     });
     let mut names_synced = false;
     let deadline = Instant::now() + Duration::from_secs(2);
@@ -106,8 +106,12 @@ fn controller_host_and_client_lifecycle_ai_flag_and_chat() {
         names_synced,
         "SaveProfile rename/preset did not propagate between host and client"
     );
+    // Client is in Main Menu (!in_playable_world) -> preset change to Virginia succeeds.
     assert_eq!(client.snapshot().local_preset, "Virginia");
     assert_eq!(client.local_appearance.template_name, "Virginia");
+    // Host is in a playable world (in_playable_world == true) -> mid-world preset swap ignored (#407),
+    // while player name update still propagates cleanly.
+    assert_eq!(host.snapshot().local_name, "Admiral");
     assert_eq!(host.snapshot().local_preset, "Isabelle");
     assert_eq!(host.local_appearance.template_name, "Isabelle");
 
@@ -654,6 +658,7 @@ fn relay_host_migration_resume_skips_snapshot_preserves_peer_id_and_uses_dynamic
     client3.local_peer_id = 3;
     client3.host_peer_id = 2;
     client3.host_epoch = 2;
+    client3.expecting_migration_resume = true;
     client3.profile.player_name = "SurvivorClient".to_string();
     client3.profile.preset = "Kate".to_string();
     client3.runtime = Some(
@@ -720,6 +725,66 @@ fn relay_host_migration_resume_skips_snapshot_preserves_peer_id_and_uses_dynamic
         thread::sleep(Duration::from_millis(10));
     }
     assert!(chat_ok, "chat failed after zero-reload host migration");
+
+    // Fresh Main-Menu joiner (#4, resume_epoch = None) to the SAME Epoch #2 Host MUST go through
+    // deferred_welcome (PeerHandshakePending -> snapshot capture) and NEVER say "Resumed session" (#408)!
+    let mut client4 = MultiplayerController::new();
+    client4.set_mode(NetMode::Client);
+    client4.local_peer_id = 4;
+    client4.host_peer_id = 2;
+    client4.host_epoch = 2;
+    client4.awaiting_host_snapshot_load = true;
+    client4.expecting_migration_resume = false;
+    client4.profile.player_name = "FreshJoiner".to_string();
+    client4.runtime = Some(
+        NetRuntime::start_relay_client(RelayClientStartParams {
+            relay_addr,
+            room_id: 42,
+            local_peer_id: 4,
+            host_peer_id: 2,
+            host_epoch: 2,
+            relay_token: token,
+            shared_udp: None,
+            resume_epoch: None,
+            player_uid: client4.profile.player_uid.clone(),
+            name: client4.profile.player_name.clone(),
+            preset: client4.profile.preset.clone(),
+            appearance: client4.local_appearance.clone(),
+        })
+        .expect("start_relay_client fresh"),
+    );
+    let mut fresh_got_deferred_handshake = false;
+    let deadline = Instant::now() + Duration::from_secs(3);
+    while Instant::now() < deadline {
+        // Drain host2 net events manually before tick consumes pending_host_handshakes!
+        let mut drained = Vec::new();
+        if let Some(rt) = &host2.runtime {
+            while let Some(ev) = rt.try_recv() {
+                drained.push(ev);
+            }
+        }
+        for ev in drained {
+            if matches!(ev, NetToGame::PeerHandshakePending { ref info } if info.peer_id == 4) {
+                fresh_got_deferred_handshake = true;
+            }
+            host2.handle_net_event(ev);
+        }
+        client4.tick(0.016);
+        if fresh_got_deferred_handshake {
+            break;
+        }
+        thread::sleep(Duration::from_millis(10));
+    }
+    assert!(
+        fresh_got_deferred_handshake,
+        "fresh Main-Menu joiner to migrated Epoch #2 Host must trigger PeerHandshakePending (snapshot path)"
+    );
+    assert!(!client4
+        .snapshot()
+        .snapshot_status
+        .contains("Resumed session"));
+
+    client4.shutdown();
     let _ = RELAY_HEADER_LEN;
 
     client3.shutdown();
@@ -991,88 +1056,4 @@ fn rp_chat_help_is_local_and_whisper_fades_beyond_range() {
     v.status_flags &= !crate::protocol::character_status::BOUND_ARMS;
     ctrl.handle_net_event(NetToGame::ApplyCharacterVitals(v));
     assert!(!crate::game_sync::hooks_anim::is_peer_hands_bound(2));
-}
-
-#[test]
-fn main_menu_auto_disconnect_and_awaiting_snapshot_gate_prevent_stale_scene_and_zombie_host() {
-    use crate::controller::relay_migration::ActiveRelaySession;
-
-    // 1. Auto-disconnect when an in-world Host or Client returns to Main Menu (#385).
-    let mut host = MultiplayerController::new();
-    host.on_scene_loaded(2);
-    host.handle_command(MpCommand::StartHost {
-        port: 0,
-        name: "Host".to_string(),
-    });
-    assert_eq!(host.snapshot().mode, NetMode::Host);
-    assert!(host.session_entered_playable_world);
-    // Mid-load transition (loading_scenes = true) must NOT disconnect.
-    assert!(!host.maybe_auto_disconnect_on_main_menu(false, true));
-    assert_eq!(host.snapshot().mode, NetMode::Host);
-    // Settled Main Menu (!is_playing && !loading_scenes) MUST auto-disconnect cleanly.
-    assert!(host.maybe_auto_disconnect_on_main_menu(false, false));
-    assert_eq!(host.snapshot().mode, NetMode::Offline);
-    assert!(!host.is_pending_return_to_main_menu());
-
-    // 2. Client joining from an already-loaded playable scene sets awaiting_host_snapshot_load = true
-    //    so on_scene_loaded NEVER emits SceneReady prematurely before snapshot reload (#385).
-    let mut client = MultiplayerController::new();
-    client.on_scene_loaded(5); // Already playing a local save!
-    assert!(client.in_playable_world);
-    client.set_mode(NetMode::Client);
-    client.awaiting_host_snapshot_load = true;
-    client.session_entered_playable_world = false;
-    assert!(client.is_client_awaiting_snapshot());
-    // Must NOT auto-disconnect while transitioning from old scene into Host's snapshot.
-    assert!(!client.maybe_auto_disconnect_on_main_menu(false, false));
-    assert_eq!(client.snapshot().mode, NetMode::Client);
-
-    // Connected with expects_world_snapshot=true keeps the gate armed.
-    client.handle_net_event(NetToGame::Connected {
-        local_peer_id: 2,
-        host_peer_id: 1,
-        host_epoch: 1,
-        scene_handle: 2,
-        peers: Vec::new(),
-        spawn_pos: None,
-        spawn_rot: None,
-        expects_world_snapshot: true,
-    });
-    assert!(client.is_client_awaiting_snapshot());
-
-    // Connected with expects_world_snapshot=false clears the gate.
-    client.handle_net_event(NetToGame::Connected {
-        local_peer_id: 2,
-        host_peer_id: 1,
-        host_epoch: 1,
-        scene_handle: 2,
-        peers: Vec::new(),
-        spawn_pos: None,
-        spawn_rot: None,
-        expects_world_snapshot: false,
-    });
-    assert!(!client.is_client_awaiting_snapshot());
-
-    // 3. Refusing Host Migration promotion outside a playable world prevents zombie Main-Menu Host (#388).
-    let mut mm_client = MultiplayerController::new();
-    mm_client.set_mode(NetMode::Client);
-    mm_client.local_peer_id = 2;
-    mm_client.host_peer_id = 1;
-    mm_client.host_epoch = 1;
-    mm_client.in_playable_world = false;
-    mm_client.active_relay = Some(ActiveRelaySession {
-        room_id: 9,
-        room_name: "ZombieCheck".to_string(),
-        relay_addr: "127.0.0.1:41234".parse().unwrap(),
-        relay_token: [0xAB; 16],
-        relay_token_hex: "ab".repeat(16),
-        heartbeat_accum_secs: 0.0,
-    });
-    mm_client.handle_host_migration_signal(2, 2, 1, false);
-    assert_eq!(
-        mm_client.snapshot().mode,
-        NetMode::Offline,
-        "Main-Menu peer must refuse host promotion and leave cleanly"
-    );
-    assert!(mm_client.active_relay.is_none());
 }

@@ -202,3 +202,79 @@ pub(crate) unsafe fn strip_cloned_non_hair_items(
 
     stripped
 }
+
+/// Write `Proto.Actor.sceneIndependent (+0xC9) = 1` on a valid writable `Proto.Actor`/`Item`
+/// buffer (unit-testable helper for [`mark_item_scene_independent`], `#400`/`#402`).
+///
+/// # Safety
+/// `item` must be null or point to a valid writable `Proto.Actor`/`Item` (at least `0xCA` bytes).
+pub unsafe fn mark_item_scene_independent_raw(item: *mut Il2CppObject) -> bool {
+    if item.is_null() {
+        return false;
+    }
+    write_value_field::<u8>(item, offsets::proto::actor::instance::SCENE_INDEPENDENT, 1);
+    true
+}
+
+/// Stamp `Proto.Actor.sceneIndependent (+0xC9) = 1` on a live `Proto.Item` attached to a remote
+/// `clone_char` so additive elevator deck scene unloads can never destroy worn clothes/restraints
+/// (`#400` / `#402`).
+///
+/// # Safety
+/// Must be called on the Unity main thread.
+pub unsafe fn mark_item_scene_independent(item: *mut Il2CppObject) -> bool {
+    if !is_unity_object_alive(item) {
+        return false;
+    }
+    mark_item_scene_independent_raw(item)
+}
+
+unsafe fn mark_contents_scene_independent_recursive(
+    container: *mut Il2CppObject,
+    local_items: &HashSet<usize>,
+    visited: &mut HashSet<usize>,
+) -> usize {
+    if !is_unity_object_alive(container) {
+        return 0;
+    }
+    let contents_ptr: *mut Il2CppObject =
+        read_field(container, offsets::proto::item::instance::CONTENTS);
+    let Some(list) = Il2CppList::<*mut Il2CppObject>::from_raw(contents_ptr) else {
+        return 0;
+    };
+    let mut marked = 0usize;
+    for &item in list.as_slice() {
+        let addr = item as usize;
+        if !is_unity_object_alive(item) || local_items.contains(&addr) || !visited.insert(addr) {
+            continue;
+        }
+        if mark_item_scene_independent_raw(item) {
+            marked += 1;
+        }
+        marked += mark_contents_scene_independent_recursive(item, local_items, visited);
+    }
+    marked
+}
+
+/// Recursively stamp `Proto.Actor.sceneIndependent (+0xC9) = 1` on every worn/contained item on
+/// `clone_char` (strictly refusing to touch `local_char` or any item aliased with `local_char`),
+/// guaranteeing clothes, restraints, and hair survive additive elevator deck unloads (`#400`/`#402`).
+///
+/// # Safety
+/// Must be called on the Unity main thread with a live `clone_char` distinct from `local_char`.
+pub unsafe fn mark_clone_contents_scene_independent(
+    clone_char: *mut Il2CppObject,
+    local_char: *mut Il2CppObject,
+) -> usize {
+    if !is_unity_object_alive(clone_char) || (!local_char.is_null() && clone_char == local_char) {
+        return 0;
+    }
+    let mut local_items = HashSet::new();
+    if is_unity_object_alive(local_char) {
+        local_items.insert(local_char as usize);
+        collect_item_ptrs_recursive(local_char, &mut local_items);
+    }
+    let mut visited = HashSet::new();
+    visited.insert(clone_char as usize);
+    mark_contents_scene_independent_recursive(clone_char, &local_items, &mut visited)
+}

@@ -760,4 +760,17 @@ fn verified_speed_multiplier_and_animator_layer_constants_match_re() {
         CHARACTER_ANIMATOR_LAYER_OFFSETS[1],
         OFFSET_CHARACTER_RAGDOLL_ANIMATOR_LAYER_INDEX
     );
+
+    // `#400`/`#402`: `mark_item_scene_independent_raw` stamps `Actor.sceneIndependent (+0xC9) = 1`.
+    let mut item_buf = [0u8; 0x100];
+    unsafe {
+        assert!(!mark_item_scene_independent_raw(core::ptr::null_mut()));
+        assert!(mark_item_scene_independent_raw(
+            item_buf.as_mut_ptr().cast::<Il2CppObject>()
+        ));
+    }
+    assert_eq!(
+        item_buf[offsets::proto::actor::instance::SCENE_INDEPENDENT],
+        1
+    );
 }

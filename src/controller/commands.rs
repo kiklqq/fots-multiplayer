@@ -138,6 +138,7 @@ impl MultiplayerController {
                     Ok(rt) => {
                         self.set_mode(NetMode::Client);
                         self.awaiting_host_snapshot_load = true;
+                        self.expecting_migration_resume = false;
                         self.session_entered_playable_world = false;
                         self.local_peer_id = 0;
                         self.host_peer_id = HOST_PEER_ID;
@@ -260,8 +261,11 @@ impl MultiplayerController {
                 preset,
             } => {
                 self.profile.player_name = player_name;
-                self.profile.preset = preset;
-                self.profile.preset_explicit = true;
+                let preset_allowed = !self.in_playable_world;
+                if preset_allowed {
+                    self.profile.preset = preset;
+                    self.profile.preset_explicit = true;
+                }
                 self.profile.sanitize();
                 self.local_appearance.template_name = self.profile.preset.clone();
                 if self.profile_path.is_none() {
@@ -290,16 +294,17 @@ impl MultiplayerController {
                         }
                     }
                 }
-                self.apply_local_preset_now(Il2CppApi::get().is_some());
                 log_info_host(
                     "mp",
                     format!(
-                        "SaveProfile applying/broadcasting name='{}' preset='{}'",
+                        "SaveProfile saved name='{}' preset='{}' (preset_allowed={preset_allowed})",
                         self.profile.player_name, self.profile.preset
                     ),
                 );
                 if let Some(rt) = &self.runtime {
-                    let _ = rt.send(GameToNet::UpdateAppearance(self.local_appearance.clone()));
+                    if preset_allowed {
+                        let _ = rt.send(GameToNet::UpdateAppearance(self.local_appearance.clone()));
+                    }
                     let _ = rt.send(GameToNet::UpdateName(self.profile.player_name.clone()));
                 }
                 if self.mode != NetMode::Offline {
