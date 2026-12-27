@@ -18,8 +18,8 @@ use fots_modloader_sdk::game::MainThread;
 use fots_modloader_sdk::host_log::{HOST_LOG_ERROR, HOST_LOG_INFO, HOST_LOG_WARN, try_log_global};
 use fots_modloader_sdk::plugin::{Plugin, PluginContext, PluginMeta};
 use fots_modloader_sdk::ui::Ui;
-use std::sync::RwLock;
 use std::sync::atomic::{AtomicU8, Ordering};
+use std::sync::{Mutex, OnceLock, RwLock};
 use ui::PluginUiState;
 
 const FLAG_SUPPRESS_CLIENT_AI: &str = "suppress_client_ai";
@@ -27,6 +27,11 @@ const FLAG_MP_CONNECTED: &str = "mp_connected";
 
 static HOST_CTX: RwLock<Option<PluginContext>> = RwLock::new(None);
 static LAST_MP_CONNECTED_FLAG: AtomicU8 = AtomicU8::new(u8::MAX);
+static UI_STATE: OnceLock<Mutex<PluginUiState>> = OnceLock::new();
+
+fn ui_state() -> &'static Mutex<PluginUiState> {
+    UI_STATE.get_or_init(|| Mutex::new(PluginUiState::default()))
+}
 
 fn host_ctx() -> Option<PluginContext> {
     HOST_CTX.read().ok().and_then(|g| g.clone())
@@ -111,9 +116,8 @@ fn push_mp_connected_flag(ctx: &PluginContext, connected: bool) {
 }
 
 /// Safe `fots-sdk` [`Plugin`] implementation exported as `Mods/multiplayer.dll`.
-pub struct MultiplayerPlugin {
-    ui_state: PluginUiState,
-}
+#[derive(Default)]
+pub struct MultiplayerPlugin;
 
 impl Plugin for MultiplayerPlugin {
     const META: PluginMeta = PluginMeta::new("multiplayer", "0.1.5")
@@ -143,9 +147,7 @@ impl Plugin for MultiplayerPlugin {
         push_mp_connected_flag(ctx, crate::is_multiplayer_connected());
 
         ctx.info(format!("multiplayer plugin initialized (ga=0x{ga_base:X})"));
-        Ok(Self {
-            ui_state: PluginUiState::default(),
-        })
+        Ok(Self)
     }
 
     fn on_update(&mut self, _game: &MainThread, dt_secs: f32, ctx: &PluginContext) {
@@ -158,9 +160,11 @@ impl Plugin for MultiplayerPlugin {
         crate::on_scene_loaded_with_mode(scene_handle, mode);
     }
 
-    fn on_ui(&mut self, ui: &mut Ui<'_>, _ctx: &PluginContext) {
+    fn draw_ui_independent(ui: &mut Ui<'_>, _ctx: &PluginContext) -> bool {
         let snap = crate::ui_snapshot();
-        ui::draw_multiplayer_tab_inner(ui, &snap, &mut self.ui_state);
+        let mut state = ui_state().lock().unwrap_or_else(|e| e.into_inner());
+        ui::draw_multiplayer_tab_inner(ui, &snap, &mut state);
+        true
     }
 
     fn on_chat(&mut self, text: &str, _game: &MainThread, _ctx: &PluginContext) {
