@@ -782,7 +782,23 @@ fn wave2_remote_vibe_shock_and_bio_injector_end_to_end() {
         "hook_local_peer_id must be synced on connect BEFORE any leash is created (#506)"
     );
 
-    // 1. Host sends Vibe, Shock, and Bio-Injector commands to Client (#2).
+    // 1. Self-pairing and self-targeted remote control must be rejected (`#575`: other players only).
+    host.handle_command(MpCommand::PairRemotePeer(Some(1)));
+    assert_eq!(
+        host.snapshot().paired_remote_peer_id,
+        None,
+        "self-pair must be rejected"
+    );
+    host.handle_command(MpCommand::SendDeviceControl {
+        target_peer_id: 1,
+        command: DeviceControlKind::Vibe(VibeCommand::Pattern(1)),
+    });
+    assert!(
+        !host.device_table.is_vibe_active(1),
+        "self-targeted remote vibe must be rejected"
+    );
+
+    // 2. Host sends Vibe, Shock, and Bio-Injector commands to Client (#2).
     host.handle_command(MpCommand::PairRemotePeer(Some(2)));
     assert_eq!(host.snapshot().paired_remote_peer_id, Some(2));
     host.handle_command(MpCommand::SendDeviceControl {
@@ -815,6 +831,29 @@ fn wave2_remote_vibe_shock_and_bio_injector_end_to_end() {
         }
         thread::sleep(Duration::from_millis(5));
     }
+
+    assert!(host.device_table.is_vibe_active(2));
+    assert!(host.device_table.is_zap_active(2));
+    assert!(client.device_table.is_vibe_active(2));
+    assert!(client.device_table.is_zap_active(2));
+
+    // 3. Wearer unequips egg & zapper -> clears local device table and broadcasts clean OFF to Host.
+    assert!(client.device_table.clear_vibe(2));
+    client.broadcast_local_device_cleared(DeviceControlKind::Vibe(VibeCommand::Pattern(-1)));
+    assert!(client.device_table.clear_zap(2));
+    client.broadcast_local_device_cleared(DeviceControlKind::Shock(ShockCommand::Stop));
+    for _ in 0..60 {
+        host.tick(0.016);
+        client.tick(0.016);
+        if !host.device_table.is_vibe_active(2) && !host.device_table.is_zap_active(2) {
+            break;
+        }
+        thread::sleep(Duration::from_millis(5));
+    }
+    assert!(
+        !host.device_table.is_vibe_active(2) && !host.device_table.is_zap_active(2),
+        "Host device table must clear immediately when Client unequips egg/zapper"
+    );
 
     let c_snap = client.snapshot();
     assert!(

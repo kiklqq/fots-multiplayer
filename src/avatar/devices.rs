@@ -1,7 +1,8 @@
-//! Scripted Co-Op RP Devices (`#438` / `#447`):
-//! - Handheld Remote Controller (`dru_larus_1` / `tape_player_robert_on_sirens`) driving worn
-//!   `Proto.ItemEgg` (`egg1`) vibration/inflation and `Proto.ItemZapper` (`zapper` /
-//!   `electro_nipple_clamps`) electric shocks on the target's real `localChar`.
+//! Scripted Co-Op RP Devices (`#438` / `#447` / `#575`):
+//! - F9 Remote Control (`F9 -> Multiplayer -> Players`, remote peers only, no physical handheld
+//!   item required) driving worn `Proto.ItemEgg` (`egg1`) vibration/inflation and `Proto.ItemZapper`
+//!   (`zapper` / `electro_nipple_clamps`) electric shocks on the target's real `localChar`, with
+//!   clean unequip detection & silencing.
 //! - Handheld Bio-Injector (`Sci-Fi Handlight` / `drive_spinning_orbit`) applying timed
 //!   Sedative, instant Stimulant, and timed Aphrodisiac effects on the target's real `localChar`.
 //!
@@ -10,55 +11,65 @@
 //!   (`0x8F8780`) and `Trait::set_Value` (`0x8F8E80`) use `invoke_managed_instance`.
 //! - Every RVA used here is verified non-ICF (`count=1`) in `dump.cs`.
 
-use crate::avatar::clone_traits::{OFFSET_TRAIT_VALUE, RVA_BEHAVIOUR_GET_IS_ACTIVE_AND_ENABLED};
+use crate::avatar::clone_traits::RVA_BEHAVIOUR_GET_IS_ACTIVE_AND_ENABLED;
+pub use crate::avatar::injector::{
+    APHRODISIAC_DURATION_SECS, APHRODISIAC_MAX_PLEASURE, APHRODISIAC_STIMULATE_RATE,
+    APHRODISIAC_SWEAT_LIMIT, APHRODISIAC_SWEAT_RATE, ActiveInjectorEffects, ActiveLocalShockTimer,
+    INJECTOR_SKIN_SHINE_INTERVAL_SECS, InjectorTickOutput, RVA_CHARACTER_MODEL_STIMULATE,
+    RVA_TRAIT_MODIFY, RVA_TRAIT_SET_VALUE, SEDATIVE_DURATION_SECS, SEDATIVE_FOCUS_LIMIT,
+    SEDATIVE_FOCUS_RATE, SEDATIVE_STAMINA_RATE, ShockTickOutput, TYPE_PROTO_TRAIT,
+    apply_local_injector_effect, clear_local_injector_effects, clear_local_shock_effects,
+    tick_local_injector_effects, tick_local_shock_effects,
+};
+use crate::avatar::injector::{
+    invoke_zapper_damage_tick, register_active_local_shock, remove_active_local_shock_ptr,
+};
 use crate::avatar::reactions::{
     OFFSET_CHARACTER_AUDIO_SOURCE_BODY, OFFSET_SOUND_TEMPLATE_CLIPS,
-    OFFSET_SOUND_TEMPLATE_PITCH_RANGE, OFFSET_SOUND_TEMPLATE_VOLUME_RANGE, next_sound_clip_index,
-    play_clip_on_audio_source,
+    OFFSET_SOUND_TEMPLATE_PITCH_RANGE, OFFSET_SOUND_TEMPLATE_VOLUME_RANGE, RVA_AUDIO_SOURCE_STOP,
+    next_sound_clip_index, play_clip_on_audio_source,
 };
 use crate::avatar::skin::strip_clone_suffix;
-use crate::avatar::vitals::{
-    OFFSET_CHARACTER_MODEL_COMFORT, OFFSET_CHARACTER_MODEL_FOCUS, OFFSET_CHARACTER_MODEL_STAMINA,
-    OFFSET_CHARACTER_MODEL_SWEAT, RVA_CHARACTER_UPDATE_SKIN_SHINE,
-};
 use crate::game_sync::hooks_anim::{
     OFFSET_CHARACTER_OP_LEFT_HAND, OFFSET_CHARACTER_OP_RIGHT_HAND,
     RVA_CHARACTER_GET_ITEMS_ON_OPERATOR,
 };
 use crate::plugin::{log_info_host, log_warn_host};
-use crate::protocol::{DeviceControlKind, InjectorMode, ShockCommand, VibeCommand};
+use crate::protocol::{DeviceControlKind, ShockCommand, VibeCommand};
 use crate::suppress::{SuppressCategory, SuppressGuard};
 use core::ffi::c_void;
 use fots_modloader_il2cpp::Il2CppObject;
 use fots_modloader_sdk::generated::{TypeMeta, offsets, types};
 use fots_modloader_sdk::il2cpp::{
     CachedRvaMethod, Il2CppArray, Il2CppList, read_field, read_string_field, resolve_class,
-    write_value_field,
+    unbox_value, write_value_field,
 };
-use fots_modloader_sdk::il2cpp_args;
 use fots_modloader_sdk::unity::{
     Component, GameObject, is_unity_object_alive, read_unity_object_name,
 };
 use std::collections::{HashMap, HashSet};
 use std::sync::{Mutex, OnceLock};
 
-/// Lowercase ActionWheel command identifiers for Wave 2 Remote & Bio-Injector ops (`#447`).
-pub const MP_CMD_PAIR_REMOTE: &str = "mp_pair_remote";
+/// Lowercase ActionWheel command identifiers for Wave 2 Bio-Injector ops (`#447`, `#575`).
 pub const MP_CMD_INJECT_SEDATIVE: &str = "mp_inject_sedative";
 pub const MP_CMD_INJECT_STIMULANT: &str = "mp_inject_stimulant";
 pub const MP_CMD_INJECT_APHRODISIAC: &str = "mp_inject_aphrodisiac";
 
-pub const LABEL_MP_PAIR_REMOTE: &str = "Pair Remote";
 pub const LABEL_MP_INJECT_SEDATIVE: &str = "Inject Sedative";
 pub const LABEL_MP_INJECT_STIMULANT: &str = "Inject Stimulant";
 pub const LABEL_MP_INJECT_APHRODISIAC: &str = "Inject Aphrodisiac";
 
-pub const PRIORITY_MP_PAIR_REMOTE: i32 = 17;
 pub const PRIORITY_MP_INJECT_SEDATIVE: i32 = 16;
 pub const PRIORITY_MP_INJECT_STIMULANT: i32 = 15;
 pub const PRIORITY_MP_INJECT_APHRODISIAC: i32 = 14;
 
 /// Verified `Proto.ItemEgg`, `Proto.ItemZapper`, and `Proto.Trait` metadata (`dump.cs`).
+pub const TYPE_ITEM_EXTENSION: TypeMeta = TypeMeta {
+    assembly: "Assembly-CSharp.dll",
+    namespace: "Proto",
+    name: "ItemExtension",
+    typedef_index: 2260,
+};
 pub const TYPE_ITEM_EGG: TypeMeta = TypeMeta {
     assembly: "Assembly-CSharp.dll",
     namespace: "Proto",
@@ -71,26 +82,37 @@ pub const TYPE_ITEM_ZAPPER: TypeMeta = TypeMeta {
     name: "ItemZapper",
     typedef_index: 2295,
 };
-pub const TYPE_PROTO_TRAIT: TypeMeta = TypeMeta {
-    assembly: "Assembly-CSharp.dll",
-    namespace: "Proto",
-    name: "Trait",
-    typedef_index: 2783,
+const TYPE_UNITY_AUDIO_SOURCE_DEV: TypeMeta = TypeMeta {
+    assembly: "UnityEngine.AudioModule.dll",
+    namespace: "UnityEngine",
+    name: "AudioSource",
+    typedef_index: 0,
 };
 
-/// Verified `Proto.ItemEgg`, `Proto.Item`, and `Proto.ItemZapper` instance field offsets (`dump.cs`).
+/// Verified `Proto.ItemEgg`, `Proto.Item`, `Proto.Attachment`, `Proto.ItemExtension`, and
+/// `Proto.ItemZapper` instance field offsets (`dump.cs`).
+pub const OFFSET_ITEM_CURRENT_LOCATION: usize = 0x418;
+pub const ITEM_LOCATION_WORN: i32 = 1;
 pub const OFFSET_ITEM_EXTENSIONS: usize = 0x438;
+pub const OFFSET_ITEM_ATTACHMENT: usize = 0x440;
+pub const OFFSET_ATTACHMENT_ACTIVE: usize = 0x10;
+pub const OFFSET_ATTACHMENT_FORMS: usize = 0x38;
+pub const OFFSET_ITEM_EXTENSION_ITEM: usize = 0x30;
+pub const OFFSET_ITEM_EGG_AUDIO_SOURCE_VIBRATE: usize = 0x50;
 pub const OFFSET_ITEM_EGG_VIBRATE_SPEED_FACTOR: usize = 0x68;
 pub const OFFSET_ITEM_EGG_VIBRATE_STRENGTH_FACTOR: usize = 0x6C;
 pub const OFFSET_ITEM_EGG_VIBRATE_TIME: usize = 0x70;
 pub const OFFSET_ITEM_EGG_STIM_INFLATED: usize = 0x74;
 pub const OFFSET_ITEM_EGG_STIM_DEFLATED: usize = 0x78;
+pub const OFFSET_ITEM_EGG_CURRENT_VIBRATION_INDEX: usize = 0x80;
 pub const OFFSET_ITEM_EGG_MAX_PLEASURE: usize = 0xBC;
 pub const OFFSET_ITEM_EGG_PATTERNS: usize = 0xC8;
 pub const OFFSET_ITEM_EGG_VIBRATE_MASTER_FACTOR: usize = 0xD0;
 pub const OFFSET_ITEM_ZAPPER_SHORT_EFFECTS: usize = 0x60;
 pub const OFFSET_ITEM_ZAPPER_LONG_EFFECTS: usize = 0x68;
 pub const OFFSET_ITEM_ZAPPER_AUDIO_SOURCE: usize = 0x70;
+pub const OFFSET_ITEM_ZAPPER_PERIOD: usize = 0x78;
+pub const OFFSET_ITEM_ZAPPER_IS_ZAPPING: usize = 0xE0;
 pub const OFFSET_ZAP_EFFECT_SOUND: usize = 0x18;
 pub const OFFSET_ZAP_EFFECT_MIN_POWER: usize = 0x2C;
 
@@ -100,27 +122,17 @@ pub const MIN_VIBE_STIM_MULTIPLIER: f32 = 0.5;
 pub const MAX_VIBE_STIM_MULTIPLIER: f32 = 8.0;
 pub const MIN_VIBE_BASE_STIM: f32 = 0.25;
 
-/// Verified non-ICF (`count=1`) RVAs for Wave 2 device & injector execution (`#438`).
+/// Verified non-ICF (`count=1`) RVAs for Wave 2 device & injector execution (`#438`, `#575`, `#581`).
 pub const RVA_ITEM_GET_CONTENTS: usize = 0x7E5740;
+pub const RVA_ITEM_IS_WORN: usize = 0x7E94C0;
+pub const RVA_ITEM_REGISTER: usize = 0x7EF310;
+pub const RVA_ITEM_EXTENSION_GET_WEARER: usize = 0x810D20;
 pub const RVA_ITEM_EGG_SET_VIBRATION_PATTERN: usize = 0x8105F0;
 pub const RVA_ITEM_EGG_INFLATE: usize = 0x80F8D0;
+pub const RVA_ITEM_ZAPPER_GET_EFFECT: usize = 0x84AD80;
+pub const RVA_ITEM_ZAPPER_DAMAGE: usize = 0x84A950;
 pub const RVA_ITEM_ZAPPER_ZAP: usize = 0x84BEA0;
 pub const RVA_ITEM_ZAPPER_STOP_ZAP: usize = 0x84BCD0;
-pub const RVA_TRAIT_MODIFY: usize = 0x8F8780;
-pub const RVA_TRAIT_SET_VALUE: usize = 0x8F8E80;
-pub const RVA_CHARACTER_MODEL_STIMULATE: usize = 0x77CB70;
-
-/// Bio-Injector effect durations & per-second rates (`#447`).
-pub const SEDATIVE_DURATION_SECS: f32 = 18.0;
-pub const APHRODISIAC_DURATION_SECS: f32 = 90.0;
-pub const SEDATIVE_STAMINA_RATE: f32 = -0.045;
-pub const SEDATIVE_FOCUS_RATE: f32 = -0.065;
-pub const SEDATIVE_FOCUS_LIMIT: f32 = -0.35;
-pub const APHRODISIAC_STIMULATE_RATE: f32 = 0.015;
-pub const APHRODISIAC_MAX_PLEASURE: f32 = 0.92;
-pub const APHRODISIAC_SWEAT_RATE: f32 = 0.01;
-pub const APHRODISIAC_SWEAT_LIMIT: f32 = 0.85;
-pub const INJECTOR_SKIN_SHINE_INTERVAL_SECS: f32 = 1.5;
 
 static METHOD_CHAR_GET_ITEMS_ON_OPERATOR_DEV: CachedRvaMethod = CachedRvaMethod::new(
     types::proto::CHARACTER,
@@ -136,6 +148,34 @@ static METHOD_ITEM_GET_CONTENTS: CachedRvaMethod = CachedRvaMethod::new(
     RVA_ITEM_GET_CONTENTS,
     "Proto.Item::GetContents(bool)",
 );
+static METHOD_ITEM_IS_WORN: CachedRvaMethod = CachedRvaMethod::new(
+    types::proto::ITEM,
+    b"IsWorn\0",
+    1,
+    RVA_ITEM_IS_WORN,
+    "Proto.Item::IsWorn(Character)",
+);
+static METHOD_ITEM_REGISTER: CachedRvaMethod = CachedRvaMethod::new(
+    types::proto::ITEM,
+    b"Register\0",
+    1,
+    RVA_ITEM_REGISTER,
+    "Proto.Item::Register(ItemExtension)",
+);
+static METHOD_ITEM_EXT_GET_WEARER: CachedRvaMethod = CachedRvaMethod::new(
+    TYPE_ITEM_EXTENSION,
+    b"GetWearer\0",
+    0,
+    RVA_ITEM_EXTENSION_GET_WEARER,
+    "Proto.ItemExtension::GetWearer",
+);
+static METHOD_AUDIO_SOURCE_STOP_DEV: CachedRvaMethod = CachedRvaMethod::new(
+    TYPE_UNITY_AUDIO_SOURCE_DEV,
+    b"Stop\0",
+    0,
+    RVA_AUDIO_SOURCE_STOP,
+    "UnityEngine.AudioSource::Stop",
+);
 static METHOD_ITEM_EGG_SET_VIBRATION_PATTERN: CachedRvaMethod = CachedRvaMethod::new(
     TYPE_ITEM_EGG,
     b"SetVibrationPattern\0",
@@ -150,6 +190,20 @@ static METHOD_ITEM_EGG_INFLATE: CachedRvaMethod = CachedRvaMethod::new(
     RVA_ITEM_EGG_INFLATE,
     "Proto.ItemEgg::Inflate",
 );
+pub(crate) static METHOD_ITEM_ZAPPER_GET_EFFECT: CachedRvaMethod = CachedRvaMethod::new(
+    TYPE_ITEM_ZAPPER,
+    b"GetEffect\0",
+    2,
+    RVA_ITEM_ZAPPER_GET_EFFECT,
+    "Proto.ItemZapper::GetEffect",
+);
+pub(crate) static METHOD_ITEM_ZAPPER_DAMAGE: CachedRvaMethod = CachedRvaMethod::new(
+    TYPE_ITEM_ZAPPER,
+    b"Damage\0",
+    4,
+    RVA_ITEM_ZAPPER_DAMAGE,
+    "Proto.ItemZapper::Damage",
+);
 static METHOD_ITEM_ZAPPER_ZAP: CachedRvaMethod = CachedRvaMethod::new(
     TYPE_ITEM_ZAPPER,
     b"Zap\0",
@@ -163,34 +217,6 @@ static METHOD_ITEM_ZAPPER_STOP_ZAP: CachedRvaMethod = CachedRvaMethod::new(
     0,
     RVA_ITEM_ZAPPER_STOP_ZAP,
     "Proto.ItemZapper::StopZap",
-);
-static METHOD_TRAIT_MODIFY: CachedRvaMethod = CachedRvaMethod::new(
-    TYPE_PROTO_TRAIT,
-    b"Modify\0",
-    2,
-    RVA_TRAIT_MODIFY,
-    "Proto.Trait::Modify(float, float)",
-);
-static METHOD_TRAIT_SET_VALUE: CachedRvaMethod = CachedRvaMethod::new(
-    TYPE_PROTO_TRAIT,
-    b"set_Value\0",
-    1,
-    RVA_TRAIT_SET_VALUE,
-    "Proto.Trait::set_Value(float)",
-);
-static METHOD_MODEL_STIMULATE: CachedRvaMethod = CachedRvaMethod::new(
-    types::proto::CHARACTER_MODEL,
-    b"Stimulate\0",
-    2,
-    RVA_CHARACTER_MODEL_STIMULATE,
-    "Proto.CharacterModel::Stimulate",
-);
-static METHOD_CHAR_UPDATE_SKIN_SHINE_DEV: CachedRvaMethod = CachedRvaMethod::new(
-    types::proto::CHARACTER,
-    b"UpdateSkinShine\0",
-    0,
-    RVA_CHARACTER_UPDATE_SKIN_SHINE,
-    "Proto.Character::UpdateSkinShine",
 );
 static METHOD_BEHAVIOUR_IS_ACTIVE_AND_ENABLED_DEV: CachedRvaMethod = CachedRvaMethod::new(
     types::unity_engine::BEHAVIOUR,
@@ -236,18 +262,27 @@ pub fn compute_vibe_egg_params(
     (base_inf * m, base_def * m, pitch_safe_strength)
 }
 
-/// Pure decision for `ItemZapper::Zap(power, duration)` effective duration (`#547`/`#548`):
-/// forces synchronous `0.0` (`shortZapEffects`) whenever the worn `ItemZapper` GameObject is
-/// disabled (`!active_and_enabled`) or `longZapEffects` is empty, preventing silent hung zappers.
-pub fn resolve_zapper_effective_duration(
-    requested_duration: f32,
-    active_and_enabled: bool,
-    has_long_effects: bool,
-) -> f32 {
-    if !requested_duration.is_finite() || requested_duration <= 0.0 {
-        return 0.0;
+/// Pure decision for `VibeCommand::Strength(factor)` (`#577`):
+/// - `factor <= 0.05` (or non-finite) -> `(turn_off = true, auto_start_pattern = None, 0.0)`.
+/// - `factor > 0.05` while currently off (`current_pattern_idx < 0`) -> auto-starts pattern `0`
+///   (`Pat 1`) at the clamped factor so dragging the F9 slider up from `0` activates the egg!
+pub fn resolve_vibe_strength_action(
+    factor: f32,
+    current_pattern_idx: i32,
+) -> (bool, Option<i32>, f32) {
+    if !factor.is_finite() || factor <= 0.05 {
+        return (true, None, 0.0);
     }
-    if !active_and_enabled || !has_long_effects {
+    let clamped = factor.clamp(MIN_VIBE_STIM_MULTIPLIER, MAX_VIBE_STIM_MULTIPLIER);
+    let auto_start = (current_pattern_idx < 0).then_some(0);
+    (false, auto_start, clamped)
+}
+
+/// Pure decision for `ItemZapper::Zap(power, duration)` effective duration (`#581`/`#583`):
+/// preserves sustained `duration` (`0.2..=4.0s`) whenever `has_long_effects == true` even on
+/// deactivated worn `Item` GOs (the skipped coroutine is driven by [`ActiveLocalShockTimer`]).
+pub fn resolve_zapper_effective_duration(requested_duration: f32, has_long_effects: bool) -> f32 {
+    if !requested_duration.is_finite() || requested_duration <= 0.0 || !has_long_effects {
         return 0.0;
     }
     requested_duration.clamp(0.2, 4.0)
@@ -255,21 +290,6 @@ pub fn resolve_zapper_effective_duration(
 
 fn normalize_device_name(name: &str) -> String {
     strip_clone_suffix(name).trim().to_ascii_lowercase()
-}
-
-/// Returns `true` if `name` matches one of the scripted handheld Remote Controller prefabs
-/// (`dru_larus_1` / `"Data Recording Unit"` or `tape_player_robert_on_sirens` / `"Tape player"`).
-pub fn is_remote_controller_prefab(name: &str) -> bool {
-    let n = normalize_device_name(name);
-    if n.is_empty() {
-        return false;
-    }
-    n == "dru_larus_1"
-        || n.contains("dru_larus_1")
-        || n == "data recording unit"
-        || n == "tape_player_robert_on_sirens"
-        || n.contains("tape_player_robert_on_sirens")
-        || n == "tape player"
 }
 
 /// Returns `true` if `name` matches one of the scripted handheld Bio-Injector prefabs
@@ -347,17 +367,6 @@ unsafe fn find_held_item_matching<F: Fn(&str) -> bool>(
     }
 }
 
-/// Find a scripted Remote Controller (`dru_larus_1` / `tape_player_robert_on_sirens`) held in
-/// `local_char`'s right or left hand (`#447`).
-///
-/// # Safety
-/// Unity main thread only.
-pub unsafe fn find_held_remote_controller(
-    local_char: *mut Il2CppObject,
-) -> Option<*mut Il2CppObject> {
-    unsafe { find_held_item_matching(local_char, is_remote_controller_prefab) }
-}
-
 /// Find a scripted Bio-Injector (`Sci-Fi Handlight` / `drive_spinning_orbit`) held in
 /// `local_char`'s right or left hand (`#447`).
 ///
@@ -365,6 +374,37 @@ pub unsafe fn find_held_remote_controller(
 /// Unity main thread only.
 pub unsafe fn find_held_bio_injector(local_char: *mut Il2CppObject) -> Option<*mut Il2CppObject> {
     unsafe { find_held_item_matching(local_char, is_bio_injector_prefab) }
+}
+
+unsafe fn is_item_worn_on_character(item: *mut Il2CppObject, character: *mut Il2CppObject) -> bool {
+    unsafe {
+        if !is_unity_object_alive(item)
+            || !is_unity_object_alive(character)
+            || read_field::<u8>(item, offsets::proto::actor::instance::MARKED_FOR_DESTROY) != 0
+        {
+            return false;
+        }
+        let mut params: [*mut c_void; 1] = [character as *mut c_void];
+        if let Ok(boxed) = METHOD_ITEM_IS_WORN.invoke_instance(item, &mut params)
+            && let Some(val) = unbox_value::<u8>(boxed)
+        {
+            return val != 0;
+        }
+        read_field::<i32>(item, OFFSET_ITEM_CURRENT_LOCATION) == ITEM_LOCATION_WORN
+    }
+}
+
+unsafe fn ensure_item_extension_registered(item: *mut Il2CppObject, ext: *mut Il2CppObject) {
+    unsafe {
+        if !is_unity_object_alive(item) || !is_unity_object_alive(ext) {
+            return;
+        }
+        let owner_item: *mut Il2CppObject = read_field(ext, OFFSET_ITEM_EXTENSION_ITEM);
+        if !is_unity_object_alive(owner_item) {
+            let mut params: [*mut c_void; 1] = [ext as *mut c_void];
+            let _ = METHOD_ITEM_REGISTER.invoke_instance(item, &mut params);
+        }
+    }
 }
 
 unsafe fn collect_worn_item_extensions(
@@ -386,10 +426,10 @@ unsafe fn collect_worn_item_extensions(
         let mut seen: HashSet<usize> = HashSet::new();
         let mut found = Vec::new();
         for &item in list.as_slice() {
-            if !is_unity_object_alive(item) {
+            if !is_item_worn_on_character(item, local_char) {
                 continue;
             }
-            // Scan `Item.extensions (+0x438)` directly in case attachment forms were reparented (`#547`).
+            // 1. Scan `Item.extensions (+0x438)` directly in case attachment forms were reparented (`#547`).
             if let Some(cls) = target_cls {
                 let exts_ptr: *mut Il2CppObject = read_field(item, OFFSET_ITEM_EXTENSIONS);
                 if let Some(exts) = Il2CppList::<*mut Il2CppObject>::from_raw(exts_ptr) {
@@ -398,20 +438,218 @@ unsafe fn collect_worn_item_extensions(
                             && (*ext).klass == cls
                             && seen.insert(ext as usize)
                         {
+                            ensure_item_extension_registered(item, ext);
                             found.push(ext);
                         }
                     }
                 }
             }
+            // 2. Scan inactive/active `item.gameObject` children (catches un-started extensions, `#581`).
             if let Some(item_go) = Component::game_object(item) {
                 for comp in GameObject::get_components_in_children(item_go, ext_meta, true) {
                     if is_unity_object_alive(comp) && seen.insert(comp as usize) {
+                        ensure_item_extension_registered(item, comp);
                         found.push(comp);
+                    }
+                }
+            }
+            // 3. Scan `item.attachment (+0x440) -> Attachment.forms (+0x38)` reparented skeleton forms (`#581`).
+            let att_ptr: *mut Il2CppObject = read_field(item, OFFSET_ITEM_ATTACHMENT);
+            if !att_ptr.is_null() && read_field::<u8>(att_ptr, OFFSET_ATTACHMENT_ACTIVE) != 0 {
+                let forms_ptr: *mut Il2CppObject = read_field(att_ptr, OFFSET_ATTACHMENT_FORMS);
+                if let Some(forms) = Il2CppList::<*mut Il2CppObject>::from_raw(forms_ptr) {
+                    for &form_tf in forms.as_slice() {
+                        if is_unity_object_alive(form_tf)
+                            && let Some(form_go) = Component::game_object(form_tf)
+                        {
+                            for comp in
+                                GameObject::get_components_in_children(form_go, ext_meta, true)
+                            {
+                                if is_unity_object_alive(comp) && seen.insert(comp as usize) {
+                                    ensure_item_extension_registered(item, comp);
+                                    found.push(comp);
+                                }
+                            }
+                        }
                     }
                 }
             }
         }
         found
+    }
+}
+
+/// Immediately stop vibration, zero `vibrateStrengthFactor`/`vibrateTime`, stop `audioSourceVibrate`,
+/// and restore original stimulation baseline on an `ItemEgg` (`#575`).
+unsafe fn force_stop_item_egg(egg: *mut Il2CppObject) -> bool {
+    unsafe {
+        if !is_unity_object_alive(egg) {
+            return false;
+        }
+        if let Some((orig_inf, orig_def, _)) = egg_stim_baselines()
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .remove(&(egg as usize))
+        {
+            if orig_inf.is_finite() {
+                write_value_field::<f32>(egg, OFFSET_ITEM_EGG_STIM_INFLATED, orig_inf);
+            }
+            if orig_def.is_finite() {
+                write_value_field::<f32>(egg, OFFSET_ITEM_EGG_STIM_DEFLATED, orig_def);
+            }
+        }
+        let mut off_idx: i32 = -1;
+        let ok = METHOD_ITEM_EGG_SET_VIBRATION_PATTERN
+            .call1(egg, &mut off_idx)
+            .is_ok();
+        write_value_field::<f32>(egg, OFFSET_ITEM_EGG_VIBRATE_STRENGTH_FACTOR, 0.0);
+        write_value_field::<f32>(egg, OFFSET_ITEM_EGG_VIBRATE_TIME, 0.0);
+        let vib_src: *mut Il2CppObject = read_field(egg, OFFSET_ITEM_EGG_AUDIO_SOURCE_VIBRATE);
+        if is_unity_object_alive(vib_src) {
+            let _ = METHOD_AUDIO_SOURCE_STOP_DEV.call0(vib_src);
+        }
+        ok
+    }
+}
+
+/// Immediately stop an active shock and silence `ItemZapper.audioSource` (`#575`).
+pub(crate) unsafe fn force_stop_item_zapper(zapper: *mut Il2CppObject) -> bool {
+    unsafe {
+        if !is_unity_object_alive(zapper) {
+            return false;
+        }
+        let ok = METHOD_ITEM_ZAPPER_STOP_ZAP.call0(zapper).is_ok();
+        let zap_src: *mut Il2CppObject = read_field(zapper, OFFSET_ITEM_ZAPPER_AUDIO_SOURCE);
+        if is_unity_object_alive(zap_src) {
+            let _ = METHOD_AUDIO_SOURCE_STOP_DEV.call0(zap_src);
+        }
+        ok
+    }
+}
+
+/// Snapshot of currently worn `ItemEgg` / `ItemZapper` presence & unequip edges (`#575`).
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub struct WornDevicePresence {
+    pub has_worn_egg: bool,
+    pub has_worn_zapper: bool,
+    pub egg_removed: bool,
+    pub zapper_removed: bool,
+}
+
+type WornDeviceCache = HashMap<u32, (HashSet<usize>, HashSet<usize>)>;
+static TRACKED_WORN_DEVICES: OnceLock<Mutex<WornDeviceCache>> = OnceLock::new();
+
+fn tracked_worn_devices() -> &'static Mutex<WornDeviceCache> {
+    TRACKED_WORN_DEVICES.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+/// Clear all tracked worn-device pointers and egg stimulation baselines (disconnect / full reload).
+pub fn clear_tracked_worn_devices() {
+    tracked_worn_devices()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .clear();
+    egg_stim_baselines()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .clear();
+}
+
+/// Clear tracked worn-device pointers for a single departed peer.
+pub fn clear_tracked_worn_devices_for_peer(peer_id: u32) {
+    tracked_worn_devices()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .remove(&peer_id);
+}
+
+/// Inspect `character`'s currently worn `ItemEgg` / `ItemZapper` components and silence any
+/// previously-worn device that has just been unequipped (even if now held in hand, stored, or
+/// dropped on the deck). Also ensures freshly put-on eggs start cleanly OFF when `expect_vibe_off`
+/// is true (`#575`).
+///
+/// # Safety
+/// Unity main thread only.
+pub unsafe fn reconcile_character_worn_devices(
+    character: *mut Il2CppObject,
+    peer_key: u32,
+    expect_vibe_off: bool,
+) -> WornDevicePresence {
+    unsafe {
+        let cur_eggs_vec = if is_unity_object_alive(character) {
+            collect_worn_item_extensions(character, TYPE_ITEM_EGG)
+        } else {
+            Vec::new()
+        };
+        let cur_zappers_vec = if is_unity_object_alive(character) {
+            collect_worn_item_extensions(character, TYPE_ITEM_ZAPPER)
+        } else {
+            Vec::new()
+        };
+        let cur_eggs: HashSet<usize> = cur_eggs_vec.iter().map(|&p| p as usize).collect();
+        let cur_zappers: HashSet<usize> = cur_zappers_vec.iter().map(|&p| p as usize).collect();
+
+        let (prev_eggs, prev_zappers) = {
+            let mut cache = tracked_worn_devices()
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
+            let entry = cache.entry(peer_key).or_default();
+            let old = (entry.0.clone(), entry.1.clone());
+            entry.0 = cur_eggs.clone();
+            entry.1 = cur_zappers.clone();
+            old
+        };
+
+        let mut egg_removed = false;
+        for old_ptr in prev_eggs.difference(&cur_eggs) {
+            egg_removed = true;
+            let egg = *old_ptr as *mut Il2CppObject;
+            if is_unity_object_alive(egg) {
+                let _ = force_stop_item_egg(egg);
+            } else {
+                egg_stim_baselines()
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .remove(old_ptr);
+            }
+        }
+
+        let mut zapper_removed = false;
+        for old_ptr in prev_zappers.difference(&cur_zappers) {
+            zapper_removed = true;
+            remove_active_local_shock_ptr(*old_ptr);
+            let zapper = *old_ptr as *mut Il2CppObject;
+            if is_unity_object_alive(zapper) {
+                let _ = force_stop_item_zapper(zapper);
+            }
+        }
+
+        // Freshly re-equipped egg/zapper starts cleanly OFF instead of resuming stale state.
+        if expect_vibe_off {
+            for &egg in &cur_eggs_vec {
+                if !prev_eggs.contains(&(egg as usize)) {
+                    let cur_idx: i32 = read_field(egg, OFFSET_ITEM_EGG_CURRENT_VIBRATION_INDEX);
+                    let cur_str: f32 = read_field(egg, OFFSET_ITEM_EGG_VIBRATE_STRENGTH_FACTOR);
+                    if cur_idx >= 0 || cur_str > 0.01 {
+                        let _ = force_stop_item_egg(egg);
+                    }
+                }
+            }
+        }
+        for &zapper in &cur_zappers_vec {
+            if !prev_zappers.contains(&(zapper as usize))
+                && read_field::<u8>(zapper, OFFSET_ITEM_ZAPPER_IS_ZAPPING) != 0
+            {
+                let _ = force_stop_item_zapper(zapper);
+            }
+        }
+
+        WornDevicePresence {
+            has_worn_egg: !cur_eggs.is_empty(),
+            has_worn_zapper: !cur_zappers.is_empty(),
+            egg_removed,
+            zapper_removed,
+        }
     }
 }
 
@@ -478,17 +716,26 @@ unsafe fn ensure_egg_active_stimulation_fields(egg: *mut Il2CppObject, mult_over
     }
 }
 
-/// Execute a remote [`VibeCommand`] on every worn `Proto.ItemEgg` (`egg1`) on `local_char` (`#447`/`#548`).
+/// Returns `true` iff `character` is currently wearing at least one `Proto.ItemEgg` (`#577`).
 ///
 /// # Safety
 /// Unity main thread only.
-pub unsafe fn apply_local_vibe_command(local_char: *mut Il2CppObject, cmd: VibeCommand) -> bool {
+pub unsafe fn has_worn_item_egg(character: *mut Il2CppObject) -> bool {
+    unsafe { !collect_worn_item_extensions(character, TYPE_ITEM_EGG).is_empty() }
+}
+
+unsafe fn apply_vibe_command_on_character(
+    character: *mut Il2CppObject,
+    cmd: VibeCommand,
+    is_local: bool,
+) -> bool {
     unsafe {
-        let eggs = collect_worn_item_extensions(local_char, TYPE_ITEM_EGG);
+        let eggs = collect_worn_item_extensions(character, TYPE_ITEM_EGG);
         if eggs.is_empty() {
             return false;
         }
         let mut applied = false;
+        let mut buzz_fx_intensity: Option<f32> = None;
         for egg in eggs {
             match cmd {
                 VibeCommand::Pattern(idx) => {
@@ -496,13 +743,26 @@ pub unsafe fn apply_local_vibe_command(local_char: *mut Il2CppObject, cmd: VibeC
                     let count = Il2CppArray::<*mut Il2CppObject>::from_raw(patterns_ptr)
                         .map_or(0, |a| a.len());
                     let mut clamped = clamp_vibe_pattern_index(idx, count);
-                    if METHOD_ITEM_EGG_SET_VIBRATION_PATTERN
+                    if clamped < 0 {
+                        if force_stop_item_egg(egg) {
+                            applied = true;
+                        }
+                    } else if METHOD_ITEM_EGG_SET_VIBRATION_PATTERN
                         .call1(egg, &mut clamped)
                         .is_ok()
                     {
-                        if clamped >= 0 {
-                            ensure_egg_active_stimulation_fields(egg, None);
-                        }
+                        ensure_egg_active_stimulation_fields(egg, None);
+                        let cur_mult = egg_stim_baselines()
+                            .lock()
+                            .unwrap_or_else(|e| e.into_inner())
+                            .get(&(egg as usize))
+                            .map(|e| e.2)
+                            .unwrap_or(match clamped {
+                                0 => 1.5,
+                                1 => 3.0,
+                                _ => DEFAULT_VIBE_STIM_MULTIPLIER,
+                            });
+                        buzz_fx_intensity = Some(cur_mult);
                         applied = true;
                     }
                 }
@@ -517,22 +777,49 @@ pub unsafe fn apply_local_vibe_command(local_char: *mut Il2CppObject, cmd: VibeC
                     }
                 }
                 VibeCommand::Strength(factor) => {
-                    ensure_egg_active_stimulation_fields(egg, Some(factor));
-                    applied = true;
+                    let cur_idx: i32 = read_field(egg, OFFSET_ITEM_EGG_CURRENT_VIBRATION_INDEX);
+                    let (turn_off, auto_start, clamped_factor) =
+                        resolve_vibe_strength_action(factor, cur_idx);
+                    if turn_off {
+                        if force_stop_item_egg(egg) {
+                            applied = true;
+                        }
+                    } else {
+                        if let Some(mut start_pat) = auto_start {
+                            let _ =
+                                METHOD_ITEM_EGG_SET_VIBRATION_PATTERN.call1(egg, &mut start_pat);
+                        }
+                        ensure_egg_active_stimulation_fields(egg, Some(clamped_factor));
+                        buzz_fx_intensity = Some(clamped_factor);
+                        applied = true;
+                    }
                 }
             }
         }
         if applied {
+            if let Some(intensity) = buzz_fx_intensity {
+                let _ = crate::avatar::buzz_fx::spawn_buzz_fx_for_character(
+                    character, is_local, intensity,
+                );
+            }
             log_info_host(
                 "mp-avatar",
                 format!(
                     "applied remote VibeCommand::{cmd:?} on char=0x{:X}",
-                    local_char as usize
+                    character as usize
                 ),
             );
         }
         applied
     }
+}
+
+/// Execute a remote [`VibeCommand`] on every worn `Proto.ItemEgg` (`egg1`) on `local_char` (`#447`/`#548`/`#577`).
+///
+/// # Safety
+/// Unity main thread only.
+pub unsafe fn apply_local_vibe_command(local_char: *mut Il2CppObject, cmd: VibeCommand) -> bool {
+    unsafe { apply_vibe_command_on_character(local_char, cmd, true) }
 }
 
 unsafe fn extract_zapper_audio_clip(
@@ -633,7 +920,7 @@ unsafe fn play_zapper_sfx_on_character(
 }
 
 /// Execute a remote [`ShockCommand`] on every worn `Proto.ItemZapper` (`zapper` /
-/// `electro_nipple_clamps`) on `local_char` (`#447`/`#547`/`#548`).
+/// `electro_nipple_clamps`) on `local_char` (`#447`/`#547`/`#581`/`#583`).
 ///
 /// # Safety
 /// Unity main thread only.
@@ -641,19 +928,38 @@ pub unsafe fn apply_local_shock_command(local_char: *mut Il2CppObject, cmd: Shoc
     unsafe {
         let zappers = collect_worn_item_extensions(local_char, TYPE_ITEM_ZAPPER);
         if zappers.is_empty() {
-            log_warn_host(
-                "mp-avatar",
-                format!(
-                    "apply_local_shock_command: no worn ItemZapper found on char=0x{:X} for {cmd:?}",
-                    local_char as usize
-                ),
-            );
+            if matches!(cmd, ShockCommand::Stop) {
+                clear_local_shock_effects();
+            } else {
+                log_warn_host(
+                    "mp-avatar",
+                    format!(
+                        "apply_local_shock_command: no worn ItemZapper found on char=0x{:X} for {cmd:?}",
+                        local_char as usize
+                    ),
+                );
+            }
             return false;
         }
         let mut applied = false;
+        let mut zap_fx_power: Option<f32> = None;
         for zapper in zappers {
             match cmd {
                 ShockCommand::Zap { power, duration } => {
+                    let wearer_ok = METHOD_ITEM_EXT_GET_WEARER
+                        .call0(zapper)
+                        .ok()
+                        .is_some_and(|w| is_unity_object_alive(w));
+                    if !wearer_ok {
+                        log_warn_host(
+                            "mp-avatar",
+                            format!(
+                                "ItemZapper::GetWearer returned null after Register on char=0x{:X} (zapper=0x{:X})",
+                                local_char as usize, zapper as usize
+                            ),
+                        );
+                        continue;
+                    }
                     let mut p = if power.is_finite() {
                         power.clamp(0.1, 1.0)
                     } else {
@@ -666,13 +972,12 @@ pub unsafe fn apply_local_shock_command(local_char: *mut Il2CppObject, cmd: Shoc
                         read_field(zapper, OFFSET_ITEM_ZAPPER_LONG_EFFECTS);
                     let has_long_effects = Il2CppList::<*mut Il2CppObject>::from_raw(long_ptr)
                         .is_some_and(|l| !l.as_slice().is_empty());
-                    let mut d = resolve_zapper_effective_duration(
-                        duration,
-                        active_and_enabled,
-                        has_long_effects,
-                    );
+                    let mut d = resolve_zapper_effective_duration(duration, has_long_effects);
                     match METHOD_ITEM_ZAPPER_ZAP.call2(zapper, &mut p, &mut d) {
-                        Ok(_) => applied = true,
+                        Ok(_) => {
+                            applied = true;
+                            zap_fx_power = Some(p);
+                        }
                         Err(err) => log_warn_host(
                             "mp-avatar",
                             format!(
@@ -680,6 +985,17 @@ pub unsafe fn apply_local_shock_command(local_char: *mut Il2CppObject, cmd: Shoc
                                 local_char as usize
                             ),
                         ),
+                    }
+                    if !active_and_enabled && d > 0.0 && has_long_effects {
+                        let raw_period: f32 = read_field(zapper, OFFSET_ITEM_ZAPPER_PERIOD);
+                        let timer = ActiveLocalShockTimer::new(p, d, raw_period);
+                        let _ = invoke_zapper_damage_tick(
+                            local_char,
+                            zapper,
+                            timer.power,
+                            timer.period_secs,
+                        );
+                        register_active_local_shock(zapper, timer);
                     }
                     let zap_src: *mut Il2CppObject =
                         read_field(zapper, OFFSET_ITEM_ZAPPER_AUDIO_SOURCE);
@@ -698,19 +1014,26 @@ pub unsafe fn apply_local_shock_command(local_char: *mut Il2CppObject, cmd: Shoc
                         applied = true;
                     }
                 }
-                ShockCommand::Stop => match METHOD_ITEM_ZAPPER_STOP_ZAP.call0(zapper) {
-                    Ok(_) => applied = true,
-                    Err(err) => log_warn_host(
-                        "mp-avatar",
-                        format!(
-                            "ItemZapper::StopZap failed on char=0x{:X}: {err}",
-                            local_char as usize
-                        ),
-                    ),
-                },
+                ShockCommand::Stop => {
+                    remove_active_local_shock_ptr(zapper as usize);
+                    if force_stop_item_zapper(zapper) {
+                        applied = true;
+                    } else {
+                        log_warn_host(
+                            "mp-avatar",
+                            format!(
+                                "ItemZapper::StopZap failed on char=0x{:X}",
+                                local_char as usize
+                            ),
+                        );
+                    }
+                }
             }
         }
         if applied {
+            if let Some(p) = zap_fx_power {
+                let _ = crate::avatar::buzz_fx::spawn_zap_fx_for_character(local_char, true, p);
+            }
             log_info_host(
                 "mp-avatar",
                 format!(
@@ -743,7 +1066,9 @@ pub unsafe fn apply_remote_device_command_on_clone(
         let _items_guard = SuppressGuard::enter(SuppressCategory::Items);
         let _speech_guard = SuppressGuard::enter(SuppressCategory::Speech);
         match cmd {
-            DeviceControlKind::Vibe(vibe_cmd) => apply_local_vibe_command(clone_char, *vibe_cmd),
+            DeviceControlKind::Vibe(vibe_cmd) => {
+                apply_vibe_command_on_character(clone_char, *vibe_cmd, false)
+            }
             DeviceControlKind::Shock(ShockCommand::Zap { power, .. }) => {
                 let zappers = collect_worn_item_extensions(clone_char, TYPE_ITEM_ZAPPER);
                 let p = if power.is_finite() {
@@ -757,314 +1082,24 @@ pub unsafe fn apply_remote_device_command_on_clone(
                         played = true;
                     }
                 }
+                if played {
+                    let _ =
+                        crate::avatar::buzz_fx::spawn_zap_fx_for_character(clone_char, false, p);
+                }
                 played
             }
-            DeviceControlKind::Shock(ShockCommand::Stop) => true,
+            DeviceControlKind::Shock(ShockCommand::Stop) => {
+                let zappers = collect_worn_item_extensions(clone_char, TYPE_ITEM_ZAPPER);
+                for zapper in zappers {
+                    let zap_src: *mut Il2CppObject =
+                        read_field(zapper, OFFSET_ITEM_ZAPPER_AUDIO_SOURCE);
+                    if is_unity_object_alive(zap_src) {
+                        let _ = METHOD_AUDIO_SOURCE_STOP_DEV.call0(zap_src);
+                    }
+                }
+                true
+            }
             _ => false,
         }
-    }
-}
-
-/// Active timed Bio-Injector effect timers on `localChar` (`#447`).
-#[derive(Debug, Default, Clone, Copy, PartialEq)]
-pub struct ActiveInjectorEffects {
-    pub sedative_remaining_secs: f32,
-    pub aphrodisiac_remaining_secs: f32,
-    pub skin_shine_accum_secs: f32,
-}
-
-/// Pure per-tick physiological deltas emitted by [`ActiveInjectorEffects::step`].
-#[derive(Debug, Default, Clone, Copy, PartialEq)]
-pub struct InjectorTickOutput {
-    pub stamina_delta: f32,
-    pub focus_delta: f32,
-    pub stimulate_amount: f32,
-    pub sweat_delta: f32,
-    pub update_skin_shine: bool,
-}
-
-impl ActiveInjectorEffects {
-    pub const fn new() -> Self {
-        Self {
-            sedative_remaining_secs: 0.0,
-            aphrodisiac_remaining_secs: 0.0,
-            skin_shine_accum_secs: 0.0,
-        }
-    }
-
-    pub fn is_active(&self) -> bool {
-        self.sedative_remaining_secs > 0.0 || self.aphrodisiac_remaining_secs > 0.0
-    }
-
-    pub fn trigger(&mut self, mode: InjectorMode) {
-        match mode {
-            InjectorMode::Sedative => {
-                self.sedative_remaining_secs = SEDATIVE_DURATION_SECS;
-            }
-            InjectorMode::Stimulant => {
-                self.sedative_remaining_secs = 0.0;
-            }
-            InjectorMode::Aphrodisiac => {
-                self.aphrodisiac_remaining_secs = APHRODISIAC_DURATION_SECS;
-                self.skin_shine_accum_secs = 0.0;
-            }
-        }
-    }
-
-    pub fn clear(&mut self) {
-        *self = Self::new();
-    }
-
-    /// Advance active Sedative / Aphrodisiac timers by `dt_secs` and return exact deltas to apply.
-    pub fn step(&mut self, dt_secs: f32) -> InjectorTickOutput {
-        if !dt_secs.is_finite() || dt_secs <= 0.0 {
-            return InjectorTickOutput::default();
-        }
-        let dt = dt_secs.clamp(0.0, 0.25);
-        let mut out = InjectorTickOutput::default();
-
-        if self.sedative_remaining_secs > 0.0 {
-            let step_dt = dt.min(self.sedative_remaining_secs);
-            self.sedative_remaining_secs = (self.sedative_remaining_secs - step_dt).max(0.0);
-            out.stamina_delta = SEDATIVE_STAMINA_RATE * step_dt;
-            out.focus_delta = SEDATIVE_FOCUS_RATE * step_dt;
-        }
-
-        if self.aphrodisiac_remaining_secs > 0.0 {
-            let step_dt = dt.min(self.aphrodisiac_remaining_secs);
-            self.aphrodisiac_remaining_secs = (self.aphrodisiac_remaining_secs - step_dt).max(0.0);
-            out.stimulate_amount = APHRODISIAC_STIMULATE_RATE * step_dt;
-            out.sweat_delta = APHRODISIAC_SWEAT_RATE * step_dt;
-            self.skin_shine_accum_secs += step_dt;
-            if self.skin_shine_accum_secs >= INJECTOR_SKIN_SHINE_INTERVAL_SECS
-                || self.aphrodisiac_remaining_secs <= 0.0
-            {
-                self.skin_shine_accum_secs = 0.0;
-                out.update_skin_shine = true;
-            }
-        }
-        out
-    }
-}
-
-static ACTIVE_INJECTOR_EFFECTS: Mutex<ActiveInjectorEffects> =
-    Mutex::new(ActiveInjectorEffects::new());
-
-/// Clear all active Bio-Injector effect timers (call on disconnect or full scene reload).
-pub fn clear_local_injector_effects() {
-    ACTIVE_INJECTOR_EFFECTS
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .clear();
-}
-
-unsafe fn invoke_trait_modify(trait_ptr: *mut Il2CppObject, mut amount: f32, mut limit: f32) {
-    unsafe {
-        if trait_ptr.is_null() {
-            return;
-        }
-        let _ = METHOD_TRAIT_MODIFY
-            .invoke_managed_instance(trait_ptr, &mut il2cpp_args![&mut amount, &mut limit]);
-    }
-}
-
-unsafe fn invoke_trait_set_value(trait_ptr: *mut Il2CppObject, mut value: f32) {
-    unsafe {
-        if trait_ptr.is_null() {
-            return;
-        }
-        let _ = METHOD_TRAIT_SET_VALUE
-            .invoke_managed_instance(trait_ptr, &mut il2cpp_args![&mut value]);
-    }
-}
-
-/// Apply an incoming Bio-Injector mode onto `local_char` (`#447`):
-/// - `Sedative`: arms 18s stamina + focus drain ramp (naturally triggering knockout at `focus <= 0`).
-/// - `Stimulant`: immediately clears any active Sedative, wakes from unconscious (`focus >= 0.80`),
-///   and restores `stamina = 1.0`, `comfort = 1.0`.
-/// - `Aphrodisiac`: arms 90s gradual stimulation + sweat/skin-shine ramp.
-///
-/// # Safety
-/// Unity main thread only.
-pub unsafe fn apply_local_injector_effect(
-    local_char: *mut Il2CppObject,
-    mode: InjectorMode,
-) -> bool {
-    unsafe {
-        if !is_unity_object_alive(local_char) {
-            return false;
-        }
-        {
-            let mut st = ACTIVE_INJECTOR_EFFECTS
-                .lock()
-                .unwrap_or_else(|e| e.into_inner());
-            st.trigger(mode);
-        }
-
-        if mode == InjectorMode::Stimulant {
-            let model: *mut Il2CppObject =
-                read_field(local_char, offsets::proto::character::instance::MODEL);
-            if is_unity_object_alive(model) {
-                let focus: *mut Il2CppObject = read_field(model, OFFSET_CHARACTER_MODEL_FOCUS);
-                if !focus.is_null() {
-                    let cur: f32 = read_field(focus, OFFSET_TRAIT_VALUE);
-                    let target = if cur.is_finite() { cur.max(0.80) } else { 0.80 };
-                    invoke_trait_set_value(focus, target);
-                }
-                let stamina: *mut Il2CppObject = read_field(model, OFFSET_CHARACTER_MODEL_STAMINA);
-                invoke_trait_set_value(stamina, 1.0);
-                let comfort: *mut Il2CppObject = read_field(model, OFFSET_CHARACTER_MODEL_COMFORT);
-                invoke_trait_set_value(comfort, 1.0);
-            }
-        }
-
-        log_info_host(
-            "mp-avatar",
-            format!(
-                "applied Bio-Injector mode={mode:?} on localChar=0x{:X}",
-                local_char as usize
-            ),
-        );
-        true
-    }
-}
-
-/// Tick any active Sedative / Aphrodisiac Bio-Injector ramps on `local_char` once per Unity frame.
-///
-/// # Safety
-/// Unity main thread only.
-pub unsafe fn tick_local_injector_effects(local_char: *mut Il2CppObject, dt_secs: f32) -> bool {
-    unsafe {
-        let out = {
-            let mut st = ACTIVE_INJECTOR_EFFECTS
-                .lock()
-                .unwrap_or_else(|e| e.into_inner());
-            if !st.is_active() {
-                return false;
-            }
-            st.step(dt_secs)
-        };
-        if !is_unity_object_alive(local_char) {
-            return false;
-        }
-        let model: *mut Il2CppObject =
-            read_field(local_char, offsets::proto::character::instance::MODEL);
-        if !is_unity_object_alive(model) {
-            return false;
-        }
-
-        if out.stamina_delta != 0.0 {
-            let stamina: *mut Il2CppObject = read_field(model, OFFSET_CHARACTER_MODEL_STAMINA);
-            invoke_trait_modify(stamina, out.stamina_delta, 0.0);
-        }
-        if out.focus_delta != 0.0 {
-            let focus: *mut Il2CppObject = read_field(model, OFFSET_CHARACTER_MODEL_FOCUS);
-            invoke_trait_modify(focus, out.focus_delta, SEDATIVE_FOCUS_LIMIT);
-        }
-        if out.stimulate_amount > 0.0 {
-            let mut amt = out.stimulate_amount;
-            let mut max_p = APHRODISIAC_MAX_PLEASURE;
-            let _ = METHOD_MODEL_STIMULATE.call2(model, &mut amt, &mut max_p);
-        }
-        if out.sweat_delta > 0.0 {
-            let sweat: *mut Il2CppObject = read_field(model, OFFSET_CHARACTER_MODEL_SWEAT);
-            invoke_trait_modify(sweat, out.sweat_delta, APHRODISIAC_SWEAT_LIMIT);
-        }
-        if out.update_skin_shine {
-            let _ = METHOD_CHAR_UPDATE_SKIN_SHINE_DEV.call0(local_char);
-        }
-        true
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    #[allow(clippy::assertions_on_constants)]
-    fn devices_prefabs_rvas_vibe_clamping_and_injector_ramps() {
-        assert_eq!(TYPE_ITEM_EGG.typedef_index, 2268);
-        assert_eq!(TYPE_ITEM_ZAPPER.typedef_index, 2295);
-        assert_eq!(TYPE_PROTO_TRAIT.typedef_index, 2783);
-        assert_eq!(OFFSET_ITEM_EXTENSIONS, 0x438);
-        assert_eq!(OFFSET_ITEM_EGG_VIBRATE_SPEED_FACTOR, 0x68);
-        assert_eq!(OFFSET_ITEM_EGG_VIBRATE_STRENGTH_FACTOR, 0x6C);
-        assert_eq!(OFFSET_ITEM_EGG_VIBRATE_TIME, 0x70);
-        assert_eq!(OFFSET_ITEM_EGG_STIM_INFLATED, 0x74);
-        assert_eq!(OFFSET_ITEM_EGG_STIM_DEFLATED, 0x78);
-        assert_eq!(OFFSET_ITEM_EGG_MAX_PLEASURE, 0xBC);
-        assert_eq!(OFFSET_ITEM_EGG_PATTERNS, 0xC8);
-        assert_eq!(OFFSET_ITEM_EGG_VIBRATE_MASTER_FACTOR, 0xD0);
-        assert_eq!(OFFSET_ITEM_ZAPPER_SHORT_EFFECTS, 0x60);
-        assert_eq!(OFFSET_ITEM_ZAPPER_LONG_EFFECTS, 0x68);
-        assert_eq!(OFFSET_ITEM_ZAPPER_AUDIO_SOURCE, 0x70);
-
-        // `#548`: 4x default vibe scaling with 0.25 base floor & pitch-safe 0.8..=1.35 strength.
-        let (inf4, def4, str4) = compute_vibe_egg_params(0.5, 0.1, DEFAULT_VIBE_STIM_MULTIPLIER);
-        assert!((inf4 - 2.0).abs() < 1e-5);
-        assert!((def4 - 1.0).abs() < 1e-5); // 0.1 clamped up to 0.25 base * 4.0
-        assert!((0.8..=1.35).contains(&str4));
-        let (inf8, _, str8) = compute_vibe_egg_params(1.0, 1.0, 20.0);
-        assert!((inf8 - 8.0).abs() < 1e-5);
-        assert!((str8 - 1.35).abs() < 1e-5);
-
-        // `#547`/`#548`: disabled worn ItemZapper or empty longZapEffects forces synchronous 0.0.
-        assert_eq!(resolve_zapper_effective_duration(1.0, false, true), 0.0);
-        assert_eq!(resolve_zapper_effective_duration(1.0, true, false), 0.0);
-        assert!((resolve_zapper_effective_duration(1.5, true, true) - 1.5).abs() < 1e-5);
-        assert!((resolve_zapper_effective_duration(9.0, true, true) - 4.0).abs() < 1e-5);
-        assert_eq!(RVA_ITEM_GET_CONTENTS, 0x7E5740);
-        assert_eq!(RVA_ITEM_EGG_SET_VIBRATION_PATTERN, 0x8105F0);
-        assert_eq!(RVA_ITEM_EGG_INFLATE, 0x80F8D0);
-        assert_eq!(RVA_ITEM_ZAPPER_ZAP, 0x84BEA0);
-        assert_eq!(RVA_ITEM_ZAPPER_STOP_ZAP, 0x84BCD0);
-        assert_eq!(RVA_TRAIT_MODIFY, 0x8F8780);
-        assert_eq!(RVA_TRAIT_SET_VALUE, 0x8F8E80);
-        assert_eq!(RVA_CHARACTER_MODEL_STIMULATE, 0x77CB70);
-
-        // Prefab detection (case-insensitive + `(Clone)` stripping).
-        assert!(is_remote_controller_prefab("dru_larus_1"));
-        assert!(is_remote_controller_prefab("DRU_LARUS_1(Clone)"));
-        assert!(is_remote_controller_prefab("tape_player_robert_on_sirens"));
-        assert!(!is_remote_controller_prefab("Sci-Fi Handlight"));
-
-        assert!(is_bio_injector_prefab("Sci-Fi Handlight"));
-        assert!(is_bio_injector_prefab("sci-fi handlight(Clone)"));
-        assert!(is_bio_injector_prefab("drive_spinning_orbit"));
-        assert!(!is_bio_injector_prefab("dru_larus_1"));
-
-        // Vibe pattern clamping (`-1` is OFF, upper bound clamps to `len - 1`).
-        assert_eq!(clamp_vibe_pattern_index(-1, 4), -1);
-        assert_eq!(clamp_vibe_pattern_index(-5, 4), -1);
-        assert_eq!(clamp_vibe_pattern_index(0, 0), -1);
-        assert_eq!(clamp_vibe_pattern_index(0, 3), 0);
-        assert_eq!(clamp_vibe_pattern_index(2, 3), 2);
-        assert_eq!(clamp_vibe_pattern_index(9, 3), 2);
-
-        // Injector ramp math & Stimulant cancelling Sedative.
-        let mut fx = ActiveInjectorEffects::new();
-        assert!(!fx.is_active());
-        fx.trigger(InjectorMode::Sedative);
-        assert!(fx.is_active());
-        let s1 = fx.step(0.2);
-        assert!(s1.stamina_delta < 0.0 && s1.focus_delta < 0.0);
-        assert_eq!(s1.stimulate_amount, 0.0);
-
-        fx.trigger(InjectorMode::Stimulant);
-        assert!(!fx.is_active());
-
-        fx.trigger(InjectorMode::Aphrodisiac);
-        let mut shine_fired = false;
-        for _ in 0..8 {
-            let o = fx.step(0.25);
-            assert!(o.stimulate_amount > 0.0 && o.sweat_delta > 0.0);
-            if o.update_skin_shine {
-                shine_fired = true;
-            }
-        }
-        assert!(shine_fired);
-        fx.clear();
-        assert!(!fx.is_active());
     }
 }

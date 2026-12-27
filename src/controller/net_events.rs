@@ -468,6 +468,8 @@ impl MultiplayerController {
                 self.last_remote_vitals.remove(&peer_id);
                 self.last_remote_splats.remove(&peer_id);
                 self.last_remote_sit.remove(&peer_id);
+                self.device_table.remove_peer(peer_id);
+                crate::avatar::clear_tracked_worn_devices_for_peer(peer_id);
                 if self.paired_remote_peer_id == Some(peer_id) {
                     self.paired_remote_peer_id = None;
                 }
@@ -1054,19 +1056,27 @@ impl MultiplayerController {
                 target_peer_id,
                 command,
             } => {
+                if actor_peer_id == target_peer_id
+                    && !crate::controller::device_table::is_device_off_command(&command)
+                {
+                    return;
+                }
                 if target_peer_id == self.local_peer_id {
                     self.apply_local_device_command(actor_peer_id, &command);
-                } else if matches!(
-                    command,
-                    crate::protocol::DeviceControlKind::Vibe(_)
-                        | crate::protocol::DeviceControlKind::Shock(_)
-                ) && Il2CppApi::get().is_some()
-                {
-                    let _ = unsafe {
-                        self.scene_bridge
-                            .avatars()
-                            .apply_remote_device_command(target_peer_id, &command)
-                    };
+                } else {
+                    self.device_table.record_command(target_peer_id, &command);
+                    if matches!(
+                        command,
+                        crate::protocol::DeviceControlKind::Vibe(_)
+                            | crate::protocol::DeviceControlKind::Shock(_)
+                    ) && Il2CppApi::get().is_some()
+                    {
+                        let _ = unsafe {
+                            self.scene_bridge
+                                .avatars()
+                                .apply_remote_device_command(target_peer_id, &command)
+                        };
+                    }
                 }
             }
             NetToGame::LeashStateChanged { leashes } => {

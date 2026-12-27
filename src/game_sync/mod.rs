@@ -307,9 +307,6 @@ pub enum LocalGameEvent {
     PeerInventoryOpened {
         target_char_ptr: usize,
     },
-    RemotePaired {
-        target_char_ptr: usize,
-    },
     InjectPeer {
         target_char_ptr: usize,
         mode: InjectorMode,

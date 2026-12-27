@@ -30,7 +30,8 @@ pub use controller::{
     MANUAL_TELEPORT_X_OFFSET_M, MultiplayerController, compute_manual_teleport_target,
     is_multiplayer_connected, should_suppress_client_ai,
 };
-pub use plugin::{fots_plugin_info, fots_plugin_init, fots_plugin_shutdown};
+
+fots_modloader_sdk::export_plugin!(plugin::MultiplayerPlugin);
 
 use crate::ui_state::{MpCommand, MpUiSnapshot};
 use crossbeam_channel::{Receiver, Sender};
@@ -71,11 +72,11 @@ pub fn init_on_game_assembly() -> Result<(), String> {
 }
 
 /// Initialize the multiplayer subsystem inside a `Mods/multiplayer.dll` plugin via `fots-loader`'s
-/// central [`fots_modloader_abi::HookApi`] (never touches local `minhook`).
-pub fn init_on_host(hook_api: fots_modloader_abi::HookApi) -> Result<(), String> {
+/// central [`fots_modloader_sdk::hooks::HookManager`] (never touches local `minhook`).
+pub fn init_on_host(hooks: fots_modloader_sdk::hooks::HookManager) -> Result<(), String> {
     let g = global();
     let mut ctrl = g.controller.lock().unwrap_or_else(|e| e.into_inner());
-    let res = ctrl.init_hooks_via_host(hook_api);
+    let res = ctrl.init_hooks_via_host(hooks);
     let snap = ctrl.snapshot();
     *g.cached_snapshot.write().unwrap_or_else(|e| e.into_inner()) = snap;
     res

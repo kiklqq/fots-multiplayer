@@ -168,6 +168,17 @@ pub fn bind_random_free_udp_port(
     min_port: u16,
     max_port: u16,
 ) -> io::Result<(UdpSocket, SocketAddr)> {
+    bind_random_free_udp_port_on(IpAddr::V4(Ipv4Addr::UNSPECIFIED), min_port, max_port)
+}
+
+/// Bind a UDP socket on a random free port within `min_port..=max_port` (inclusive) on `bind_ip`.
+///
+/// Falls back to OS ephemeral port (`<bind_ip>:0`) if all random probe attempts are busy.
+pub fn bind_random_free_udp_port_on(
+    bind_ip: IpAddr,
+    min_port: u16,
+    max_port: u16,
+) -> io::Result<(UdpSocket, SocketAddr)> {
     let lo = min_port.min(max_port).max(1024);
     let hi = min_port.max(max_port).max(lo);
     let span = (u32::from(hi) - u32::from(lo)) + 1;
@@ -185,7 +196,7 @@ pub fn bind_random_free_udp_port(
     for _ in 0..attempts {
         state = splitmix64(state);
         let port = (u32::from(lo) + (state as u32 % span)) as u16;
-        let candidate = SocketAddr::new(IpAddr::V4(Ipv4Addr::UNSPECIFIED), port);
+        let candidate = SocketAddr::new(bind_ip, port);
         if let Ok(sock) = UdpSocket::bind(candidate) {
             let bound = sock.local_addr()?;
             return Ok((sock, bound));
@@ -193,7 +204,7 @@ pub fn bind_random_free_udp_port(
     }
 
     // Fallback to OS-assigned ephemeral port if every random candidate was occupied.
-    let sock = UdpSocket::bind(SocketAddr::new(IpAddr::V4(Ipv4Addr::UNSPECIFIED), 0))?;
+    let sock = UdpSocket::bind(SocketAddr::new(bind_ip, 0))?;
     let bound = sock.local_addr()?;
     Ok((sock, bound))
 }
@@ -725,7 +736,12 @@ mod tests {
 
     #[test]
     fn bind_random_free_udp_port_stays_within_range() {
-        let (sock, addr) = bind_random_free_udp_port(41_000, 41_999).expect("bind failed");
+        // Bind loopback (`127.0.0.1`) in unit tests so Windows Defender Firewall never prompts
+        // for ephemeral `multiplayer-<hash>.exe` test binaries.
+        let (sock, addr) =
+            bind_random_free_udp_port_on(IpAddr::V4(Ipv4Addr::LOCALHOST), 41_000, 41_999)
+                .expect("bind failed");
+        assert!(addr.ip().is_loopback());
         assert!((41_000..=41_999).contains(&addr.port()));
         drop(sock);
     }

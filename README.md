@@ -1,89 +1,66 @@
 # fots-multiplayer
 
-Online co-op multiplayer mod for **Flight of the Swallow**, built on [`fots-modloader`](https://github.com/kiklqq/fots-modloader).
+Online co-op multiplayer mod for **Flight of the Swallow**.
 
-> **Status:** Experimental prototype / proof of concept — not a production-grade project. Expect rough edges, bugs, and breaking changes.
->
-> **Compatibility:** Tested on **Flight of the Swallow v0.23** (Windows x64 IL2CPP). No guarantee of compatibility with other game versions.
->
-> *Unofficial project — not affiliated with, endorsed by, or associated with the original creator of Flight of the Swallow.*
+> **Compatibility & Version Warning:** Tested on **Flight of the Swallow v0.23** (Windows). **There is currently no automatic game-version or mod-version check when connecting** — all players in a room must manually make sure they are running the exact same version of the game and the same version of `fots-multiplayer`, or syncing may fail or crash.
 
-## Installation & Usage
+## Install
 
-1. Install [`fots-modloader`](https://github.com/kiklqq/fots-modloader) ([Download latest](https://github.com/kiklqq/fots-modloader/releases/latest)) (`FotS_Modded.exe` and `modloader.dll`) into your **Flight of the Swallow** game directory.
-2. Download `multiplayer.dll` from the **[Latest Release](https://github.com/kiklqq/fots-multiplayer/releases/latest)** (or build from source) and copy it into `<game>/Mods/multiplayer.dll`.
-3. Launch the game through **`FotS_Modded.exe`**.
-4. Pick your display name and character preset on the **Main Menu** (`F9 -> Multiplayer -> Character`), then load a save / enter a level (or join a room directly from the Main Menu) and press **`F9`**:
-   - **Connect:** Host or join a Relay room via the Room Browser, click **Leave Room / Disconnect** at any time (returning to the Main Menu also disconnects cleanly), or expand **Advanced** for Direct IP / LAN hosting and Discovery URL configuration.
-   - **Players:** View connected peers, RTT, avatar status, teleport (`TP to`), **Leash / Unleash**, **Reset Physics** (`MagicaCloth`), **Put Down** while carrying someone, Host **Gravity** presets (`0G` / `Ship` / `Earth`), and the **Remote Controller** panel (`Vibe` patterns, `Power: 1x / 2x / 4x / 6x`, `Inflate / Deflate`, `Zap Low / High / Stop`).
-   - **Character:** Set your display name and character preset (preset switching is enabled on the Main Menu; saved per instance).
-   - **Chat:** View event/chat history or send messages (or press **`T`** in-game for the quick-chat HUD).
+1. Install **[`fots-modloader`](https://github.com/kiklqq/fots-modloader)** ([Download latest](https://github.com/kiklqq/fots-modloader/releases/latest)) (`FotS_Modded.exe` and `modloader.dll`) into your **Flight of the Swallow** game folder.
+2. Download `multiplayer.dll` from the **[Latest Release](https://github.com/kiklqq/fots-multiplayer/releases/latest)** and place it in `<GameFolder>/Mods/multiplayer.dll`.
+3. Launch the game with **`FotS_Modded.exe`**.
+4. On the **Main Menu**, press **`F9` -> Multiplayer -> Character** to set your display name and pick your character preset.
+5. Either load into a save and **Host** a room, or **Join** a friend's room from the Room Browser (even right from the Main Menu):
+   - **Connect:** Browse and join online rooms (with optional room passwords), host your own room, leave cleanly at any time, or expand **Advanced** for Direct IP / LAN and custom Relay server addresses.
+   - **Players:** See who's connected, ping, teleport to a player (`TP to`), **Leash / Unleash**, **Reset Physics** if hair/cloth glitches, **Put Down** while carrying someone, change **Gravity** (Host: `0G` / `Ship` / `Earth`), and use the **Remote Controller** panel.
+   - **Character:** Choose your name and character preset (preset switching is available on the Main Menu).
+   - **Chat:** View chat history or press **`T`** in-game for quick RP chat.
 
 ## Screenshots
 
-| Co-op avatars & cabin sync | ActionWheel peer interactions | Proximity RP chat & 3D bubbles |
+| Co-op avatars & cabin sync | Player interaction prompts | Proximity RP chat & bubbles |
 |---|---|---|
 | ![Co-op avatars in cabin](docs/images/coop-cabin.jpg) | ![Peer interaction prompt](docs/images/interact-prompt.jpg) | ![RP speech bubble](docs/images/rp-speech-bubble.jpg) |
 
-## Features
+## What's Included
 
-- **Rooms & Networking**
-  - Direct IP / LAN hosting over `renet2` + `renet2_netcode` UDP (ephemeral port or custom port, 60 s asset-load timeout).
-  - Optional Discovery & Relay server ([`relay/`](relay/)) powering an in-game **Room Browser** (3.5 s auto-poll, live ping, player count & roster, search filter, hide-full toggle, optional salted SHA-256 room passwords).
-  - Seamless **zero-reload Host Migration** via client-mirrored `ShadowLedger` — when the host disconnects in a relay room, the next peer promotes automatically without reloading the level.
-  - Main-menu hosting guard & automatic disconnect on returning to the Main Menu, immediate peer teardown on leave, and multiplayer `Time.timeScale = 1.0` lock.
+- **Rooms & Co-Op Hosting**
+  - Built-in **Room Browser** via an optional Relay server (no port forwarding needed), plus Direct IP / LAN mode.
+  - Optional password-protected rooms and automatic **Host Migration** — if the host leaves a relay room, another player takes over without reloading the ship.
+  - Clean disconnect when leaving a room or returning to the Main Menu.
 
-- **Avatars, Skins & Gear**
-  - Independent cloned dummy `Proto.Character` remote avatars (never hijacking ship NPCs) with Main-Menu preset selection and slot-isolated persistent profiles.
-  - Live character preset, skin, morphs/BlendShapes, tattoos/splats, and hair sync.
-  - Full clothing, restraint, lock, struggle-security, and tether synchronization on client join and during live play (preserving outfits and gravity across additive elevator deck transitions).
+- **Synced Characters, Outfits & Gear**
+  - Every player appears as their own character with synced presets, skin, body morphs, tattoos, and hair.
+  - Synced clothing, restraints, locks, struggle progress, and tethers — preserved when joining mid-game or taking elevators between decks.
 
-- **Physics, Ragdoll, Poses & Expressions**
-  - 17-bone post-`PuppetMaster::OnLateUpdate` ragdoll replication (25 Hz quantized smallest-three quaternions), standing `Shift` arm/limb override sync, `hop` locomotion, `Attitude` (`Submissive` / `Casual` / `Dominant`) & kneeling/crouch stance poses, and `Sittable` furniture (beds/chairs).
-  - Direct-bone post-Animator head look replication (camera-forward sender with orbit fallback, FOV clamping, and EMA smoothing) and stabilized `MagicaCloth` hair/bust physics with on-demand **Reset Physics**.
-  - Universal action & one-shot animation replication (`Operation::PlayAnimation` and `PlayAnimationCoro`).
-  - All 14 character traits & 3 emotions synced (`CharacterVitalsSync`) driving skin shine/sweat/wetness, splats, unconscious state, facial expressions, and 3D spatialized breathing/panting/moaning & damage vocalizations with gag muffling (while muting spoken story voice-over).
+- **Poses, Ragdoll & Expressions**
+  - Smooth synced movement, ragdoll physics, kneeling & Attitude poses (`Submissive` / `Casual` / `Dominant`), arm posing (`Shift`), sitting/lying on furniture (beds, chairs), head-tracking, and stabilized hair/body physics.
+  - Synced facial expressions, sweat/shine effects, unconscious state, and 3D breathing/moaning & reaction sounds (with gag muffling and story voice-over muted).
 
-- **Co-Op Player Interactions (`ActionWheel`)**
-  - **Put on** (default action when holding a wearable/restraint) — mirrors the held item's full multi-level nested vanilla ActionWheel submenus (e.g. Rope's `Wear on arms...` / `Wear on legs...` / `Wear on body...` / `Wear individual...`) directly onto the target player.
-  - **Open** — inspect and unequip another player's worn gear (**available when the target's hands are bound or while ragdolled**).
-  - **Carry (Shoulder)** / **Carry (Front)** / **Put Down** — pick up and carry a ragdolled peer using vanilla `CarryingShoulder` / `CarryingDouble` attachments and live `carriersData` spring-damper anchors, release via the vanilla **Put Down** keybind (`ActionManager::CarryPutdown`), the ActionWheel, or `F9 -> Players`.
-  - **Help Up** & **Push** — help a conscious ragdolled peer stand back up, or shove a standing peer into ragdoll physics.
-  - **Co-Op Leash** (`Leash` / `Unleash` / `Yank Leash` / `Tie Here` / `Take Leash` + radial `Tie Leash Here` on world fixtures + `F9 -> Players` toggle) — 14-point gravity-aware 3D catenary chain, native movement-vector steering (`ActionManager::GetStandingMovement`) with real walking animations & collisions while standing, and spring-damper dragging while ragdolled or in 0G.
-  - **Scripted RP Devices & Melee:** **Remote Controller** (`dru_larus_1` / `tape_player_robert_on_sirens`) controlling worn `egg1` (`Vibe` patterns, `1x`–`6x` power, inflate/deflate) and `zapper` / `electro_nipple_clamps` (`Zap Low/High/Stop`) with 3D bystander audio; **Bio-Injector** (`Sci-Fi Handlight` / `drive_spinning_orbit`: Sedative / Stimulant / Aphrodisiac); and 1-click **Riding Crop** `Strike`.
+- **Player-to-Player Interactions**
+  - **Put On:** Hold any clothing or restraint and use the full vanilla multi-level radial menu directly on another player (for example, choosing specific rope ties on arms, legs, or body).
+  - **Open:** Inspect and remove another player's worn items (available when their hands are bound or they are ragdolled).
+  - **Carry & Put Down:** Pick up a ragdolled player over your shoulder or in front of you, and set them down anytime.
+  - **Help Up & Push:** Help a downed player back onto their feet, or shove a standing player down.
+  - **Co-Op Leash:** Attach, yank, hand over, or tie a 3D leash to world objects — pulls standing players naturally with walking animations and collisions, or drags ragdolled/0G players smoothly.
+  - **Interactive RP Items:**
+    - **Remote Controller (`F9 -> Players`)** — control another player's worn vibrator (`Vibe` patterns, continuous `0.0`–`6.0` intensity slider, inflate/deflate) or shock devices (`Zap Low / High / Stop`) directly from the Players tab (no physical item required) with 3D sound and floating `"buzz.."` / `"zap!"` feedback.
+    - **Bio-Injector** — inject Sedative, Stimulant, or Aphrodisiac effects.
+    - **Riding Crop** — 1-click strike interaction.
 
-- **World Sync**
-  - Host-authoritative entity ledger synchronizing item pickup/drop/equip, loose rigidbody physics, dynamic prefab spawns (`fots-spawner` compatible), locks, quantities, and tethers.
-  - Bidirectional Client ↔ Host door & physical floor-hatch sync (`DoorPivoting` / `DoorAnimated` / `Door::Engage`), additive elevator deck transitions, and Host-authoritative **Gravity** sync (`0G`, `Ship`, `Earth`, `/gravity`).
+- **Shared World**
+  - Synced items (picking up, dropping, equipping, throwing, locks, and `fots-spawner` items), doors, physical floor hatches, elevators, and Host-controlled ship gravity (`0G`, `Ship`, `Earth`, or `/gravity`).
 
-- **RP Chat (`T`)**
-  - Proximity-gated in-character chat: `says` (22 m), `/w` whisper (6.5 m, fading to an inaudible emote between 6.5–22 m), `/s` shout (55 m), `/me <action>`, `/do <scene>` / `** <scene>` formatted as `* <text> (( <Name> ))`, `/roll [max]`, `/coin`, `/gravity`, and `/help`.
-  - Room-wide Out-of-Character chat (unlimited range): `/o`, `/ooc`, `(<text>)`, `((<text>))`.
-  - Automatic `/me` RP actions for peer-to-peer interactions, vitals-driven speech stuttering & 3-tier phonetic gag garbling, color-coded quick-chat HUD, and remote-only 3D floating bubbles.
+- **Proximity RP Chat (`T`)**
+  - Range-based in-character chat: normal speech (22 m), `/w` whisper (6.5 m), `/s` shout (55 m), `/me <action>`, `/do <scene>`, `/roll [max]`, `/coin`, `/gravity`, and `/help`.
+  - Room-wide out-of-character chat: `/o`, `/ooc`, `(<text>)`, or `((<text>))`.
+  - Automatic `/me` narration when players interact with each other, gag-garbled speech, and floating speech bubbles above other players.
 
-## Building from Source
+## Hosting Your Own Relay Server (`relay/`)
 
-Requires Rust (stable, `x86_64-pc-windows-msvc`):
+If you want to host your own private Room Browser & Relay server (so friends don't need to port-forward), a lightweight **Bun / Docker** server is included in [`relay/`](relay/).
 
-```bash
-cargo build --release
-# Output: target/release/multiplayer.dll
-```
-
-## Relay & Discovery Server (`relay/`)
-
-For NAT traversal, a public Room Browser, and zero-reload Host Migration without port-forwarding, run the bundled **TypeScript / Bun** server in [`relay/`](relay/):
-
-- **Architecture:** Zero game logic on the server — combines a lightweight HTTP/JSON OpenAPI 3.1 room directory (`GET /v1/rooms`, `POST /v1/rooms`, `/join`, `/heartbeat`, `/host-ready`, `/leave`) with a 12-byte opaque UDP relay that forwards end-to-end encrypted `renet2_netcode` packets untouched.
-
-### Run with Bun
-
-```bash
-cd relay
-bun install
-bun run start   # HTTP discovery :7780 + UDP relay (random 30000-59999 or FOTS_UDP_PORT)
-bun test        # Run relay HTTP, UDP, and host-migration tests
-```
+> **Required for Docker / VPS hosting:** You **must** set both **`FOTS_UDP_PORT`** (matching your `-p <port>:<port>/udp` mapping) and **`RELAY_PUBLIC_HOST`** (your server's public IP or domain). Without both, remote players won't be able to connect.
 
 ### Run with Docker
 
@@ -98,17 +75,25 @@ docker run -d --name fots-relay \
   fots-relay
 ```
 
-### Key Configuration & In-Game Setup
+### Run with Bun
 
-> **Required for Docker / remote VPS hosting:** You **must** set both **`FOTS_UDP_PORT`** (matching your published `-p <port>:<port>/udp` mapping) and **`RELAY_PUBLIC_HOST`** (your server's public IP or domain name); without them, remote clients will not be able to reach the UDP relay.
+```bash
+cd relay
+bun install
+bun run start
+```
 
-- `FOTS_UDP_PORT` (**required** for Docker / firewalled VPS; falls back to random `30000-59999` only for local/host-network runs) — Opaque UDP relay port.
-- `RELAY_PUBLIC_HOST` (**required** for remote / VPS hosting; defaults to `127.0.0.1` locally) — Public IP or hostname advertised to joining clients.
-- `FOTS_HTTP_PORT` (default `7780`) — Discovery HTTP API port.
-- In-game, open **`F9 -> Multiplayer -> Connect -> Advanced: Discovery Server & Direct IP / LAN`**, set **Discovery URL** (e.g. `http://relay.example.com:7780`), and click **Apply** / **Refresh**.
+Then in-game, open **`F9 -> Multiplayer -> Connect -> Advanced`**, enter your server URL (e.g. `http://relay.example.com:7780`), and click **Apply**. See [`relay/README.md`](relay/README.md) for all configuration options.
 
-See [`relay/README.md`](relay/README.md) for the full HTTP OpenAPI 3.1 contract, 12-byte UDP header format, and all environment variables.
+## Building from Source
 
-## License
+Requires Rust (stable, `x86_64-pc-windows-msvc`):
 
-MIT © 2026 kiklqq
+```bash
+cargo build --release
+# Output: target/release/multiplayer.dll
+```
+
+---
+
+*Unofficial project — not affiliated with, endorsed by, or associated with the original creator of Flight of the Swallow.*

@@ -335,7 +335,6 @@ impl MultiplayerController {
             | LocalGameEvent::RagdollPoseSampled(_)
             | LocalGameEvent::PeerActionRequested { .. }
             | LocalGameEvent::PeerInventoryOpened { .. }
-            | LocalGameEvent::RemotePaired { .. }
             | LocalGameEvent::InjectPeer { .. }
             | LocalGameEvent::TieHeldLeashAt { .. }
             | LocalGameEvent::CarryPutdownRequested => None,

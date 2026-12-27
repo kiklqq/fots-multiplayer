@@ -10,6 +10,7 @@ pub use crate::avatar::clone_guards::{
     TYPE_GROVE_BRAIN, TYPE_GUID_COMPONENT, neutralize_brain_slots, neutralize_guid_component,
     restore_brain_slots, restore_guid_component,
 };
+pub(crate) use crate::avatar::clone_traits::ensure_clone_cloth_normal_update_mode;
 pub use crate::avatar::clone_traits::{
     CHARACTER_MODEL_RESTED_TRAITS, OFFSET_CHARACTER_MODEL_ALLOW_CHANGING_SKIN_MATERIALS,
     OFFSET_PHYSICS_TEAM_TEAM_ID, OFFSET_PHYSICS_TEAM_UPDATE_MODE, OFFSET_TRAIT_FROZEN,

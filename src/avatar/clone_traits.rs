@@ -693,6 +693,17 @@ pub unsafe fn reset_clone_cloth_physics(
             if !is_unity_object_alive(c) || local_v1.contains(&(c as usize)) {
                 continue;
             }
+            // ALWAYS write `TeamUpdateMode::Normal (0)` even when `!active` or `team_id < 0` so
+            // `BaseClothInit` initializes directly in `Normal` on `Start()`, and post-init
+            // `BaseCloth::UpdateBlend` (`0x19E2AC0`) automatically syncs native Burst `TeamData`
+            // and clears `boneUnityPhysicsList` (`#566`/`#567`).
+            if read_field::<i32>(c, OFFSET_PHYSICS_TEAM_UPDATE_MODE) != TEAM_UPDATE_MODE_NORMAL {
+                write_value_field::<i32>(
+                    c,
+                    OFFSET_PHYSICS_TEAM_UPDATE_MODE,
+                    TEAM_UPDATE_MODE_NORMAL,
+                );
+            }
             let active = METHOD_BEHAVIOUR_IS_ACTIVE_AND_ENABLED
                 .call0_unbox::<u8>(c)
                 .is_ok_and(|v| v != 0);
@@ -703,7 +714,6 @@ pub unsafe fn reset_clone_cloth_physics(
             if team_id < 0 {
                 continue;
             }
-            write_value_field::<i32>(c, OFFSET_PHYSICS_TEAM_UPDATE_MODE, TEAM_UPDATE_MODE_NORMAL);
             if METHOD_BASE_CLOTH_RESET_CLOTH.call0(c).is_ok() {
                 reset += 1;
             }
@@ -731,6 +741,56 @@ pub unsafe fn reset_clone_cloth_physics(
         }
 
         reset
+    }
+}
+
+/// Lightweight pass ensuring every non-aliased MagicaCloth V1 `BaseCloth` component under
+/// `clone_root_go` uses `TeamUpdateMode::Normal (0)` instead of `UnityPhysics (1)` (`#566`/`#567`).
+///
+/// Performs **zero** `ResetCloth()` calls so hair/breast springs never snap or pop when newly
+/// unpacked hair kits or dynamically equipped clothing components settle.
+///
+/// # Safety
+/// Must be called on the Unity main thread.
+pub(crate) unsafe fn ensure_clone_cloth_normal_update_mode(
+    clone_root_go: *mut Il2CppObject,
+    local_char: *mut Il2CppObject,
+) -> usize {
+    unsafe {
+        if !is_unity_object_alive(clone_root_go) {
+            return 0;
+        }
+        let mut local_v1: HashSet<usize> = HashSet::new();
+        if is_unity_object_alive(local_char)
+            && let Some(local_go) = Component::game_object(local_char)
+        {
+            if local_go == clone_root_go {
+                return 0;
+            }
+            for c in GameObject::get_components_in_children(local_go, TYPE_MAGICA_BASE_CLOTH, true)
+            {
+                if !c.is_null() {
+                    local_v1.insert(c as usize);
+                }
+            }
+        }
+
+        let mut updated = 0usize;
+        for c in GameObject::get_components_in_children(clone_root_go, TYPE_MAGICA_BASE_CLOTH, true)
+        {
+            if !is_unity_object_alive(c) || local_v1.contains(&(c as usize)) {
+                continue;
+            }
+            if read_field::<i32>(c, OFFSET_PHYSICS_TEAM_UPDATE_MODE) != TEAM_UPDATE_MODE_NORMAL {
+                write_value_field::<i32>(
+                    c,
+                    OFFSET_PHYSICS_TEAM_UPDATE_MODE,
+                    TEAM_UPDATE_MODE_NORMAL,
+                );
+                updated += 1;
+            }
+        }
+        updated
     }
 }
 

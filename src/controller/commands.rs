@@ -485,7 +485,13 @@ impl MultiplayerController {
                 self.apply_and_broadcast_host_gravity(&label, gravity, change_speed);
             }
             MpCommand::PairRemotePeer(target) => {
-                self.paired_remote_peer_id = target.filter(|pid| self.peers.contains_key(pid));
+                self.paired_remote_peer_id = target.filter(|&pid| {
+                    crate::controller::device_table::is_valid_remote_device_target(
+                        pid,
+                        self.local_peer_id,
+                        self.peers.contains_key(&pid),
+                    )
+                });
                 if let Some(pid) = self.paired_remote_peer_id {
                     let name = self.peer_display_name(pid);
                     self.push_log(
@@ -570,21 +576,24 @@ impl MultiplayerController {
         true
     }
 
-    /// Dispatch a local user-initiated Wave 2 Remote (Vibe/Shock) or Bio-Injector command.
+    /// Dispatch a local user-initiated Wave 2 Remote (Vibe/Shock) or Bio-Injector command
+    /// (strictly remote peers only — self-targeting is rejected, `#575`).
     pub(crate) fn send_local_device_control(
         &mut self,
         target_peer_id: u32,
         command: crate::protocol::DeviceControlKind,
     ) {
         use crate::protocol::DeviceControlKind;
-        if self.mode == NetMode::Offline || target_peer_id == 0 {
+        if self.mode == NetMode::Offline
+            || !crate::controller::device_table::is_valid_remote_device_target(
+                target_peer_id,
+                self.local_peer_id,
+                self.peers.contains_key(&target_peer_id),
+            )
+        {
             return;
         }
-        let target_name = if target_peer_id == self.local_peer_id {
-            self.profile.player_name.clone()
-        } else {
-            self.peer_display_name(target_peer_id)
-        };
+        let target_name = self.peer_display_name(target_peer_id);
         match &command {
             DeviceControlKind::Vibe(_) | DeviceControlKind::Shock(_) => {
                 self.emit_auto_rp_interaction(AutoRpInteraction::PressRemote);
@@ -597,16 +606,12 @@ impl MultiplayerController {
             }
         }
 
+        self.device_table.record_command(target_peer_id, &command);
         let is_audible_device = matches!(
             command,
             DeviceControlKind::Vibe(_) | DeviceControlKind::Shock(_)
         );
-        if target_peer_id == self.local_peer_id {
-            self.apply_local_device_command(self.local_peer_id, &command);
-            if !is_audible_device {
-                return;
-            }
-        } else if self.mode == NetMode::Host && is_audible_device && Il2CppApi::get().is_some() {
+        if self.mode == NetMode::Host && is_audible_device && Il2CppApi::get().is_some() {
             let _ = unsafe {
                 self.scene_bridge
                     .avatars()
@@ -627,33 +632,51 @@ impl MultiplayerController {
         actor_peer_id: u32,
         command: &crate::protocol::DeviceControlKind,
     ) {
-        use crate::protocol::DeviceControlKind;
+        use crate::protocol::{DeviceControlKind, ShockCommand, VibeCommand};
+        if actor_peer_id == self.local_peer_id
+            && !crate::controller::device_table::is_device_off_command(command)
+        {
+            return;
+        }
         let actor_name = if actor_peer_id == self.local_peer_id {
             self.profile.player_name.clone()
         } else {
             self.peer_display_name(actor_peer_id)
         };
         let il2cpp_ready = Il2CppApi::get().is_some();
+        self.device_table
+            .record_command(self.local_peer_id, command);
         match *command {
             DeviceControlKind::Vibe(vibe_cmd) => {
                 if il2cpp_ready && let Some(lc) = unsafe { read_local_character() } {
-                    let _ = unsafe { crate::avatar::apply_local_vibe_command(lc, vibe_cmd) };
+                    let applied = unsafe { crate::avatar::apply_local_vibe_command(lc, vibe_cmd) };
+                    if !applied && !matches!(vibe_cmd, VibeCommand::Pattern(i) if i < 0) {
+                        self.device_table.clear_vibe(self.local_peer_id);
+                    }
                 }
-                self.push_log(
-                    LogKind::System,
-                    None,
-                    format!("{actor_name} triggered remote vibe ({vibe_cmd:?})"),
-                );
+                if actor_peer_id != self.local_peer_id {
+                    self.push_log(
+                        LogKind::System,
+                        None,
+                        format!("{actor_name} triggered remote vibe ({vibe_cmd:?})"),
+                    );
+                }
             }
             DeviceControlKind::Shock(shock_cmd) => {
                 if il2cpp_ready && let Some(lc) = unsafe { read_local_character() } {
-                    let _ = unsafe { crate::avatar::apply_local_shock_command(lc, shock_cmd) };
+                    let applied =
+                        unsafe { crate::avatar::apply_local_shock_command(lc, shock_cmd) };
+                    if !applied && !matches!(shock_cmd, ShockCommand::Stop) {
+                        self.device_table.clear_zap(self.local_peer_id);
+                    }
                 }
-                self.push_log(
-                    LogKind::System,
-                    None,
-                    format!("{actor_name} triggered remote shock ({shock_cmd:?})"),
-                );
+                if actor_peer_id != self.local_peer_id {
+                    self.push_log(
+                        LogKind::System,
+                        None,
+                        format!("{actor_name} triggered remote shock ({shock_cmd:?})"),
+                    );
+                }
             }
             DeviceControlKind::Inject(mode) => {
                 if il2cpp_ready && let Some(lc) = unsafe { read_local_character() } {

@@ -411,7 +411,7 @@ pub unsafe fn load_client_game_from_disk(full_path: &Path) -> Result<(), String>
         let il2cpp_path = Il2CppString::new(&path_str)?;
 
         crate::plugin::log_to_host(
-            fots_modloader_abi::LOG_INFO,
+            fots_modloader_sdk::HOST_LOG_INFO,
             &format!(
                 "invoking GameManager::LoadGame(gm=0x{:X}, isPlaying={}, path={})",
                 gm_ptr as usize, is_playing, path_str
@@ -448,7 +448,7 @@ pub unsafe fn go_to_main_menu() -> Result<(), String> {
         }
 
         crate::plugin::log_to_host(
-            fots_modloader_abi::LOG_INFO,
+            fots_modloader_sdk::HOST_LOG_INFO,
             &format!(
                 "invoking GameManager::GoToMainMenu(gm=0x{:X})",
                 gm_ptr as usize

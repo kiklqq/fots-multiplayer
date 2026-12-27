@@ -3,9 +3,8 @@
 
 use crate::avatar::{
     MP_CMD_INJECT_APHRODISIAC, MP_CMD_INJECT_SEDATIVE, MP_CMD_INJECT_STIMULANT, MP_CMD_LEASH,
-    MP_CMD_PAIR_REMOTE, MP_CMD_TAKE_LEASH, MP_CMD_TIE_LEASH_HERE, MP_CMD_UNLEASH,
-    MP_CMD_YANK_LEASH, find_held_bio_injector, find_held_remote_controller,
-    is_protected_avatar_ptr, is_unity_object_alive, peer_id_for_avatar_ptr,
+    MP_CMD_TAKE_LEASH, MP_CMD_TIE_LEASH_HERE, MP_CMD_UNLEASH, MP_CMD_YANK_LEASH,
+    find_held_bio_injector, is_protected_avatar_ptr, is_unity_object_alive, peer_id_for_avatar_ptr,
 };
 use crate::controller::leash_table::DEFAULT_LEASH_LENGTH_M;
 use crate::game_sync::hooks::{GameplayHookTarget, is_outbound_sync_enabled, push_local_event};
@@ -18,8 +17,8 @@ use crate::game_sync::hooks_anim::{
 use crate::game_sync::items::{find_item_component, read_canonical_prefab_name};
 use crate::game_sync::peer_ops_state::{
     can_leash_remote_peer, can_take_leash_on_clone, can_tie_leash_on_clone,
-    can_unleash_remote_peer, can_yank_remote_peer, clamp_world_tie_pos, hook_leash_for_peer,
-    hook_local_peer_id, local_held_leash_target_peer,
+    can_unleash_remote_peer, can_yank_remote_peer, hook_leash_for_peer, hook_local_peer_id,
+    local_held_leash_target_peer,
 };
 use crate::game_sync::{
     LocalGameEvent, get_component_transform, get_transform_position, read_local_character,
@@ -94,13 +93,12 @@ pub fn can_strike_remote_peer_with_melee(local_mode: i32, has_held_melee: bool) 
     local_mode == 0 && has_held_melee
 }
 
-/// Returns `true` if `cmd` is a Wave 2 Remote / Bio-Injector or Wave 3 Co-Op Leash peer wheel verb.
+/// Returns `true` if `cmd` is a Wave 2 Bio-Injector or Wave 3 Co-Op Leash peer wheel verb.
 #[inline]
 pub fn is_wave2_peer_wheel_cmd(cmd: &str) -> bool {
     matches!(
         cmd,
-        MP_CMD_PAIR_REMOTE
-            | MP_CMD_INJECT_SEDATIVE
+        MP_CMD_INJECT_SEDATIVE
             | MP_CMD_INJECT_STIMULANT
             | MP_CMD_INJECT_APHRODISIAC
             | MP_CMD_LEASH
@@ -111,7 +109,7 @@ pub fn is_wave2_peer_wheel_cmd(cmd: &str) -> bool {
     )
 }
 
-/// Evaluate `CanExecuteOperation` eligibility for Wave 2 Remote / Bio-Injector and Wave 3 Leash peer verbs.
+/// Evaluate `CanExecuteOperation` eligibility for Wave 2 Bio-Injector and Wave 3 Leash peer verbs.
 ///
 /// # Safety
 /// Must be called on the Unity main thread with valid `local_char` and `target_char`.
@@ -125,9 +123,6 @@ pub unsafe fn can_execute_wave2_peer_op(
         let local_pid = hook_local_peer_id();
         let existing_leash = hook_leash_for_peer(target_peer_id);
         match cmd {
-            MP_CMD_PAIR_REMOTE => {
-                local_mode == 0 && find_held_remote_controller(local_char).is_some()
-            }
             MP_CMD_INJECT_SEDATIVE | MP_CMD_INJECT_STIMULANT | MP_CMD_INJECT_APHRODISIAC => {
                 local_mode == 0 && find_held_bio_injector(local_char).is_some()
             }
@@ -143,7 +138,7 @@ pub unsafe fn can_execute_wave2_peer_op(
     }
 }
 
-/// Execute a Wave 2 Remote / Bio-Injector or Wave 3 Leash peer wheel verb on a `clone_char`.
+/// Execute a Wave 2 Bio-Injector or Wave 3 Leash peer wheel verb on a `clone_char`.
 ///
 /// # Safety
 /// Must be called on the Unity main thread with live `local_char` and `target_char`.
@@ -154,15 +149,6 @@ pub unsafe fn execute_wave2_peer_op(
 ) -> bool {
     unsafe {
         match cmd {
-            MP_CMD_PAIR_REMOTE => {
-                if find_held_remote_controller(local_char).is_none() {
-                    return false;
-                }
-                push_local_event(LocalGameEvent::RemotePaired {
-                    target_char_ptr: target_char as usize,
-                });
-                true
-            }
             MP_CMD_INJECT_SEDATIVE | MP_CMD_INJECT_STIMULANT | MP_CMD_INJECT_APHRODISIAC => {
                 if find_held_bio_injector(local_char).is_none() {
                     return false;
@@ -222,11 +208,13 @@ pub unsafe fn execute_wave2_peer_op(
                 true
             }
             MP_CMD_TIE_LEASH_HERE => {
-                let local_pos = get_component_transform(local_char)
-                    .and_then(|tf| get_transform_position(tf))
-                    .map(NetVec3::from)
-                    .unwrap_or(NetVec3::ZERO);
-                let tie_pos = NetVec3::new(local_pos.x, local_pos.y + 1.0, local_pos.z);
+                let tie_pos = crate::avatar::resolve_local_right_hand_world_pos(local_char)
+                    .unwrap_or_else(|| {
+                        let local_pos = get_component_transform(local_char)
+                            .and_then(|tf| get_transform_position(tf))
+                            .map(NetVec3::from);
+                        crate::avatar::sanitize_peer_hand_tie_pos(None, local_pos)
+                    });
                 play_local_operation_anim(
                     local_char,
                     ANIM_LAYER_SUFFIX_UPPER_BODY,
@@ -310,17 +298,11 @@ unsafe extern "C-unwind" fn detour_operation_execute(
                     && is_unity_object_alive(local_char)
                     && operable != local_char
                 {
-                    let local_pos = get_component_transform(local_char)
-                        .and_then(|tf| get_transform_position(tf))
-                        .map(NetVec3::from)
-                        .unwrap_or(NetVec3::ZERO);
-                    let op_pos = get_component_transform(operable)
-                        .and_then(|tf| get_transform_position(tf))
-                        .map(NetVec3::from)
-                        .unwrap_or(local_pos);
-                    let raw_tie = clamp_world_tie_pos(local_pos, op_pos, MAX_WORLD_TIE_DISTANCE_M);
-                    let tie_pos =
-                        NetVec3::new(raw_tie.x, raw_tie.y.max(local_pos.y + 0.5), raw_tie.z);
+                    let tie_pos = crate::avatar::resolve_world_operable_tie_pos(
+                        local_char,
+                        operable,
+                        MAX_WORLD_TIE_DISTANCE_M,
+                    );
                     play_local_operation_anim(
                         local_char,
                         ANIM_LAYER_SUFFIX_UPPER_BODY,

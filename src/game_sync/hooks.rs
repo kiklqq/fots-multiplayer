@@ -584,6 +584,7 @@ unsafe extern "C-unwind" fn detour_character_late_update(
             let orig: FnCharacterLifecycle0 = core::mem::transmute(orig_addr);
             orig(this, method);
         }
+        crate::avatar::tick_visual_leashes_late_update(this);
     }
 }
 

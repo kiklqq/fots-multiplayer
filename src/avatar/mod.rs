@@ -11,6 +11,7 @@
 //!   `UnityEngine.Object::Destroy` on unbind, scene reload, or disconnect.
 
 pub mod action_anim;
+pub mod buzz_fx;
 pub mod carry;
 pub mod carry_math;
 pub mod clone;
@@ -22,7 +23,9 @@ pub mod equip_submenu;
 pub mod expressions;
 pub mod hair;
 pub mod head_look;
+pub mod injector;
 pub mod leash;
+pub mod leash_tie;
 pub mod leash_walk;
 pub mod nicknames;
 pub mod peer_actions;
@@ -43,6 +46,9 @@ pub use action_anim::{
     PendingActionCmd, RVA_ANIMATOR_GET_LAYER_INDEX, RVA_ANIMATOR_PLAY_STATE_LAYER,
     RVA_ANIMATOR_SET_BOOL_STRING, RVA_ANIMATOR_SET_INTEGER_STRING, RemoteActionAnimPlayer,
     format_action_state_path,
+};
+pub use buzz_fx::{
+    clear_all_buzz_fx, spawn_buzz_fx_for_character, spawn_zap_fx_for_character, tick_buzz_fx,
 };
 pub use carry::*;
 pub use clone::{
@@ -80,12 +86,14 @@ pub use crop_hit::{
     trigger_local_melee_weapon_animate,
 };
 pub use devices::{
-    ActiveInjectorEffects, InjectorTickOutput, MP_CMD_INJECT_APHRODISIAC, MP_CMD_INJECT_SEDATIVE,
-    MP_CMD_INJECT_STIMULANT, MP_CMD_PAIR_REMOTE, apply_local_injector_effect,
-    apply_local_shock_command, apply_local_vibe_command, apply_remote_device_command_on_clone,
-    clamp_vibe_pattern_index, clear_local_injector_effects, find_held_bio_injector,
-    find_held_remote_controller, is_bio_injector_prefab, is_remote_controller_prefab,
-    tick_local_injector_effects,
+    ActiveInjectorEffects, ActiveLocalShockTimer, InjectorTickOutput, MP_CMD_INJECT_APHRODISIAC,
+    MP_CMD_INJECT_SEDATIVE, MP_CMD_INJECT_STIMULANT, ShockTickOutput, WornDevicePresence,
+    apply_local_injector_effect, apply_local_shock_command, apply_local_vibe_command,
+    apply_remote_device_command_on_clone, clamp_vibe_pattern_index, clear_local_injector_effects,
+    clear_local_shock_effects, clear_tracked_worn_devices, clear_tracked_worn_devices_for_peer,
+    find_held_bio_injector, has_worn_item_egg, is_bio_injector_prefab,
+    reconcile_character_worn_devices, resolve_vibe_strength_action, tick_local_injector_effects,
+    tick_local_shock_effects,
 };
 pub use equip_submenu::*;
 pub use expressions::*;
@@ -96,8 +104,9 @@ pub use leash::{
     LeashTickResult, MP_CMD_LEASH, MP_CMD_TAKE_LEASH, MP_CMD_TIE_LEASH_HERE, MP_CMD_UNLEASH,
     MP_CMD_YANK_LEASH, character_has_worn_collar, clear_all_visual_leashes,
     compute_leash_catenary_points, compute_standing_leash_step, ensure_world_operable_tie_leash_op,
-    is_collar_item_name, resolve_leash_anchor_world_pos, sync_visual_leashes,
-    tick_local_leashed_physics, trigger_local_leash_yank,
+    is_collar_item_name, publish_visual_leashes_for_late_update, resolve_leash_anchor_world_pos,
+    resolve_local_right_hand_world_pos, resolve_world_operable_tie_pos, sync_visual_leashes,
+    tick_local_leashed_physics, tick_visual_leashes_late_update, trigger_local_leash_yank,
 };
 pub use leash_walk::*;
 pub use nicknames::NicknameOverrides;
@@ -463,12 +472,16 @@ impl RemoteAvatarSlot {
     }
 }
 
+/// Interval (seconds) for lightweight MagicaCloth `TeamUpdateMode::Normal` reconciliation (`#567`).
+const CLOTH_UPDATE_MODE_RECONCILE_INTERVAL_SECS: f32 = 1.0;
+
 /// Per-peer runtime state for Phases A/B/C and ragdoll floor tracking, kept alongside
 /// [`RemoteAvatarSlot`] inside [`RemoteAvatarRegistry`] so `RemoteAvatarSlot` stays backward-compatible.
 #[derive(Default)]
 struct RemotePeerRuntimeState {
     animator_raw_ptr: usize,
     last_animated_y: Option<f32>,
+    cloth_mode_reconcile_accum_secs: f32,
     vitals: RemoteVitalsState,
     expressions: RemoteExpressionPlayer,
     pending_vocals: PendingVocalQueue,
@@ -622,7 +635,9 @@ impl RemoteAvatarRegistry {
                     .unwrap_or_else(|_| preferred_preset.trim().to_string());
 
             // Re-assert native Operable enablement, clickables, stray root item cleanup (`#341`),
-            // PuppetMaster safety, audio muffling, and non-empty BlendShapes wrappers after hair swap.
+            // MagicaCloth `Normal` updateMode (`#566`/`#567`, catches newly unpacked hair kits
+            // before `Start()`), PuppetMaster safety, audio muffling, and BlendShapes wrappers.
+            let _ = clone::ensure_clone_cloth_normal_update_mode(clone_root_go, local_char);
             let _ = Behaviour::set_enabled(clone_char, true);
             let _ = verify_and_activate_clone_clickables(clone_char, local_char);
             let _ = suppress_stray_root_items(clone_root_go, clone_char, local_char);
@@ -718,6 +733,10 @@ impl RemoteAvatarRegistry {
             match apply_dummy_skin_and_appearance(ptr, &requested, appearance) {
                 Ok(applied) => {
                     let local_char = read_local_character().unwrap_or(core::ptr::null_mut());
+                    let _ = clone::ensure_clone_cloth_normal_update_mode(
+                        slot.root_go_ptr(),
+                        local_char,
+                    );
                     let _ = clone::ensure_cloned_speed_multipliers(ptr, false);
                     enforce_cloned_puppet_master_safety(local_char, ptr);
                     rebuild_cloned_blend_shapes(ptr, local_char);
@@ -1016,6 +1035,17 @@ impl RemoteAvatarRegistry {
             );
             slot.last_pos = effective_pos;
             slot.last_yaw = Some(yaw);
+            if dt_secs.is_finite() && dt_secs > 0.0 {
+                rt.cloth_mode_reconcile_accum_secs += dt_secs;
+                if rt.cloth_mode_reconcile_accum_secs >= CLOTH_UPDATE_MODE_RECONCILE_INTERVAL_SECS {
+                    rt.cloth_mode_reconcile_accum_secs = 0.0;
+                    let local_char = read_local_character().unwrap_or(core::ptr::null_mut());
+                    let _ = clone::ensure_clone_cloth_normal_update_mode(
+                        slot.root_go_ptr(),
+                        local_char,
+                    );
+                }
+            }
             true
         }
     }

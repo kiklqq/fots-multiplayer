@@ -2,11 +2,11 @@
 
 use crate::avatar::{
     apply_character_preset_and_appearance, compute_right_offset_spawn,
-    enumerate_available_character_names, find_held_melee_weapon, find_held_remote_controller,
-    peer_id_for_avatar_ptr, read_local_character_sit_state, read_local_character_splats,
-    read_local_character_vitals, read_world_ready_flags, remove_local_carrier_attachment,
-    resolve_character_carry_anchor, set_remote_carrier_attachment, sync_character_voice_audio_mute,
-    tick_local_carried_physics, tick_local_injector_effects, tick_pending_peer_push,
+    enumerate_available_character_names, find_held_melee_weapon, peer_id_for_avatar_ptr,
+    read_local_character_sit_state, read_local_character_splats, read_local_character_vitals,
+    read_world_ready_flags, remove_local_carrier_attachment, resolve_character_carry_anchor,
+    set_remote_carrier_attachment, sync_character_voice_audio_mute, tick_local_carried_physics,
+    tick_local_injector_effects, tick_pending_peer_push,
 };
 use crate::chat_rp::AutoRpInteraction;
 use crate::controller::MultiplayerController;
@@ -177,13 +177,17 @@ impl MultiplayerController {
             }
             if world_playing_ready && let Some(lc) = local_char_opt {
                 let _ = unsafe { tick_pending_peer_push(lc) };
+                self.holding_remote_controller = false;
                 if local_char_alive {
-                    unsafe { tick_local_injector_effects(lc, clamped_dt) };
-                    self.holding_remote_controller =
-                        unsafe { find_held_remote_controller(lc).is_some() };
-                } else {
-                    self.holding_remote_controller = false;
+                    unsafe {
+                        tick_local_injector_effects(lc, clamped_dt);
+                        crate::avatar::tick_local_shock_effects(lc, clamped_dt);
+                    }
+                    if self.mode != NetMode::Offline {
+                        unsafe { self.tick_worn_device_cleanup(lc, clamped_dt) };
+                    }
                 }
+                unsafe { crate::avatar::tick_buzz_fx(clamped_dt) };
                 if self.mode != NetMode::Offline
                     && local_char_alive
                     && (lc as usize) != self.local_voice_muted_char_ptr
@@ -419,19 +423,6 @@ impl MultiplayerController {
                             self.emit_auto_rp_interaction(AutoRpInteraction::SearchGear {
                                 target: &target_name,
                             });
-                        }
-                    }
-                    LocalGameEvent::RemotePaired { target_char_ptr } => {
-                        if let Some(target_peer_id) = peer_id_for_avatar_ptr(
-                            target_char_ptr as *mut fots_modloader_il2cpp::Il2CppObject,
-                        ) {
-                            self.paired_remote_peer_id = Some(target_peer_id);
-                            let target_name = self.peer_display_name(target_peer_id);
-                            let msg = format!(
-                                "Remote paired to {target_name} (#{target_peer_id}) — open F9 -> Players to control"
-                            );
-                            self.push_log(LogKind::System, None, msg.clone());
-                            crate::plugin::push_chat_line_to_host(Some("System"), &msg);
                         }
                     }
                     LocalGameEvent::InjectPeer {

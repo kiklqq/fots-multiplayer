@@ -1,6 +1,7 @@
 //! Core main-thread multiplayer controller bridging UI commands, `renet2` transport, and Unity scene.
 
 mod commands;
+pub(crate) mod device_table;
 mod items_sync;
 pub(crate) mod leash_table;
 mod net_events;
@@ -12,6 +13,7 @@ mod tests;
 mod tests_carry;
 mod tick;
 
+use self::device_table::ActiveDeviceTable;
 use self::leash_table::LeashTable;
 use self::relay_migration::{ActiveRelaySession, PendingHostMigration};
 use self::shadow_ledger::ShadowLedger;
@@ -205,6 +207,8 @@ pub struct MultiplayerController {
     pub(crate) carry_table: CarryTable,
     pub(crate) carry_auto_drop_sent_for: Option<u32>,
     pub(crate) leash_table: LeashTable,
+    pub(crate) device_table: ActiveDeviceTable,
+    pub(crate) device_reconcile_accum_secs: f32,
     pub(crate) holding_remote_controller: bool,
     pub(crate) paired_remote_peer_id: Option<u32>,
     pub(crate) peers: BTreeMap<u32, RemotePeerState>,
@@ -310,6 +314,8 @@ impl MultiplayerController {
             carry_table: CarryTable::new(),
             carry_auto_drop_sent_for: None,
             leash_table: LeashTable::new(),
+            device_table: ActiveDeviceTable::new(),
+            device_reconcile_accum_secs: 0.0,
             holding_remote_controller: false,
             paired_remote_peer_id: None,
             peers: BTreeMap::new(),
@@ -435,8 +441,8 @@ impl MultiplayerController {
     ) {
         let text = text.into();
         let abi_lvl = match kind {
-            LogKind::Error => fots_modloader_abi::LOG_ERROR,
-            _ => fots_modloader_abi::LOG_INFO,
+            LogKind::Error => fots_modloader_sdk::HOST_LOG_ERROR,
+            _ => fots_modloader_sdk::HOST_LOG_INFO,
         };
         crate::plugin::log_to_host(abi_lvl, &text);
         if kind == LogKind::Chat {
@@ -562,21 +568,21 @@ impl MultiplayerController {
         }
     }
 
-    /// Install toggleable gameplay hooks via `fots-loader`'s central [`fots_modloader_abi::HookApi`].
+    /// Install toggleable gameplay hooks via `fots-loader`'s central [`fots_modloader_sdk::hooks::HookManager`].
     pub fn init_hooks_via_host(
         &mut self,
-        hook_api: fots_modloader_abi::HookApi,
+        hooks: fots_modloader_sdk::hooks::HookManager,
     ) -> Result<(), String> {
         if self.hooks.is_some() {
             return Ok(());
         }
-        match unsafe { GameplayHooks::install_via_host(hook_api) } {
+        match unsafe { GameplayHooks::install_via_host(hooks) } {
             Ok(hooks) => {
                 self.hooks = Some(hooks);
                 self.push_log(
                     LogKind::System,
                     None,
-                    "Co-op gameplay hooks installed (host HookApi)",
+                    "Co-op gameplay hooks installed (host HookManager)",
                 );
                 Ok(())
             }
@@ -623,11 +629,18 @@ impl MultiplayerController {
         self.door_sync_guard.clear();
         self.clear_all_carry_state(false);
         self.leash_table.clear();
+        self.device_table.clear();
+        self.device_reconcile_accum_secs = 0.0;
         if Il2CppApi::get().is_some() {
-            unsafe { crate::avatar::clear_all_visual_leashes() };
+            unsafe {
+                crate::avatar::clear_all_visual_leashes();
+                crate::avatar::clear_all_buzz_fx();
+            }
         }
         clear_all_peer_bound_arms();
         crate::avatar::clear_local_injector_effects();
+        unsafe { crate::avatar::clear_local_shock_effects() };
+        crate::avatar::clear_tracked_worn_devices();
         self.holding_remote_controller = false;
         self.paired_remote_peer_id = None;
         self.tracked_loose_items.clear();
@@ -762,10 +775,17 @@ impl MultiplayerController {
         self.sit_poll_accum_secs = 0.0;
         self.last_sent_sit = None;
         self.leash_table.clear();
+        self.device_table.clear();
+        self.device_reconcile_accum_secs = 0.0;
         if il2cpp_ready {
-            unsafe { crate::avatar::clear_all_visual_leashes() };
+            unsafe {
+                crate::avatar::clear_all_visual_leashes();
+                crate::avatar::clear_all_buzz_fx();
+            }
         }
         crate::avatar::clear_local_injector_effects();
+        unsafe { crate::avatar::clear_local_shock_effects() };
+        crate::avatar::clear_tracked_worn_devices();
         self.holding_remote_controller = false;
         self.presets_enumerated_in_world = false;
         self.local_preset_applied_in_world = false;

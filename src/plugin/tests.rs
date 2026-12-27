@@ -1,3 +1,5 @@
+#![allow(unsafe_code)]
+
 use super::ui::{
     CHAT_ACTION_RGB, PluginUiState, SUBTAB_CHARACTER, SUBTAB_CHAT, SUBTAB_CONNECT, SUBTAB_PLAYERS,
     active_disconnect_button_label, draw_multiplayer_tab_inner, format_chat_entry,
@@ -8,14 +10,32 @@ use crate::game_sync::GameplayHooks;
 use crate::profile::DEFAULT_CHARACTER_PRESETS;
 use crate::protocol::{CharacterAppearance, NetVec3};
 use crate::ui_state::{LogEntry, LogKind, MpUiSnapshot, NetMode, PeerSnapshot};
-use fots_modloader_abi::{HookApi, UiApi, UiChildFn, UiColumnFn};
-use std::ffi::CStr;
+use core::ffi::{CStr, c_char, c_void};
+use fots_modloader_sdk::hooks::HookManager;
+use fots_modloader_sdk::host_log::{attach_global_host_log, detach_global_host_log};
+use fots_modloader_sdk::raw::fots_modloader_abi::{
+    FOTS_ABI_VERSION, HookApi, PLUGIN_FLAG_RUNTIME_INIT, PluginInfo, UiApi, UiChildFn, UiColumnFn,
+};
+use fots_modloader_sdk::ui::Ui;
+use fots_modloader_sdk::win_str::to_cstring;
 use std::sync::atomic::AtomicU64;
 use std::sync::{Mutex, OnceLock};
 
+unsafe extern "C" {
+    fn fots_plugin_info() -> *const PluginInfo;
+}
+
 #[test]
 fn plugin_info_metadata_matches_fots_abi() {
-    let ptr = fots_plugin_info();
+    assert_eq!(MultiplayerPlugin::META.name, "multiplayer");
+    assert_eq!(MultiplayerPlugin::META.version, "0.1.5");
+    assert_eq!(MultiplayerPlugin::META.load_order, 10);
+    assert_eq!(MultiplayerPlugin::META.ui_tab, Some("Multiplayer"));
+    const {
+        assert!(MultiplayerPlugin::META.chat_sink);
+    }
+
+    let ptr = unsafe { fots_plugin_info() };
     assert!(!ptr.is_null());
     let info = unsafe { *ptr };
     assert_eq!(info.abi_version, FOTS_ABI_VERSION);
@@ -110,7 +130,7 @@ fn gameplay_hooks_install_toggle_and_remove_via_host_api() {
         remove: mock_remove,
     };
 
-    let mut hooks = unsafe { GameplayHooks::install_via_host(api) }
+    let mut hooks = unsafe { GameplayHooks::install_via_host(HookManager::from_host(api)) }
         .expect("install_via_host should succeed with mock HookApi");
     assert_eq!(hooks.len(), 54);
     assert!(hooks.is_enabled());
@@ -264,6 +284,14 @@ struct MockUiRecorder {
     sliders: Vec<String>,
     checkboxes: Vec<String>,
     progress_bars: Vec<String>,
+    inject_text_input: Option<Vec<u8>>,
+}
+
+impl MockUiRecorder {
+    fn render(&mut self, draw: impl FnOnce(&mut Ui<'_>)) {
+        let mut ui = unsafe { Ui::from_raw((self as *mut Self).cast::<c_void>(), &MOCK_UI_API) };
+        draw(&mut ui);
+    }
 }
 
 unsafe extern "C" fn ui_rec_heading(ui: *mut c_void, text: *const c_char) {
@@ -350,14 +378,20 @@ unsafe extern "C" fn ui_rec_slider_i32(
 unsafe extern "C" fn ui_rec_text_input(
     ui: *mut c_void,
     label: *const c_char,
-    _buf: *mut u8,
-    _buf_cap: usize,
-    _len_out: *mut usize,
+    buf: *mut u8,
+    buf_cap: usize,
+    len_out: *mut usize,
 ) -> u8 {
     unsafe {
         let rec = &mut *(ui as *mut MockUiRecorder);
         rec.text_inputs
             .push(CStr::from_ptr(label).to_string_lossy().into_owned());
+        if let Some(bytes) = rec.inject_text_input.take() {
+            let n = bytes.len().min(buf_cap);
+            core::ptr::copy_nonoverlapping(bytes.as_ptr(), buf, n);
+            *len_out = n;
+            return 1;
+        }
         0
     }
 }
@@ -449,6 +483,28 @@ unsafe extern "C" fn ui_rec_card_begin(ui: *mut c_void, cb: UiChildFn, user_data
     }
 }
 
+unsafe extern "C" fn ui_rec_horizontal(ui: *mut c_void, cb: UiChildFn, user_data: *mut c_void) {
+    unsafe {
+        cb(ui, &MOCK_UI_API as *const UiApi, user_data);
+    }
+}
+
+unsafe extern "C" fn ui_rec_collapsing(
+    ui: *mut c_void,
+    _title: *const c_char,
+    _default_open: u8,
+    cb: UiChildFn,
+    user_data: *mut c_void,
+) {
+    unsafe {
+        cb(ui, &MOCK_UI_API as *const UiApi, user_data);
+    }
+}
+
+unsafe extern "C" fn ui_rec_zero_f32() -> f32 {
+    0.0
+}
+
 static MOCK_UI_API: UiApi = UiApi {
     heading: ui_rec_heading,
     label: ui_rec_label,
@@ -471,28 +527,6 @@ static MOCK_UI_API: UiApi = UiApi {
     columns: ui_rec_columns,
     card_begin: ui_rec_card_begin,
 };
-
-unsafe extern "C" fn ui_rec_horizontal(ui: *mut c_void, cb: UiChildFn, user_data: *mut c_void) {
-    unsafe {
-        cb(ui, &MOCK_UI_API as *const UiApi, user_data);
-    }
-}
-
-unsafe extern "C" fn ui_rec_collapsing(
-    ui: *mut c_void,
-    _title: *const c_char,
-    _default_open: u8,
-    cb: UiChildFn,
-    user_data: *mut c_void,
-) {
-    unsafe {
-        cb(ui, &MOCK_UI_API as *const UiApi, user_data);
-    }
-}
-
-unsafe extern "C" fn ui_rec_zero_f32() -> f32 {
-    0.0
-}
 
 #[test]
 fn draw_multiplayer_tab_renders_all_four_subtabs_via_ui_api() {
@@ -548,14 +582,7 @@ fn draw_multiplayer_tab_renders_all_four_subtabs_via_ui_api() {
 
     let mut rec0 = MockUiRecorder::default();
     state.active_subtab = SUBTAB_CONNECT;
-    unsafe {
-        draw_multiplayer_tab_inner(
-            (&mut rec0 as *mut MockUiRecorder) as *mut c_void,
-            &MOCK_UI_API,
-            &snap,
-            &mut state,
-        );
-    }
+    rec0.render(|ui| draw_multiplayer_tab_inner(ui, &snap, &mut state));
     assert!(
         rec0.selectable_tabs
             .iter()
@@ -584,14 +611,7 @@ fn draw_multiplayer_tab_renders_all_four_subtabs_via_ui_api() {
     let mut offline_snap = snap.clone();
     offline_snap.mode = NetMode::Offline;
     let mut rec0_off = MockUiRecorder::default();
-    unsafe {
-        draw_multiplayer_tab_inner(
-            (&mut rec0_off as *mut MockUiRecorder) as *mut c_void,
-            &MOCK_UI_API,
-            &offline_snap,
-            &mut state,
-        );
-    }
+    rec0_off.render(|ui| draw_multiplayer_tab_inner(ui, &offline_snap, &mut state));
     assert!(rec0_off.buttons.iter().any(|b| b == "Start Host"));
 
     // Main Menu state (`in_playable_world == false`): Host buttons are hidden & replaced with a
@@ -599,14 +619,7 @@ fn draw_multiplayer_tab_renders_all_four_subtabs_via_ui_api() {
     let mut menu_snap = offline_snap.clone();
     menu_snap.in_playable_world = false;
     let mut rec0_menu = MockUiRecorder::default();
-    unsafe {
-        draw_multiplayer_tab_inner(
-            (&mut rec0_menu as *mut MockUiRecorder) as *mut c_void,
-            &MOCK_UI_API,
-            &menu_snap,
-            &mut state,
-        );
-    }
+    rec0_menu.render(|ui| draw_multiplayer_tab_inner(ui, &menu_snap, &mut state));
     assert!(!rec0_menu.buttons.iter().any(|b| b == "Host Room (Relay)"));
     assert!(!rec0_menu.buttons.iter().any(|b| b == "Start Host"));
     assert!(
@@ -665,14 +678,7 @@ fn draw_multiplayer_tab_renders_all_four_subtabs_via_ui_api() {
         },
     ];
     let mut rec_browser = MockUiRecorder::default();
-    unsafe {
-        draw_multiplayer_tab_inner(
-            (&mut rec_browser as *mut MockUiRecorder) as *mut c_void,
-            &MOCK_UI_API,
-            &browser_snap,
-            &mut state,
-        );
-    }
+    rec_browser.render(|ui| draw_multiplayer_tab_inner(ui, &browser_snap, &mut state));
     assert!(
         rec_browser
             .headings
@@ -703,14 +709,7 @@ fn draw_multiplayer_tab_renders_all_four_subtabs_via_ui_api() {
 
     let mut rec1 = MockUiRecorder::default();
     state.active_subtab = SUBTAB_PLAYERS;
-    unsafe {
-        draw_multiplayer_tab_inner(
-            (&mut rec1 as *mut MockUiRecorder) as *mut c_void,
-            &MOCK_UI_API,
-            &snap,
-            &mut state,
-        );
-    }
+    rec1.render(|ui| draw_multiplayer_tab_inner(ui, &snap, &mut state));
     assert!(
         rec1.selectable_tabs
             .iter()
@@ -725,18 +724,42 @@ fn draw_multiplayer_tab_renders_all_four_subtabs_via_ui_api() {
             .any(|l| l.contains("Avatar bound: Virginia"))
     );
     assert_eq!(rec1.checkboxes.len(), 1);
+    // Remote Control is F9-only (no held item required) and targets other peers only (#575).
+    assert!(
+        rec1.headings
+            .iter()
+            .any(|h| h == "Remote Control (Vibe / Shock)")
+    );
+    assert!(rec1.buttons.iter().any(|b| b == "Pair Guest"));
+
+    // Paired remote peer exposes continuous Vibe slider (no discrete 1x/2x/4x/6x buttons) + Shock (#577).
+    let mut paired_snap = snap.clone();
+    paired_snap.paired_remote_peer_id = Some(2);
+    paired_snap.paired_remote_peer_name = Some("Guest".to_string());
+    let mut rec1_paired = MockUiRecorder::default();
+    rec1_paired.render(|ui| draw_multiplayer_tab_inner(ui, &paired_snap, &mut state));
+    assert!(rec1_paired.sliders.iter().any(|s| s == "Vibe"));
+    assert!(rec1_paired.buttons.iter().any(|b| b == "Off"));
+    assert!(rec1_paired.buttons.iter().any(|b| b == "Pat 1"));
+    assert!(rec1_paired.buttons.iter().any(|b| b == "Zap Low"));
+    assert!(!rec1_paired.buttons.iter().any(|b| b == "1x"));
+    assert!(!rec1_paired.buttons.iter().any(|b| b == "4x"));
+
+    // Self-targeted remote pairing must never expose Vibe/Shock buttons for the local player (#575).
+    let mut self_pair_snap = snap.clone();
+    self_pair_snap.paired_remote_peer_id = Some(self_pair_snap.local_peer_id);
+    self_pair_snap.paired_remote_peer_name = Some("Host".to_string());
+    let mut rec1_self = MockUiRecorder::default();
+    rec1_self.render(|ui| draw_multiplayer_tab_inner(ui, &self_pair_snap, &mut state));
+    assert!(!rec1_self.sliders.iter().any(|s| s == "Vibe"));
+    assert!(!rec1_self.buttons.iter().any(|b| b == "Zap Low"));
+    assert!(!rec1_self.buttons.iter().any(|b| b == "Pat 1"));
+    assert!(!rec1_self.buttons.iter().any(|b| b == "Pair Host"));
 
     // In-world Character subtab locks preset selection to read-only (#407).
     let mut rec2_world = MockUiRecorder::default();
     state.active_subtab = SUBTAB_CHARACTER;
-    unsafe {
-        draw_multiplayer_tab_inner(
-            (&mut rec2_world as *mut MockUiRecorder) as *mut c_void,
-            &MOCK_UI_API,
-            &snap,
-            &mut state,
-        );
-    }
+    rec2_world.render(|ui| draw_multiplayer_tab_inner(ui, &snap, &mut state));
     assert!(
         rec2_world
             .selectable_tabs
@@ -766,14 +789,7 @@ fn draw_multiplayer_tab_renders_all_four_subtabs_via_ui_api() {
     menu_char_snap.in_playable_world = false;
     let mut rec2 = MockUiRecorder::default();
     state.active_subtab = SUBTAB_CHARACTER;
-    unsafe {
-        draw_multiplayer_tab_inner(
-            (&mut rec2 as *mut MockUiRecorder) as *mut c_void,
-            &MOCK_UI_API,
-            &menu_char_snap,
-            &mut state,
-        );
-    }
+    rec2.render(|ui| draw_multiplayer_tab_inner(ui, &menu_char_snap, &mut state));
     assert_eq!(rec2.combo_boxes.len(), 1);
     assert_eq!(rec2.combo_boxes[0].0, "Character Preset:");
     assert!(rec2.combo_boxes[0].1.iter().any(|p| p == "Isabelle"));
@@ -794,14 +810,7 @@ fn draw_multiplayer_tab_renders_all_four_subtabs_via_ui_api() {
 
     let mut rec3 = MockUiRecorder::default();
     state.active_subtab = SUBTAB_CHAT;
-    unsafe {
-        draw_multiplayer_tab_inner(
-            (&mut rec3 as *mut MockUiRecorder) as *mut c_void,
-            &MOCK_UI_API,
-            &snap,
-            &mut state,
-        );
-    }
+    rec3.render(|ui| draw_multiplayer_tab_inner(ui, &snap, &mut state));
     assert!(
         rec3.selectable_tabs
             .iter()
@@ -850,9 +859,7 @@ fn mp_chat_rp_action_parser_handles_me_and_asterisk_variants() {
 }
 
 #[test]
-fn chat_utf8_cyrillic_roundtrip_and_text_buf_boundary_handling() {
-    use super::ui::{TextBuf, utf8_valid_prefix};
-
+fn chat_utf8_cyrillic_roundtrip_and_text_edit_boundary_handling() {
     // Cyrillic normal chat and RP actions must never panic or truncate valid UTF-8.
     assert_eq!(parse_chat_action("Привет мир!"), None);
     assert_eq!(parse_chat_action("пр"), None);
@@ -874,16 +881,17 @@ fn chat_utf8_cyrillic_roundtrip_and_text_buf_boundary_handling() {
     let cstr = to_cstring("Привет\0мир");
     assert_eq!(cstr.to_str().expect("valid UTF-8 CString"), "Привет мир");
 
-    // TextBuf truncates cleanly on UTF-8 char boundaries when input exceeds capacity.
-    // Each Cyrillic char is 2 bytes; N=8 allows max 7 bytes -> 3 chars = 6 bytes ("При").
-    let buf = TextBuf::<8>::from_str("Привет");
-    assert_eq!(buf.as_str(), "При");
-
-    // Even if a raw FFI buffer were cut mid-codepoint (7 bytes of "Привет"), utf8_valid_prefix
-    // returns the valid prefix ("При") instead of dropping the whole message to "".
-    let raw = "Привет".as_bytes();
-    assert_eq!(utf8_valid_prefix(&raw[..7]), "При");
-    assert_eq!(utf8_valid_prefix(raw), "Привет");
+    // Safe Ui::text_edit preserves valid Cyrillic prefix even if a raw host buffer is cut
+    // mid-codepoint (7 bytes of "Привет" -> 3 chars = 6 bytes "При").
+    let mut rec = MockUiRecorder {
+        inject_text_input: Some("Привет".as_bytes()[..7].to_vec()),
+        ..MockUiRecorder::default()
+    };
+    let mut value = String::new();
+    rec.render(|ui| {
+        assert!(ui.text_edit("Message:", &mut value));
+    });
+    assert_eq!(value, "При");
 }
 
 #[test]
@@ -903,75 +911,17 @@ fn log_to_host_tagged_forwards_custom_tag_and_utf8_message() {
                 .push((level, t, m));
         }
     }
-    unsafe extern "C" fn mock_ga() -> usize {
-        0
-    }
-    unsafe extern "C" fn mock_enqueue(
-        _cb: fots_modloader_abi::MainThreadTaskFn,
-        _ud: *mut c_void,
-    ) -> u8 {
-        0
-    }
-    unsafe extern "C" fn mock_reg_cb(_cb: *const PluginCallbacks) -> u32 {
-        0
-    }
-    unsafe extern "C" fn mock_reg_tab(
-        _title: *const c_char,
-        _draw: fots_modloader_abi::UiTabDrawFn,
-        _ud: *mut c_void,
-    ) -> u32 {
-        0
-    }
-    unsafe extern "C" fn mock_set_flag(_name: *const c_char, _val: u8) {}
-    unsafe extern "C" fn mock_get_flag(_name: *const c_char) -> u8 {
-        0
-    }
-    unsafe extern "C" fn mock_prelaunch(
-        _title: *const c_char,
-        _w: u32,
-        _h: u32,
-        _cb: fots_modloader_abi::PrelaunchUiDrawFn,
-        _ud: *mut c_void,
-    ) -> i32 {
-        0
-    }
-    unsafe extern "C" fn mock_reg_chat(_cb: fots_modloader_abi::ChatSendFn, _ud: *mut c_void) {}
-    unsafe extern "C" fn mock_push_chat(_s: *const c_char, _t: *const c_char) {}
-
-    let host = HostApi {
-        abi_version: FOTS_ABI_VERSION,
-        struct_size: core::mem::size_of::<HostApi>() as u32,
-        exe_dir: c".".as_ptr(),
-        mods_dir: c".".as_ptr(),
-        hooks: HookApi {
-            create_raw: mock_create_raw,
-            create_rva: mock_create_rva,
-            enable: mock_enable,
-            disable: mock_disable,
-            remove: mock_remove,
-        },
-        log: mock_log,
-        game_assembly_base: mock_ga,
-        unity_player_base: mock_ga,
-        enqueue_main_thread: mock_enqueue,
-        register_callbacks: mock_reg_cb,
-        register_ui_tab: mock_reg_tab,
-        set_shared_flag: mock_set_flag,
-        get_shared_flag: mock_get_flag,
-        show_prelaunch_ui: mock_prelaunch,
-        register_chat_sink: mock_reg_chat,
-        push_chat_line: mock_push_chat,
-    };
 
     recorded_logs()
         .lock()
         .unwrap_or_else(|e| e.into_inner())
         .clear();
-    let prev = HOST_API.swap((&host as *const HostApi) as *mut HostApi, Ordering::AcqRel);
+    set_host_ctx(None);
+    attach_global_host_log("multiplayer", mock_log);
     log_info_host("mp-avatar", "bound peer #1 (Кириллица)");
     log_warn_host("mp-items", "fallback clone");
     log_error_host("mp-sync", "test error");
-    HOST_API.store(prev, Ordering::Release);
+    detach_global_host_log();
 
     let entries = recorded_logs()
         .lock()
@@ -979,7 +929,7 @@ fn log_to_host_tagged_forwards_custom_tag_and_utf8_message() {
         .clone();
     assert!(
         entries.contains(&(
-            LOG_INFO,
+            HOST_LOG_INFO,
             "mp-avatar".to_string(),
             "bound peer #1 (Кириллица)".to_string(),
         )),
@@ -987,14 +937,18 @@ fn log_to_host_tagged_forwards_custom_tag_and_utf8_message() {
     );
     assert!(
         entries.contains(&(
-            LOG_WARN,
+            HOST_LOG_WARN,
             "mp-items".to_string(),
             "fallback clone".to_string(),
         )),
         "expected mp-items warn entry in {entries:?}"
     );
     assert!(
-        entries.contains(&(LOG_ERROR, "mp-sync".to_string(), "test error".to_string())),
+        entries.contains(&(
+            HOST_LOG_ERROR,
+            "mp-sync".to_string(),
+            "test error".to_string()
+        )),
         "expected mp-sync error entry in {entries:?}"
     );
 }
@@ -1027,14 +981,7 @@ fn connect_header_and_active_room_card_always_expose_disconnect_action() {
 
     let mut state = PluginUiState::default();
     let mut rec_client = MockUiRecorder::default();
-    unsafe {
-        draw_multiplayer_tab_inner(
-            (&mut rec_client as *mut MockUiRecorder) as *mut c_void,
-            &MOCK_UI_API,
-            &snap,
-            &mut state,
-        );
-    }
+    rec_client.render(|ui| draw_multiplayer_tab_inner(ui, &snap, &mut state));
     assert!(
         rec_client.buttons.iter().any(|b| b == "Leave Room"),
         "Connect header must show Leave Room for Relay Client"
@@ -1056,19 +1003,98 @@ fn connect_header_and_active_room_card_always_expose_disconnect_action() {
     snap.active_room_id = Some(42);
     assert_eq!(active_disconnect_button_label(&snap), Some("Stop Hosting"));
     let mut rec_host = MockUiRecorder::default();
-    unsafe {
-        draw_multiplayer_tab_inner(
-            (&mut rec_host as *mut MockUiRecorder) as *mut c_void,
-            &MOCK_UI_API,
-            &snap,
-            &mut state,
-        );
-    }
+    rec_host.render(|ui| draw_multiplayer_tab_inner(ui, &snap, &mut state));
     assert!(rec_host.buttons.iter().any(|b| b == "Stop Hosting"));
     assert!(
         rec_host
             .buttons
             .iter()
             .any(|b| b == "Stop Hosting##room_leave_42")
+    );
+}
+
+#[test]
+fn vibe_slider_debounce_settle_off_threshold_and_target_switch() {
+    use super::ui_players::{
+        VIBE_SLIDER_DEBOUNCE, VIBE_SLIDER_DEFAULT, VibeSliderState, vibe_command_for_slider_value,
+    };
+    use crate::protocol::VibeCommand;
+    use std::time::{Duration, Instant};
+
+    assert_eq!(vibe_command_for_slider_value(0.0), VibeCommand::Pattern(-1));
+    assert_eq!(
+        vibe_command_for_slider_value(0.05),
+        VibeCommand::Pattern(-1)
+    );
+    assert_eq!(
+        vibe_command_for_slider_value(f32::NAN),
+        VibeCommand::Pattern(-1)
+    );
+    assert_eq!(
+        vibe_command_for_slider_value(2.5),
+        VibeCommand::Strength(2.5)
+    );
+    assert_eq!(
+        vibe_command_for_slider_value(99.0),
+        VibeCommand::Strength(6.0)
+    );
+
+    let mut slider = VibeSliderState::default();
+    assert!((slider.draft_power - VIBE_SLIDER_DEFAULT).abs() < 1e-6);
+    slider.sync_target(2);
+
+    let t0 = Instant::now();
+    assert_eq!(slider.take_settled_command(t0), None);
+
+    // Continuous drag resets debounce window so zero commands fire while moving.
+    slider.on_slider_changed(1.5, t0);
+    assert_eq!(
+        slider.take_settled_command(t0 + Duration::from_millis(100)),
+        None
+    );
+    slider.on_slider_changed(3.25, t0 + Duration::from_millis(120));
+    assert_eq!(
+        slider.take_settled_command(t0 + Duration::from_millis(120) + Duration::from_millis(200)),
+        None
+    );
+
+    // Fires exactly once once settled >= VIBE_SLIDER_DEBOUNCE.
+    let settled_at = t0 + Duration::from_millis(120) + VIBE_SLIDER_DEBOUNCE;
+    assert_eq!(
+        slider.take_settled_command(settled_at),
+        Some(VibeCommand::Strength(3.25))
+    );
+    assert_eq!(
+        slider.take_settled_command(settled_at + Duration::from_secs(1)),
+        None
+    );
+
+    // Dragging down to <= 0.05 settles to Off (`Pattern(-1)`).
+    slider.on_slider_changed(0.04, settled_at);
+    assert_eq!(
+        slider.take_settled_command(settled_at + VIBE_SLIDER_DEBOUNCE),
+        Some(VibeCommand::Pattern(-1))
+    );
+
+    // Immediate button press syncs draft_power and cancels any pending slider commit.
+    slider.on_slider_changed(5.0, settled_at);
+    slider.on_immediate_vibe_button(VibeCommand::Pattern(-1));
+    assert!((slider.draft_power - 0.0).abs() < 1e-6);
+    assert_eq!(
+        slider.take_settled_command(settled_at + Duration::from_secs(1)),
+        None
+    );
+
+    // Clicking Pat 1 from 0.0 restores default power cleanly.
+    slider.on_immediate_vibe_button(VibeCommand::Pattern(0));
+    assert!((slider.draft_power - VIBE_SLIDER_DEFAULT).abs() < 1e-6);
+
+    // Switching target peer drops any uncommitted drag from the previous peer.
+    slider.on_slider_changed(2.2, settled_at);
+    slider.sync_target(3);
+    assert!((slider.draft_power - VIBE_SLIDER_DEFAULT).abs() < 1e-6);
+    assert_eq!(
+        slider.take_settled_command(settled_at + Duration::from_secs(1)),
+        None
     );
 }

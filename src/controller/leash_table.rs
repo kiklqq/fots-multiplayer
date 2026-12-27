@@ -202,20 +202,22 @@ impl MultiplayerController {
         if let PeerActionKind::LeashTieAt { pos } = action
             && pos == NetVec3::ZERO
         {
-            let live = if Il2CppApi::get().is_some() {
-                unsafe { read_local_character() }
-                    .and_then(|lc| unsafe { get_component_transform(lc) })
-                    .and_then(|tf| unsafe { get_transform_position(tf) })
-                    .map(NetVec3::from)
+            let tie_pos = if Il2CppApi::get().is_some()
+                && let Some(lc) = unsafe { read_local_character() }
+            {
+                unsafe { crate::avatar::resolve_local_right_hand_world_pos(lc) }.unwrap_or_else(
+                    || {
+                        let foot = unsafe { get_component_transform(lc) }
+                            .and_then(|tf| unsafe { get_transform_position(tf) })
+                            .map(NetVec3::from)
+                            .or(self.prev_local_pos);
+                        crate::avatar::sanitize_peer_hand_tie_pos(None, foot)
+                    },
+                )
             } else {
-                None
+                crate::avatar::sanitize_peer_hand_tie_pos(None, self.prev_local_pos)
             };
-            let base = live
-                .or(self.prev_local_pos)
-                .unwrap_or(NetVec3::new(0.0, 0.0, 0.0));
-            action = PeerActionKind::LeashTieAt {
-                pos: NetVec3::new(base.x, base.y + 1.0, base.z),
-            };
+            action = PeerActionKind::LeashTieAt { pos: tie_pos };
         }
         let target_name = if target_peer_id == self.local_peer_id {
             self.profile.player_name.clone()
@@ -272,7 +274,7 @@ impl MultiplayerController {
             .map(|g| g.gravity)
             .unwrap_or(GRAVITY_PRESET_SHIP);
         unsafe {
-            crate::avatar::sync_visual_leashes(
+            crate::avatar::publish_visual_leashes_for_late_update(
                 &leashes,
                 self.local_peer_id,
                 local_char,

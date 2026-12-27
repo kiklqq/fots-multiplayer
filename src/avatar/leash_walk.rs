@@ -9,7 +9,7 @@
 //!   leave stale pull input stuck.
 
 use crate::avatar::clone_traits::rotate_vec_by_quat;
-use crate::avatar::leash::{LEASH_SNAP_DISTANCE_M, LeashTickResult, compute_standing_leash_step};
+use crate::avatar::leash::{LEASH_SNAP_DISTANCE_M, LeashTickResult};
 use crate::protocol::{NetQuat, NetVec3};
 use fots_modloader_il2cpp::Vector3;
 use fots_modloader_sdk::generated::{offsets, rvas, types};
@@ -293,6 +293,264 @@ pub unsafe fn modify_standing_movement_for_leash(orig_move: Vector3) -> Vector3 
     }
 }
 
+/// Standing taut-leash pull constants (shared by `compute_standing_leash_step`).
+const LEASH_STANDING_PULL_GAIN: f32 = 9.0;
+const LEASH_STANDING_MAX_SPEED_MPS: f32 = 6.5;
+
+/// Visibility transition decided for an existing visual leash `LineRenderer` (`#567`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum VisualLeashVisibilityAction {
+    /// Both endpoints resolved and the line was already visible — just update vertices.
+    UpdateVertices,
+    /// Both endpoints resolved and the line was hidden — restore `positionCount`, write vertices,
+    /// and re-enable the `Renderer`.
+    ShowAndWrite,
+    /// At least one endpoint failed to resolve while the line was visible — hide immediately
+    /// (`positionCount = 0` + `Renderer::set_enabled(false)`) so no orphan line freezes in mid-air.
+    Hide,
+    /// Still unresolved and already hidden — no-op.
+    KeepHidden,
+}
+
+/// Pure state transition deciding whether to show, update, or hide a visual leash `LineRenderer`.
+#[inline]
+pub fn decide_visual_leash_visibility(
+    endpoints_resolved: bool,
+    was_visible: bool,
+) -> VisualLeashVisibilityAction {
+    match (endpoints_resolved, was_visible) {
+        (true, true) => VisualLeashVisibilityAction::UpdateVertices,
+        (true, false) => VisualLeashVisibilityAction::ShowAndWrite,
+        (false, true) => VisualLeashVisibilityAction::Hide,
+        (false, false) => VisualLeashVisibilityAction::KeepHidden,
+    }
+}
+
+/// Compute `LEASH_SEGMENT_POINTS` (14) world-space catenary curve vertices sagging along `gravity`
+/// (`#454`, `#567`):
+/// - Zero sag in 0G (`|gravity| <= 0.05`).
+/// - Under gravity, smoothly blends slack catenary sag with a subtle taut chain/cord droop
+///   (`min_sag = (0.04 + 0.025 * min(dist, 3.0)) * g_scale`, clamped `<= 0.14 * g_scale`) so a
+///   walking/pulling leash never turns into a rigid pole.
+/// - Clamps intermediate vertex Y relative to `min(start.y, end.y)` so close, kneeling, or
+///   ragdolled endpoints never dip underground regardless of ship deck elevation.
+pub fn compute_leash_catenary_points(
+    start: NetVec3,
+    end: NetVec3,
+    max_length_m: f32,
+    gravity: NetVec3,
+) -> [NetVec3; crate::avatar::leash::LEASH_SEGMENT_POINTS] {
+    use crate::avatar::leash::LEASH_SEGMENT_POINTS;
+
+    let dx = end.x - start.x;
+    let dy = end.y - start.y;
+    let dz = end.z - start.z;
+    let dist_sq = dx * dx + dy * dy + dz * dz;
+    let dist = dist_sq.sqrt();
+    let len = max_length_m.max(0.2);
+
+    let g_mag = (gravity.x * gravity.x + gravity.y * gravity.y + gravity.z * gravity.z).sqrt();
+    let (gx, gy, gz, sag, min_allowed_y) = if g_mag > 0.05 && g_mag.is_finite() {
+        let g_scale = (g_mag / 5.04).clamp(0.0, 1.0);
+        let slack_sq = (len * len - dist_sq).max(0.0);
+        let slack_sag = slack_sq.sqrt() * 0.42 * g_scale;
+        let dist_fade = (dist / 0.15).clamp(0.0, 1.0);
+        let min_sag = ((0.04 + 0.025 * dist.min(3.0)) * g_scale * dist_fade).min(0.14 * g_scale);
+        let raw_sag = (slack_sag * slack_sag + min_sag * min_sag).sqrt().min(1.6);
+
+        let ux = gravity.x / g_mag;
+        let uy = gravity.y / g_mag;
+        let uz = gravity.z / g_mag;
+
+        let floor_clamp = if uy < -0.5 {
+            let height_diff = (start.y - end.y).abs();
+            let diff_t = ((height_diff - 0.35) / 0.45).clamp(0.0, 1.0);
+            let dist_t = (dist / 0.85).clamp(0.25, 1.0);
+            let max_drop_below_min_end = (0.68 * (1.0 - diff_t) + 0.08 * diff_t) * dist_t;
+            Some(start.y.min(end.y) - max_drop_below_min_end)
+        } else {
+            None
+        };
+        (ux, uy, uz, raw_sag, floor_clamp)
+    } else {
+        (0.0, 0.0, 0.0, 0.0, None)
+    };
+
+    let mut pts = [NetVec3::ZERO; LEASH_SEGMENT_POINTS];
+    let denom = (LEASH_SEGMENT_POINTS - 1) as f32;
+    for (i, slot) in pts.iter_mut().enumerate() {
+        let t = i as f32 / denom;
+        let arch = 4.0 * t * (1.0 - t) * sag;
+        let mut y = start.y + dy * t + gy * arch;
+        if let Some(floor_y) = min_allowed_y
+            && i > 0
+            && i + 1 < LEASH_SEGMENT_POINTS
+        {
+            y = y.max(floor_y);
+        }
+        *slot = NetVec3::new(
+            start.x + dx * t + gx * arch,
+            y,
+            start.z + dz * t + gz * arch,
+        );
+    }
+    pts
+}
+
+/// Pure standing taut-leash pull & radius clamp calculation (`#454`):
+/// - `dist_3d > 15.0m` -> `LeashTickResult::Snapped`.
+/// - Within `max_length_m` -> `LeashTickResult::Slack`.
+/// - Beyond `max_length_m` -> pulls smoothly toward `anchor_pos` (horizontal in gravity to preserve
+///   floor height, full 3D in 0G) and hard-clamps to `max_length_m + 0.35m`.
+pub fn compute_standing_leash_step(
+    cur_pos: NetVec3,
+    anchor_pos: NetVec3,
+    max_length_m: f32,
+    gravity: NetVec3,
+    dt_secs: f32,
+) -> (LeashTickResult, Option<NetVec3>) {
+    let finite = cur_pos.x.is_finite()
+        && cur_pos.y.is_finite()
+        && cur_pos.z.is_finite()
+        && anchor_pos.x.is_finite()
+        && anchor_pos.y.is_finite()
+        && anchor_pos.z.is_finite()
+        && max_length_m.is_finite()
+        && dt_secs.is_finite();
+    if !finite {
+        return (LeashTickResult::Slack, None);
+    }
+
+    let dx = anchor_pos.x - cur_pos.x;
+    let dy = anchor_pos.y - cur_pos.y;
+    let dz = anchor_pos.z - cur_pos.z;
+    let dist_3d = (dx * dx + dy * dy + dz * dz).sqrt();
+    if dist_3d > LEASH_SNAP_DISTANCE_M {
+        return (LeashTickResult::Snapped, None);
+    }
+
+    let max_len = max_length_m.clamp(0.4, 10.0);
+    let g_mag = (gravity.x * gravity.x + gravity.y * gravity.y + gravity.z * gravity.z).sqrt();
+    let zero_g = !g_mag.is_finite() || g_mag <= 0.05;
+
+    let (px, py, pz, eff_dist) = if zero_g {
+        (dx, dy, dz, dist_3d)
+    } else {
+        let h_dist = (dx * dx + dz * dz).sqrt();
+        (dx, 0.0, dz, h_dist)
+    };
+
+    if eff_dist <= max_len || eff_dist < 1e-4 {
+        return (LeashTickResult::Slack, None);
+    }
+
+    let dt = dt_secs.clamp(0.004, 0.05);
+    let excess = eff_dist - max_len;
+    let mut step = (excess * LEASH_STANDING_PULL_GAIN * dt).min(LEASH_STANDING_MAX_SPEED_MPS * dt);
+    let hard_excess = eff_dist - (max_len + crate::avatar::leash::LEASH_HARD_CLAMP_SLACK_M);
+    if hard_excess > step {
+        step = hard_excess;
+    }
+    let step = step.min(excess);
+    let inv = 1.0 / eff_dist;
+    let next = NetVec3::new(
+        cur_pos.x + px * inv * step,
+        cur_pos.y + py * inv * step,
+        cur_pos.z + pz * inv * step,
+    );
+    (LeashTickResult::Pulled, Some(next))
+}
+
+#[inline]
+fn is_finite_vec3(v: NetVec3) -> bool {
+    v.x.is_finite() && v.y.is_finite() && v.z.is_finite()
+}
+
+/// Sanitize a peer/F9 `"Tie Here"` world position anchored at the holder's right hand (`#567`).
+///
+/// Uses `hand_pos` when finite (clamping Y into `[foot_y + 0.15, foot_y + 2.0]` when `local_foot_pos`
+/// is available so a bad bone sample can never pin underground or in the ceiling), falling back to
+/// `local_foot_pos + (0, 1.0, 0)`.
+pub fn sanitize_peer_hand_tie_pos(
+    hand_pos: Option<NetVec3>,
+    local_foot_pos: Option<NetVec3>,
+) -> NetVec3 {
+    let foot = local_foot_pos.filter(|&v| is_finite_vec3(v));
+    if let Some(hand) = hand_pos.filter(|&v| is_finite_vec3(v)) {
+        if let Some(f) = foot {
+            return NetVec3::new(hand.x, hand.y.clamp(f.y + 0.15, f.y + 2.0), hand.z);
+        }
+        return hand;
+    }
+    match foot {
+        Some(f) => NetVec3::new(f.x, f.y + 1.0, f.z),
+        None => NetVec3::new(0.0, 1.0, 0.0),
+    }
+}
+
+/// Choose the cleanest world `"Tie Leash Here"` anchor point on an `Operable` (`#567`):
+/// 1. Prefer the nearest finite collider point in `candidates` (from `Collider::ClosestPointOnBounds`),
+///    clamped within `max_dist_m` of `hand_pos` and vertical `[foot_y + 0.25, foot_y + 2.2]`.
+/// 2. Otherwise clamp a vector from `hand_pos` toward `fallback_operable_pos` within `max_dist_m`
+///    and blend Y toward realistic hand height so a distant room pivot never drags the tie point
+///    into the floor or ceiling.
+pub fn select_world_tie_anchor(
+    hand_pos: NetVec3,
+    local_foot_y: Option<f32>,
+    candidates: &[NetVec3],
+    fallback_operable_pos: Option<NetVec3>,
+    max_dist_m: f32,
+) -> NetVec3 {
+    let origin = if is_finite_vec3(hand_pos) {
+        hand_pos
+    } else {
+        NetVec3::new(0.0, local_foot_y.unwrap_or(0.0) + 1.0, 0.0)
+    };
+    let max_d = max_dist_m.clamp(0.4, 5.0);
+    let min_y = local_foot_y
+        .filter(|y| y.is_finite())
+        .map(|fy| fy + 0.25)
+        .unwrap_or(origin.y - 0.75);
+    let max_y = local_foot_y
+        .filter(|y| y.is_finite())
+        .map(|fy| fy + 2.2)
+        .unwrap_or(origin.y + 1.2);
+
+    let mut best: Option<(f32, NetVec3)> = None;
+    for &pt in candidates {
+        if !is_finite_vec3(pt) {
+            continue;
+        }
+        let dx = pt.x - origin.x;
+        let dy = pt.y - origin.y;
+        let dz = pt.z - origin.z;
+        let d_sq = dx * dx + dy * dy + dz * dz;
+        if !d_sq.is_finite() {
+            continue;
+        }
+        if best.is_none_or(|(best_d_sq, _)| d_sq < best_d_sq) {
+            best = Some((d_sq, pt));
+        }
+    }
+
+    let chosen = if let Some((d_sq, pt)) = best
+        && d_sq.sqrt() <= max_d * 2.0
+    {
+        pt
+    } else if let Some(op_pos) = fallback_operable_pos.filter(|&v| is_finite_vec3(v)) {
+        NetVec3::new(
+            op_pos.x,
+            op_pos.y.clamp(origin.y - 0.45, origin.y + 0.45),
+            op_pos.z,
+        )
+    } else {
+        return NetVec3::new(origin.x, origin.y.clamp(min_y, max_y), origin.z);
+    };
+
+    let clamped = crate::game_sync::peer_ops_state::clamp_world_tie_pos(origin, chosen, max_d);
+    NetVec3::new(clamped.x, clamped.y.clamp(min_y, max_y), clamped.z)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -435,8 +693,16 @@ mod tests {
         assert_eq!(MP_CMD_TAKE_LEASH, "mp_take_leash");
         assert_eq!(TYPE_UNITY_LINE_RENDERER.typedef_index, 9829);
         assert_eq!(RVA_LINE_RENDERER_SET_POSITION, 0x2AF3350);
+        assert_eq!(RVA_RENDERER_SET_ENABLED, 0x2B04750);
         assert_eq!(RVA_SHADER_FIND, 0x2B053D0);
         assert_eq!(RVA_MATERIAL_CTOR_SHADER, 0x2AF6D90);
+        assert_eq!(OFFSET_RAGDOLL_CONTROLLER_TF_ABDOMEN_UPPER, 0x50);
+        assert_eq!(OFFSET_RAGDOLL_CONTROLLER_TF_HEAD, 0x58);
+        assert_eq!(OFFSET_RAGDOLL_CONTROLLER_TF_HAND_LEFT, 0xA0);
+        assert_eq!(OFFSET_RAGDOLL_CONTROLLER_TF_HAND_RIGHT, 0xB8);
+        assert_eq!(OFFSET_OPERATOR_TRANSFORM0, 0x20);
+        assert_eq!(TYPE_UNITY_COLLIDER_LEASH.typedef_index, 16825);
+        assert_eq!(RVA_COLLIDER_CLOSEST_POINT_ON_BOUNDS, 0x2B93F70);
 
         assert!(is_collar_item_name("chaincollar"));
         assert!(is_collar_item_name("PostureCollar(Clone)"));
@@ -451,15 +717,57 @@ mod tests {
         assert!((pts_0g[LEASH_SEGMENT_POINTS - 1].x - b.x).abs() < 1e-5);
         assert!((pts_0g[LEASH_SEGMENT_POINTS / 2].y - 1.4).abs() < 1e-5);
 
+        // 0G taut must also stay completely straight (zero droop in weightlessness).
+        let pts_0g_taut = compute_leash_catenary_points(
+            NetVec3::new(0.0, 1.4, 0.0),
+            NetVec3::new(2.5, 1.4, 0.0),
+            2.0,
+            NetVec3::ZERO,
+        );
+        assert!((pts_0g_taut[LEASH_SEGMENT_POINTS / 2].y - 1.4).abs() < 1e-5);
+
         let pts_ship = compute_leash_catenary_points(a, b, 2.0, NetVec3::new(0.0, -5.04, 0.0));
         assert!(pts_ship[LEASH_SEGMENT_POINTS / 2].y < 1.0);
+
+        // Taut under ship gravity -> subtle realistic chain droop (never a rigid 0.0 laser stick!).
         let pts_taut = compute_leash_catenary_points(
             NetVec3::new(0.0, 1.4, 0.0),
             NetVec3::new(2.5, 1.4, 0.0),
             2.0,
             NetVec3::new(0.0, -5.04, 0.0),
         );
-        assert!((pts_taut[LEASH_SEGMENT_POINTS / 2].y - 1.4).abs() < 1e-5);
+        let taut_mid_y = pts_taut[LEASH_SEGMENT_POINTS / 2].y;
+        assert!(
+            (1.25..1.36).contains(&taut_mid_y),
+            "taut leash under gravity should have realistic 4-14cm droop, got mid_y={taut_mid_y}"
+        );
+
+        // Ragdolled target near deck (y=0.20) held by standing hand (y=0.95): intermediate curve
+        // must never plunge underground (y >= 0.0).
+        let pts_ragdoll = compute_leash_catenary_points(
+            NetVec3::new(0.0, 0.95, 0.0),
+            NetVec3::new(1.0, 0.20, 0.0),
+            2.0,
+            NetVec3::new(0.0, -5.04, 0.0),
+        );
+        for p in pts_ragdoll {
+            assert!(
+                p.y >= 0.0,
+                "ragdolled leash vertex dipped underground: y={}",
+                p.y
+            );
+        }
+
+        // Very close standing characters: slack leash stays comfortably above deck.
+        let pts_close = compute_leash_catenary_points(
+            NetVec3::new(0.0, 0.95, 0.0),
+            NetVec3::new(0.2, 1.35, 0.0),
+            2.0,
+            NetVec3::new(0.0, -5.04, 0.0),
+        );
+        for p in pts_close {
+            assert!(p.y >= 0.5, "close leash vertex plunged too low: y={}", p.y);
+        }
 
         let grav = NetVec3::new(0.0, -5.04, 0.0);
         let (r_slack, p_slack) = compute_standing_leash_step(
@@ -492,5 +800,57 @@ mod tests {
             0.016,
         );
         assert_eq!(r_snap, LeashTickResult::Snapped);
+    }
+
+    #[test]
+    fn visual_leash_visibility_hides_unresolved_and_world_tie_prefers_nearest_collider() {
+        assert_eq!(
+            decide_visual_leash_visibility(true, true),
+            VisualLeashVisibilityAction::UpdateVertices
+        );
+        assert_eq!(
+            decide_visual_leash_visibility(true, false),
+            VisualLeashVisibilityAction::ShowAndWrite
+        );
+        assert_eq!(
+            decide_visual_leash_visibility(false, true),
+            VisualLeashVisibilityAction::Hide
+        );
+        assert_eq!(
+            decide_visual_leash_visibility(false, false),
+            VisualLeashVisibilityAction::KeepHidden
+        );
+
+        let hand = NetVec3::new(1.0, 1.0, 1.0);
+        let near_rail = NetVec3::new(1.6, 1.1, 1.0);
+        let far_pivot = NetVec3::new(15.0, -3.0, 10.0);
+        let picked = select_world_tie_anchor(
+            hand,
+            Some(0.0),
+            &[NetVec3::new(f32::NAN, 0.0, 0.0), far_pivot, near_rail],
+            Some(far_pivot),
+            2.5,
+        );
+        assert!((picked.x - near_rail.x).abs() < 1e-4);
+        assert!((picked.y - near_rail.y).abs() < 1e-4);
+
+        let fallback = select_world_tie_anchor(hand, Some(0.0), &[], Some(far_pivot), 2.5);
+        let dist = ((fallback.x - hand.x).powi(2)
+            + (fallback.y - hand.y).powi(2)
+            + (fallback.z - hand.z).powi(2))
+        .sqrt();
+        assert!(dist <= 2.5 + 1e-3, "clamped dist={dist}");
+        assert!(fallback.y >= 0.25 && fallback.y <= 2.2);
+
+        let bad_hand = sanitize_peer_hand_tie_pos(
+            Some(NetVec3::new(2.0, -5.0, 3.0)),
+            Some(NetVec3::new(2.0, 0.0, 3.0)),
+        );
+        assert!((bad_hand.y - 0.15).abs() < 1e-5);
+        let good_hand = sanitize_peer_hand_tie_pos(
+            Some(NetVec3::new(2.1, 1.05, 3.2)),
+            Some(NetVec3::new(2.0, 0.0, 3.0)),
+        );
+        assert!((good_hand.x - 2.1).abs() < 1e-5 && (good_hand.y - 1.05).abs() < 1e-5);
     }
 }

@@ -946,12 +946,12 @@ fn equip_submenu_constants_filter_dedup_and_root_label() {
     assert_eq!(format_equip_submenu_root_label(Some("   ")), "Put on");
     assert_eq!(format_equip_submenu_root_label(None), "Put on");
 
-    assert!(is_excluded_device_wearable_name("dru_larus_1(Clone)"));
-    assert!(is_excluded_device_wearable_name(
-        "tape_player_robert_on_sirens"
-    ));
     assert!(is_excluded_device_wearable_name("Sci-Fi Handlight(Clone)"));
     assert!(is_excluded_device_wearable_name("drive_spinning_orbit"));
+    assert!(!is_excluded_device_wearable_name("dru_larus_1(Clone)"));
+    assert!(!is_excluded_device_wearable_name(
+        "tape_player_robert_on_sirens"
+    ));
     assert!(!is_excluded_device_wearable_name("armbinder(Clone)"));
     assert!(!is_excluded_device_wearable_name("chaincollar"));
 }
@@ -1047,4 +1047,133 @@ fn nested_wear_menu_tree_preserves_rope_hierarchy_prunes_collapses_and_paginates
     assert_eq!(all_params.len(), 17);
     assert_eq!(all_params[0], "tie_0");
     assert_eq!(all_params[16], "tie_16");
+}
+
+#[test]
+#[allow(clippy::assertions_on_constants)]
+fn devices_prefabs_rvas_vibe_clamping_and_injector_ramps() {
+    use crate::avatar::devices::*;
+    use crate::protocol::InjectorMode;
+
+    assert_eq!(TYPE_ITEM_EGG.typedef_index, 2268);
+    assert_eq!(TYPE_ITEM_ZAPPER.typedef_index, 2295);
+    assert_eq!(TYPE_PROTO_TRAIT.typedef_index, 2783);
+    assert_eq!(OFFSET_ITEM_CURRENT_LOCATION, 0x418);
+    assert_eq!(ITEM_LOCATION_WORN, 1);
+    assert_eq!(OFFSET_ITEM_EXTENSIONS, 0x438);
+    assert_eq!(OFFSET_ITEM_ATTACHMENT, 0x440);
+    assert_eq!(OFFSET_ATTACHMENT_ACTIVE, 0x10);
+    assert_eq!(OFFSET_ATTACHMENT_FORMS, 0x38);
+    assert_eq!(OFFSET_ITEM_EXTENSION_ITEM, 0x30);
+    assert_eq!(OFFSET_ITEM_EGG_AUDIO_SOURCE_VIBRATE, 0x50);
+    assert_eq!(OFFSET_ITEM_EGG_VIBRATE_SPEED_FACTOR, 0x68);
+    assert_eq!(OFFSET_ITEM_EGG_VIBRATE_STRENGTH_FACTOR, 0x6C);
+    assert_eq!(OFFSET_ITEM_EGG_VIBRATE_TIME, 0x70);
+    assert_eq!(OFFSET_ITEM_EGG_STIM_INFLATED, 0x74);
+    assert_eq!(OFFSET_ITEM_EGG_STIM_DEFLATED, 0x78);
+    assert_eq!(OFFSET_ITEM_EGG_CURRENT_VIBRATION_INDEX, 0x80);
+    assert_eq!(OFFSET_ITEM_EGG_MAX_PLEASURE, 0xBC);
+    assert_eq!(OFFSET_ITEM_EGG_PATTERNS, 0xC8);
+    assert_eq!(OFFSET_ITEM_EGG_VIBRATE_MASTER_FACTOR, 0xD0);
+    assert_eq!(OFFSET_ITEM_ZAPPER_SHORT_EFFECTS, 0x60);
+    assert_eq!(OFFSET_ITEM_ZAPPER_LONG_EFFECTS, 0x68);
+    assert_eq!(OFFSET_ITEM_ZAPPER_AUDIO_SOURCE, 0x70);
+    assert_eq!(OFFSET_ITEM_ZAPPER_PERIOD, 0x78);
+    assert_eq!(OFFSET_ITEM_ZAPPER_IS_ZAPPING, 0xE0);
+    assert_eq!(RVA_ITEM_IS_WORN, 0x7E94C0);
+    assert_eq!(RVA_ITEM_REGISTER, 0x7EF310);
+    assert_eq!(RVA_ITEM_EXTENSION_GET_WEARER, 0x810D20);
+    assert_eq!(RVA_ITEM_ZAPPER_GET_EFFECT, 0x84AD80);
+    assert_eq!(RVA_ITEM_ZAPPER_DAMAGE, 0x84A950);
+
+    let (inf4, def4, str4) = compute_vibe_egg_params(0.5, 0.1, DEFAULT_VIBE_STIM_MULTIPLIER);
+    assert!((inf4 - 2.0).abs() < 1e-5);
+    assert!((def4 - 1.0).abs() < 1e-5);
+    assert!((0.8..=1.35).contains(&str4));
+    let (inf8, _, str8) = compute_vibe_egg_params(1.0, 1.0, 20.0);
+    assert!((inf8 - 8.0).abs() < 1e-5);
+    assert!((str8 - 1.35).abs() < 1e-5);
+
+    // `#581`/`#583`: preserve sustained duration whenever `has_long_effects == true` (even on inactive GOs).
+    assert_eq!(resolve_zapper_effective_duration(1.0, false), 0.0);
+    assert_eq!(resolve_zapper_effective_duration(0.0, true), 0.0);
+    assert!((resolve_zapper_effective_duration(0.1, true) - 0.2).abs() < 1e-5);
+    assert!((resolve_zapper_effective_duration(1.5, true) - 1.5).abs() < 1e-5);
+    assert!((resolve_zapper_effective_duration(9.0, true) - 4.0).abs() < 1e-5);
+
+    // ActiveLocalShockTimer periodic damage stepping & guaranteed stop at expiry.
+    let mut shock = ActiveLocalShockTimer::new(0.85, 0.6, 0.25);
+    assert_eq!(
+        shock.step(0.1),
+        ShockTickOutput {
+            damage_ticks: 0,
+            finished: false
+        }
+    );
+    assert_eq!(
+        shock.step(0.2),
+        ShockTickOutput {
+            damage_ticks: 1,
+            finished: false
+        }
+    );
+    assert_eq!(
+        shock.step(0.2),
+        ShockTickOutput {
+            damage_ticks: 1,
+            finished: false
+        }
+    );
+    let fin = shock.step(0.2);
+    assert!(fin.finished && shock.remaining_secs == 0.0);
+    assert_eq!(RVA_ITEM_GET_CONTENTS, 0x7E5740);
+    assert_eq!(RVA_ITEM_EGG_SET_VIBRATION_PATTERN, 0x8105F0);
+    assert_eq!(RVA_ITEM_EGG_INFLATE, 0x80F8D0);
+    assert_eq!(RVA_ITEM_ZAPPER_ZAP, 0x84BEA0);
+    assert_eq!(RVA_ITEM_ZAPPER_STOP_ZAP, 0x84BCD0);
+    assert_eq!(RVA_TRAIT_MODIFY, 0x8F8780);
+    assert_eq!(RVA_TRAIT_SET_VALUE, 0x8F8E80);
+    assert_eq!(RVA_CHARACTER_MODEL_STIMULATE, 0x77CB70);
+
+    assert!(is_bio_injector_prefab("Sci-Fi Handlight"));
+    assert!(is_bio_injector_prefab("sci-fi handlight(Clone)"));
+    assert!(is_bio_injector_prefab("drive_spinning_orbit"));
+    assert!(!is_bio_injector_prefab("dru_larus_1"));
+
+    assert_eq!(clamp_vibe_pattern_index(-1, 4), -1);
+    assert_eq!(clamp_vibe_pattern_index(-5, 4), -1);
+    assert_eq!(clamp_vibe_pattern_index(0, 0), -1);
+    assert_eq!(clamp_vibe_pattern_index(0, 3), 0);
+    assert_eq!(clamp_vibe_pattern_index(2, 3), 2);
+    assert_eq!(clamp_vibe_pattern_index(9, 3), 2);
+
+    // Continuous slider intensity action (`#577`): <= 0.05 turns OFF, > 0.05 from OFF auto-starts Pat 1 (0).
+    assert_eq!(resolve_vibe_strength_action(0.0, 1), (true, None, 0.0));
+    assert_eq!(resolve_vibe_strength_action(0.05, 0), (true, None, 0.0));
+    assert_eq!(resolve_vibe_strength_action(2.5, -1), (false, Some(0), 2.5));
+    assert_eq!(resolve_vibe_strength_action(3.0, 2), (false, None, 3.0));
+
+    let mut fx = ActiveInjectorEffects::new();
+    assert!(!fx.is_active());
+    fx.trigger(InjectorMode::Sedative);
+    assert!(fx.is_active());
+    let s1 = fx.step(0.2);
+    assert!(s1.stamina_delta < 0.0 && s1.focus_delta < 0.0);
+    assert_eq!(s1.stimulate_amount, 0.0);
+
+    fx.trigger(InjectorMode::Stimulant);
+    assert!(!fx.is_active());
+
+    fx.trigger(InjectorMode::Aphrodisiac);
+    let mut shine_fired = false;
+    for _ in 0..8 {
+        let o = fx.step(0.25);
+        assert!(o.stimulate_amount > 0.0 && o.sweat_delta > 0.0);
+        if o.update_skin_shine {
+            shine_fired = true;
+        }
+    }
+    assert!(shine_fired);
+    fx.clear();
+    assert!(!fx.is_active());
 }

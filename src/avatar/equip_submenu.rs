@@ -16,7 +16,7 @@
 
 use crate::avatar::clone_guards::OFFSET_LIST_SIZE;
 use crate::avatar::clone_traits::allocate_empty_string_array;
-use crate::avatar::devices::{is_bio_injector_prefab, is_remote_controller_prefab};
+use crate::avatar::devices::is_bio_injector_prefab;
 use crate::avatar::hair::clone_unity_object;
 use crate::avatar::peer_actions::{
     LABEL_MP_EQUIP_HELD, OFFSET_OP_TMPL_ALLOW_EQUIVALENTS, OFFSET_OP_TMPL_CHILDREN,
@@ -575,10 +575,10 @@ pub(crate) unsafe fn init_equip_submenu_pool(
     }
 }
 
-/// Returns `true` if `name` identifies a scripted handheld device (Remote Controller or
-/// Bio-Injector) that must NEVER be offered as a wearable `"Put on"` item on a peer (`#491`).
+/// Returns `true` if `name` identifies a scripted handheld Bio-Injector device that must NEVER
+/// be offered as a wearable `"Put on"` item on a peer (`#491`, `#575`).
 pub fn is_excluded_device_wearable_name(name: &str) -> bool {
-    is_remote_controller_prefab(name) || is_bio_injector_prefab(name)
+    is_bio_injector_prefab(name)
 }
 
 unsafe fn is_wearable_item_local(item: *mut Il2CppObject) -> bool {
