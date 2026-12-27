@@ -13,8 +13,8 @@ crate-type = ["cdylib"]
 [dependencies]
 crossbeam-channel = "0.5"
 flate2 = "1"
-fots-modloader-il2cpp = { git = "https://github.com/kiklqq/fots-modloader", rev = "73889b01ab00172e0526b3b63cf809e8d0ed84be" }
-fots-modloader-sdk = { git = "https://github.com/kiklqq/fots-modloader", rev = "73889b01ab00172e0526b3b63cf809e8d0ed84be" }
+fots-modloader-il2cpp = { git = "https://github.com/kiklqq/fots-modloader", rev = "f9290298258e41cc35a5b376c803f26a5419a4c6" }
+fots-modloader-sdk = { git = "https://github.com/kiklqq/fots-modloader", rev = "f9290298258e41cc35a5b376c803f26a5419a4c6" }
 postcard = { version = "1", features = ["alloc"] }
 renet2 = "1"
 renet2_netcode = "1"
