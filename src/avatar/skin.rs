@@ -637,6 +637,14 @@ pub(crate) unsafe fn apply_dummy_skin_and_appearance(
 
                             let (hair_removed, hair_kits_unpacked) =
                                 swap_hair_and_face_items(target_char, cloned_tmpl);
+                            let local_char =
+                                read_local_character().unwrap_or(core::ptr::null_mut());
+                            let _ =
+                                crate::avatar::cloth_physics::stabilize_hair_cloth_under_character(
+                                    target_char,
+                                    local_char,
+                                    true,
+                                );
 
                             applied_label = resolved.matched_name;
                             log_info_host(

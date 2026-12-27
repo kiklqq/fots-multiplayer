@@ -525,11 +525,19 @@ impl MultiplayerController {
             }
             MpCommand::ResetAvatarPhysics => {
                 if Il2CppApi::get().is_some() {
-                    let count = unsafe { self.scene_bridge.avatars().reset_all_clone_physics() };
+                    let local_count = unsafe {
+                        read_local_character()
+                            .map(|lc| crate::avatar::reset_local_cloth_physics(lc))
+                            .unwrap_or(0)
+                    };
+                    let remote_count =
+                        unsafe { self.scene_bridge.avatars().reset_all_clone_physics() };
                     self.push_log(
                         LogKind::System,
                         None,
-                        format!("Reset cloth/hair physics on {count} remote component(s)"),
+                        format!(
+                            "Reset cloth/hair physics on {local_count} local + {remote_count} remote component(s)"
+                        ),
                     );
                 } else {
                     self.push_log(LogKind::System, None, "Reset avatar physics requested");

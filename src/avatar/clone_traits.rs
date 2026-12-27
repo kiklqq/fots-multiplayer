@@ -4,6 +4,13 @@
 use crate::avatar::clone_guards::{
     clear_item_persistence_flags, neutralize_nested_contents_recursive,
 };
+pub(crate) use crate::avatar::cloth_physics::ensure_clone_cloth_normal_update_mode;
+pub use crate::avatar::cloth_physics::{
+    OFFSET_PHYSICS_TEAM_TEAM_ID, OFFSET_PHYSICS_TEAM_UPDATE_MODE, RVA_BASE_CLOTH_RESET_CLOTH,
+    RVA_BEHAVIOUR_GET_IS_ACTIVE_AND_ENABLED, RVA_MAGICA_CLOTH2_IS_VALID,
+    RVA_MAGICA_CLOTH2_RESET_CLOTH, TEAM_UPDATE_MODE_NORMAL, TYPE_MAGICA_BASE_CLOTH,
+    TYPE_MAGICA_CLOTH2, reset_clone_cloth_physics,
+};
 use crate::avatar::is_protected_avatar_ptr;
 use crate::game_sync::{
     METHOD_ITEM_DO_DESTROY, METHOD_ITEM_REMOVE_ITEM, METHOD_OBJECT_DESTROY, TYPE_SYSTEM_STRING,
@@ -11,77 +18,19 @@ use crate::game_sync::{
 use crate::protocol::{NetQuat, NetVec3};
 use crate::suppress::{SuppressCategory, SuppressGuard};
 use fots_modloader_il2cpp::{Il2CppApi, Il2CppObject};
-use fots_modloader_sdk::generated::{TypeMeta, offsets, types};
-use fots_modloader_sdk::il2cpp::{
-    CachedRvaMethod, Il2CppList, read_field, resolve_class, write_value_field,
-};
+use fots_modloader_sdk::generated::{TypeMeta, offsets};
+use fots_modloader_sdk::il2cpp::{Il2CppList, read_field, resolve_class, write_value_field};
 use fots_modloader_sdk::il2cpp_args;
 use fots_modloader_sdk::unity::{
     Behaviour, Component, GameObject, Transform, is_unity_object_alive, read_local_character,
 };
 use std::collections::HashSet;
 
-/// Verified `MagicaCloth.BaseCloth` (`MagicaCloth.dll`, `TypeDefIndex: 11957`, base of both
-/// `MagicaBoneCloth` hair/skirts and `MagicaBoneSpring` breasts, `#510`/`#512`).
-pub const TYPE_MAGICA_BASE_CLOTH: TypeMeta = TypeMeta {
-    assembly: "MagicaCloth.dll",
-    namespace: "MagicaCloth",
-    name: "BaseCloth",
-    typedef_index: 11957,
-};
-/// Verified `MagicaCloth2.MagicaCloth` (`MagicaClothV2.dll`, `TypeDefIndex: 14261`, `#512`).
-pub const TYPE_MAGICA_CLOTH2: TypeMeta = TypeMeta {
-    assembly: "MagicaClothV2.dll",
-    namespace: "MagicaCloth2",
-    name: "MagicaCloth",
-    typedef_index: 14261,
-};
-/// Verified `MagicaCloth.PhysicsTeam` offsets (`dump.cs` TypeDefIndex 12133).
-pub const OFFSET_PHYSICS_TEAM_UPDATE_MODE: usize = 0x44;
-pub const OFFSET_PHYSICS_TEAM_TEAM_ID: usize = 0x50;
-pub const TEAM_UPDATE_MODE_NORMAL: i32 = 0;
-
-/// Verified non-ICF RVAs for `Behaviour::get_isActiveAndEnabled`, V1 `BaseCloth::ResetCloth`, and
-/// V2 `MagicaCloth2.MagicaCloth::{IsValid, ResetCloth}` (`#510`/`#512`).
-pub const RVA_BEHAVIOUR_GET_IS_ACTIVE_AND_ENABLED: usize = 0x2B1E2F0;
-pub const RVA_BASE_CLOTH_RESET_CLOTH: usize = 0x19E28A0;
-pub const RVA_MAGICA_CLOTH2_IS_VALID: usize = 0x1A1BDA0;
-pub const RVA_MAGICA_CLOTH2_RESET_CLOTH: usize = 0x1A1C1F0;
-
 /// Standing clone root-transform deadzone thresholds (`#509`/`#511`/`#512`) so idle remote clones
 /// never feed sub-mm quantized micro-steps into MagicaCloth hair & breast springs.
 pub const STANDING_TRANSFORM_POS_DEADZONE_M: f32 = 0.004;
 pub const STANDING_TRANSFORM_ROT_DOT_MIN: f32 = 0.999_996_5;
 pub const STANDING_TRANSFORM_VEL_MAX_MPS: f32 = 0.02;
-
-static METHOD_BEHAVIOUR_IS_ACTIVE_AND_ENABLED: CachedRvaMethod = CachedRvaMethod::new(
-    types::unity_engine::BEHAVIOUR,
-    b"get_isActiveAndEnabled\0",
-    0,
-    RVA_BEHAVIOUR_GET_IS_ACTIVE_AND_ENABLED,
-    "UnityEngine.Behaviour::get_isActiveAndEnabled",
-);
-static METHOD_BASE_CLOTH_RESET_CLOTH: CachedRvaMethod = CachedRvaMethod::new(
-    TYPE_MAGICA_BASE_CLOTH,
-    b"ResetCloth\0",
-    0,
-    RVA_BASE_CLOTH_RESET_CLOTH,
-    "MagicaCloth.BaseCloth::ResetCloth",
-);
-static METHOD_MAGICA_CLOTH2_IS_VALID: CachedRvaMethod = CachedRvaMethod::new(
-    TYPE_MAGICA_CLOTH2,
-    b"IsValid\0",
-    0,
-    RVA_MAGICA_CLOTH2_IS_VALID,
-    "MagicaCloth2.MagicaCloth::IsValid",
-);
-static METHOD_MAGICA_CLOTH2_RESET_CLOTH: CachedRvaMethod = CachedRvaMethod::new(
-    TYPE_MAGICA_CLOTH2,
-    b"ResetCloth\0",
-    0,
-    RVA_MAGICA_CLOTH2_RESET_CLOTH,
-    "MagicaCloth2.MagicaCloth::ResetCloth",
-);
 
 /// Verified `MagicaCloth.MagicaMeshCloth` metadata (`dump.cs` Image 12 `MagicaCloth.dll`,
 /// `TypeDefIndex: 11996`, `#417`/`#419`): disabled on remote clones so clothing renders cleanly
@@ -645,152 +594,6 @@ pub(crate) unsafe fn apply_clone_root_transform(
         let _guard = SuppressGuard::enter(SuppressCategory::Transforms);
         let _ = Transform::set_position(tf, target_pos.into());
         let _ = Transform::set_rotation(tf, target_rot.normalized().into());
-    }
-}
-
-/// Align every active MagicaCloth V1 (`BaseCloth`: hair `MagicaBoneCloth` + breasts
-/// `MagicaBoneSpring`) under `clone_root_go` to `TeamUpdateMode::Normal (0)` (matching `clone_anim`
-/// update rate) and reset both V1 (`BaseCloth::ResetCloth` `0x19E28A0`) and V2
-/// (`MagicaCloth2.MagicaCloth::ResetCloth` `0x1A1C1F0`) cloth simulations (`#510`/`#511`/`#512`).
-///
-/// Strictly skips any component aliased with `local_char` and skips V1 teams with `teamId < 0`
-/// (preserving Magica TLSF memory safety).
-///
-/// # Safety
-/// Must be called on the Unity main thread.
-pub unsafe fn reset_clone_cloth_physics(
-    clone_root_go: *mut Il2CppObject,
-    local_char: *mut Il2CppObject,
-) -> usize {
-    unsafe {
-        if !is_unity_object_alive(clone_root_go) {
-            return 0;
-        }
-        let mut local_v1: HashSet<usize> = HashSet::new();
-        let mut local_v2: HashSet<usize> = HashSet::new();
-        if is_unity_object_alive(local_char)
-            && let Some(local_go) = Component::game_object(local_char)
-        {
-            if local_go == clone_root_go {
-                return 0;
-            }
-            for c in GameObject::get_components_in_children(local_go, TYPE_MAGICA_BASE_CLOTH, true)
-            {
-                if !c.is_null() {
-                    local_v1.insert(c as usize);
-                }
-            }
-            for c in GameObject::get_components_in_children(local_go, TYPE_MAGICA_CLOTH2, true) {
-                if !c.is_null() {
-                    local_v2.insert(c as usize);
-                }
-            }
-        }
-
-        let mut reset = 0usize;
-        for c in GameObject::get_components_in_children(clone_root_go, TYPE_MAGICA_BASE_CLOTH, true)
-        {
-            if !is_unity_object_alive(c) || local_v1.contains(&(c as usize)) {
-                continue;
-            }
-            // ALWAYS write `TeamUpdateMode::Normal (0)` even when `!active` or `team_id < 0` so
-            // `BaseClothInit` initializes directly in `Normal` on `Start()`, and post-init
-            // `BaseCloth::UpdateBlend` (`0x19E2AC0`) automatically syncs native Burst `TeamData`
-            // and clears `boneUnityPhysicsList` (`#566`/`#567`).
-            if read_field::<i32>(c, OFFSET_PHYSICS_TEAM_UPDATE_MODE) != TEAM_UPDATE_MODE_NORMAL {
-                write_value_field::<i32>(
-                    c,
-                    OFFSET_PHYSICS_TEAM_UPDATE_MODE,
-                    TEAM_UPDATE_MODE_NORMAL,
-                );
-            }
-            let active = METHOD_BEHAVIOUR_IS_ACTIVE_AND_ENABLED
-                .call0_unbox::<u8>(c)
-                .is_ok_and(|v| v != 0);
-            if !active {
-                continue;
-            }
-            let team_id: i32 = read_field(c, OFFSET_PHYSICS_TEAM_TEAM_ID);
-            if team_id < 0 {
-                continue;
-            }
-            if METHOD_BASE_CLOTH_RESET_CLOTH.call0(c).is_ok() {
-                reset += 1;
-            }
-        }
-
-        for c in GameObject::get_components_in_children(clone_root_go, TYPE_MAGICA_CLOTH2, true) {
-            if !is_unity_object_alive(c) || local_v2.contains(&(c as usize)) {
-                continue;
-            }
-            let active = METHOD_BEHAVIOUR_IS_ACTIVE_AND_ENABLED
-                .call0_unbox::<u8>(c)
-                .is_ok_and(|v| v != 0);
-            if !active {
-                continue;
-            }
-            let valid = METHOD_MAGICA_CLOTH2_IS_VALID
-                .call0_unbox::<u8>(c)
-                .is_ok_and(|v| v != 0);
-            if !valid {
-                continue;
-            }
-            if METHOD_MAGICA_CLOTH2_RESET_CLOTH.call0(c).is_ok() {
-                reset += 1;
-            }
-        }
-
-        reset
-    }
-}
-
-/// Lightweight pass ensuring every non-aliased MagicaCloth V1 `BaseCloth` component under
-/// `clone_root_go` uses `TeamUpdateMode::Normal (0)` instead of `UnityPhysics (1)` (`#566`/`#567`).
-///
-/// Performs **zero** `ResetCloth()` calls so hair/breast springs never snap or pop when newly
-/// unpacked hair kits or dynamically equipped clothing components settle.
-///
-/// # Safety
-/// Must be called on the Unity main thread.
-pub(crate) unsafe fn ensure_clone_cloth_normal_update_mode(
-    clone_root_go: *mut Il2CppObject,
-    local_char: *mut Il2CppObject,
-) -> usize {
-    unsafe {
-        if !is_unity_object_alive(clone_root_go) {
-            return 0;
-        }
-        let mut local_v1: HashSet<usize> = HashSet::new();
-        if is_unity_object_alive(local_char)
-            && let Some(local_go) = Component::game_object(local_char)
-        {
-            if local_go == clone_root_go {
-                return 0;
-            }
-            for c in GameObject::get_components_in_children(local_go, TYPE_MAGICA_BASE_CLOTH, true)
-            {
-                if !c.is_null() {
-                    local_v1.insert(c as usize);
-                }
-            }
-        }
-
-        let mut updated = 0usize;
-        for c in GameObject::get_components_in_children(clone_root_go, TYPE_MAGICA_BASE_CLOTH, true)
-        {
-            if !is_unity_object_alive(c) || local_v1.contains(&(c as usize)) {
-                continue;
-            }
-            if read_field::<i32>(c, OFFSET_PHYSICS_TEAM_UPDATE_MODE) != TEAM_UPDATE_MODE_NORMAL {
-                write_value_field::<i32>(
-                    c,
-                    OFFSET_PHYSICS_TEAM_UPDATE_MODE,
-                    TEAM_UPDATE_MODE_NORMAL,
-                );
-                updated += 1;
-            }
-        }
-        updated
     }
 }
 

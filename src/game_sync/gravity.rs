@@ -7,6 +7,10 @@
 //! - Invokes ONLY verified non-ICF `Proto.GravityManager::RequestSetGravity(Vector3)` (`0x852290`)
 //!   on the Unity main thread via `il2cpp_runtime_invoke`.
 
+use crate::avatar::cloth_physics::{
+    ensure_local_hair_cloth_stabilized_once, is_gravity_regime_transition,
+    stabilize_all_hair_cloth_on_gravity_change,
+};
 use crate::avatar::is_unity_object_alive;
 use crate::protocol::NetVec3;
 use core::ffi::c_void;
@@ -14,7 +18,10 @@ use fots_modloader_il2cpp::{Il2CppApi, Il2CppObject, Vector3};
 use fots_modloader_sdk::generated::TypeMeta;
 use fots_modloader_sdk::il2cpp::invoke::CachedRvaMethod;
 use fots_modloader_sdk::il2cpp::{read_field, write_value_field};
-use fots_modloader_sdk::unity::GameManager;
+use fots_modloader_sdk::unity::{GameManager, read_local_character};
+use std::sync::Mutex;
+
+static LAST_OBSERVED_GRAVITY_VEC: Mutex<Option<NetVec3>> = Mutex::new(None);
 
 /// Verified `Proto.GameManager.gravityManager` field offset (`dump.cs`, `#400`).
 pub const OFFSET_GAME_MANAGER_GRAVITY_MANAGER: usize = 0x3F0;
@@ -226,10 +233,17 @@ unsafe fn get_gravity_manager_ptr() -> Option<*mut Il2CppObject> {
 
 /// Read live `(gravity, targetGravity, gravityChangeSpeed)` from `GameManager.gravityManager (+0x3F0)`.
 ///
+/// Also ensures `local_char`'s hair `MagicaBoneCloth` components are stabilized once upon entering
+/// the playable world and triggers a soft hair `ResetCloth(TeleportMode.Reset, -1.0)` if gravity
+/// transitions between `0G` and `non-0G` (`#626`/`#627`).
+///
 /// # Safety
 /// Must be called on the Unity main thread after `il2cpp_init`.
 pub unsafe fn read_gravity_state() -> Option<GravityState> {
     unsafe {
+        if let Some(local_char) = read_local_character() {
+            ensure_local_hair_cloth_stabilized_once(local_char);
+        }
         let grav_mgr = get_gravity_manager_ptr()?;
         let g_raw: Vector3 = read_field(grav_mgr, OFFSET_GRAVITY_MANAGER_GRAVITY);
         let t_raw: Vector3 = read_field(grav_mgr, OFFSET_GRAVITY_MANAGER_TARGET_GRAVITY);
@@ -239,12 +253,27 @@ pub unsafe fn read_gravity_state() -> Option<GravityState> {
             target_gravity: NetVec3::from(t_raw),
             change_speed,
         };
-        state.is_finite().then_some(state)
+        if !state.is_finite() {
+            return None;
+        }
+        let prev = {
+            let mut guard = LAST_OBSERVED_GRAVITY_VEC
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
+            guard.replace(state.gravity)
+        };
+        if is_gravity_regime_transition(prev, state.gravity) {
+            let _ = stabilize_all_hair_cloth_on_gravity_change();
+        }
+        Some(state)
     }
 }
 
 /// Apply authoritative gravity via non-ICF `Proto.GravityManager::RequestSetGravity(Vector3)`
 /// (`0x852290`), updating `gravity`, `targetGravity`, `Physics.gravity`, and all physics subsystems.
+///
+/// Stabilizes and soft-resets hair `MagicaBoneCloth`s on `local_char` + remote clones whenever
+/// gravity transitions between `0G` and `non-0G` (`#626`/`#627`).
 ///
 /// # Safety
 /// Must be called on the Unity main thread after `il2cpp_init`.
@@ -256,6 +285,11 @@ pub unsafe fn apply_gravity_request(gravity: NetVec3, change_speed: Option<f32>)
         let Some(grav_mgr) = get_gravity_manager_ptr() else {
             return false;
         };
+        let prev_gravity = {
+            let g_raw: Vector3 = read_field(grav_mgr, OFFSET_GRAVITY_MANAGER_GRAVITY);
+            let g = NetVec3::from(g_raw);
+            (g.x.is_finite() && g.y.is_finite() && g.z.is_finite()).then_some(g)
+        };
         if let Some(spd) = change_speed
             && spd.is_finite()
             && spd >= 0.0
@@ -264,8 +298,20 @@ pub unsafe fn apply_gravity_request(gravity: NetVec3, change_speed: Option<f32>)
         }
         let mut vec: Vector3 = gravity.into();
         let mut params: [*mut c_void; 1] = [(&mut vec as *mut Vector3).cast::<c_void>()];
-        METHOD_GRAVITY_MANAGER_REQUEST_SET_GRAVITY
+        let ok = METHOD_GRAVITY_MANAGER_REQUEST_SET_GRAVITY
             .invoke_instance(grav_mgr, &mut params)
-            .is_ok()
+            .is_ok();
+        if ok {
+            let tracked_prev = {
+                let mut guard = LAST_OBSERVED_GRAVITY_VEC
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner());
+                guard.replace(gravity).or(prev_gravity)
+            };
+            if is_gravity_regime_transition(tracked_prev, gravity) {
+                let _ = stabilize_all_hair_cloth_on_gravity_change();
+            }
+        }
+        ok
     }
 }

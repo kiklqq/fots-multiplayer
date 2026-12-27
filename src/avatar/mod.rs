@@ -18,6 +18,7 @@ pub mod carry_math;
 pub mod clone;
 pub mod clone_guards;
 pub mod clone_traits;
+pub mod cloth_physics;
 pub mod crop_hit;
 pub mod devices;
 pub mod equip_submenu;
@@ -42,12 +43,7 @@ mod tests;
 mod tests_anim;
 pub mod vitals;
 
-pub use action_anim::{
-    ActionAnimPhase, ActionAnimStepOutput, ActionLayerSlot, ActionLayerTrack, MAX_ACTION_HOLD_SECS,
-    PendingActionCmd, RVA_ANIMATOR_GET_LAYER_INDEX, RVA_ANIMATOR_PLAY_STATE_LAYER,
-    RVA_ANIMATOR_SET_BOOL_STRING, RVA_ANIMATOR_SET_INTEGER_STRING, RemoteActionAnimPlayer,
-    format_action_state_path,
-};
+pub use action_anim::*;
 pub use buzz_fx::{
     clear_all_buzz_fx, spawn_buzz_fx_for_character, spawn_zap_fx_for_character, tick_buzz_fx,
 };
@@ -62,24 +58,22 @@ pub use clone::{
     OFFSET_CHARACTER_HAS_MODEL, OFFSET_CHARACTER_HAS_PUPPET, OFFSET_CHARACTER_HAS_RAGDOLL,
     OFFSET_CHARACTER_INITIALIZED, OFFSET_CHARACTER_MODEL_ALLOW_CHANGING_SKIN_MATERIALS,
     OFFSET_CHARACTER_RAGDOLL_ANIMATOR_LAYER_INDEX, OFFSET_GUID_COMPONENT_GUID,
-    OFFSET_GUID_COMPONENT_SERIALIZED_GUID, OFFSET_LIST_SIZE, OFFSET_PHYSICS_TEAM_TEAM_ID,
-    OFFSET_PHYSICS_TEAM_UPDATE_MODE, OFFSET_REFERENCE_CHARACTER_CHAR, OFFSET_TRAIT_FROZEN,
-    OFFSET_TRAIT_PREVIOUS_VALUE, OFFSET_TRAIT_VALUE, RVA_BASE_CLOTH_RESET_CLOTH,
+    OFFSET_GUID_COMPONENT_SERIALIZED_GUID, OFFSET_LIST_SIZE, OFFSET_REFERENCE_CHARACTER_CHAR,
+    OFFSET_TRAIT_FROZEN, OFFSET_TRAIT_PREVIOUS_VALUE, OFFSET_TRAIT_VALUE,
     RVA_BEHAVIOR_DISABLE_BEHAVIOR, RVA_BLEND_SHAPES_REBUILD, RVA_BRAIN_SET_UPDATE_MODE,
     RVA_BRAIN_SHUTDOWN, RVA_CHARACTER_CACHE_ANIMATED_HIP,
     RVA_CHARACTER_RECALCULATE_CACHED_SPEED_MULTIPLIERS, RVA_CHARACTER_SET_DEFAULT_AOC,
-    RVA_GAME_OBJECT_GET_COMPONENTS_INTERNAL, RVA_MAGICA_CLOTH2_IS_VALID,
-    RVA_MAGICA_CLOTH2_RESET_CLOTH, RVA_TRANSFORM_SET_PARENT, STANDING_TRANSFORM_POS_DEADZONE_M,
-    STANDING_TRANSFORM_ROT_DOT_MIN, STANDING_TRANSFORM_VEL_MAX_MPS, SavedBrainSlots,
-    SavedGuidComponent, TEAM_UPDATE_MODE_NORMAL, TYPE_GROVE_BRAIN, TYPE_GUID_COMPONENT,
-    TYPE_MAGICA_BASE_CLOTH, TYPE_MAGICA_CLOTH2, TYPE_MAGICA_MESH_CLOTH, TYPE_REFERENCE_CHARACTER,
-    destroy_cloned_root_go, find_lowest_common_ancestor, is_stray_leash_handle_name,
-    mark_clone_contents_scene_independent, mark_item_scene_independent,
-    mark_item_scene_independent_raw, neutralize_brain_slots, neutralize_guid_component,
-    reset_clone_cloth_physics, reset_cloned_model_traits_to_rested, restore_brain_slots,
+    RVA_GAME_OBJECT_GET_COMPONENTS_INTERNAL, RVA_TRANSFORM_SET_PARENT,
+    STANDING_TRANSFORM_POS_DEADZONE_M, STANDING_TRANSFORM_ROT_DOT_MIN,
+    STANDING_TRANSFORM_VEL_MAX_MPS, SavedBrainSlots, SavedGuidComponent, TYPE_GROVE_BRAIN,
+    TYPE_GUID_COMPONENT, TYPE_MAGICA_MESH_CLOTH, TYPE_REFERENCE_CHARACTER, destroy_cloned_root_go,
+    find_lowest_common_ancestor, is_stray_leash_handle_name, mark_clone_contents_scene_independent,
+    mark_item_scene_independent, mark_item_scene_independent_raw, neutralize_brain_slots,
+    neutralize_guid_component, reset_cloned_model_traits_to_rested, restore_brain_slots,
     restore_guid_component, set_trait_rested_and_frozen, should_skip_standing_transform_write,
     should_strip_cloned_dummy_item, verify_and_activate_clone_clickables,
 };
+pub use cloth_physics::*;
 pub use crop_hit::{
     LABEL_MP_STRIKE_CROP, MP_CMD_STRIKE_CROP, OFFSET_REPOSITORY_SPANK_SOUND,
     PRIORITY_MP_STRIKE_CROP, RVA_ITEM_MELEE_WEAPON_ANIMATE, TYPE_ITEM_MELEE_WEAPON,
@@ -128,15 +122,7 @@ pub use pose::{
     read_character_override_arms_weight, rotate_vec_by_quat, sanitize_ragdoll_clone_pos,
     wrap_angle_pi,
 };
-pub use puppet::{
-    OFFSET_CHARACTER_CAPSULE, OFFSET_MUSCLE_JOINT, OFFSET_MUSCLE_TARGET,
-    OFFSET_PUPPET_MASTER_AWAKE_FAILED, OFFSET_PUPPET_MASTER_BEHAVIORS,
-    OFFSET_PUPPET_MASTER_INITIATED, OFFSET_PUPPET_MASTER_MODE, OFFSET_PUPPET_MASTER_MUSCLES,
-    OFFSET_PUPPET_MASTER_TARGET_ROOT, PUPPET_MASTER_MODE_ACTIVE, PUPPET_MASTER_MODE_KINEMATIC,
-    PuppetMasterSafetyState, RVA_COLLIDER_SET_ENABLED, RVA_PUPPET_MASTER_FIX_MUSCLE_POSITIONS,
-    RVA_PUPPET_MASTER_INITIATE, RVA_PUPPET_MASTER_TELEPORT, is_puppet_master_safe_to_enable,
-    puppet_master_mode_for_control_mode, read_puppet_master_safety_state,
-};
+pub use puppet::*;
 pub use ragdoll_pose::{
     BONE_CHEST, BONE_HEAD, BONE_HIPS, BONE_LEFT_FOOT, BONE_LEFT_HAND, BONE_LEFT_LOWER_ARM,
     BONE_LEFT_LOWER_LEG, BONE_LEFT_UPPER_ARM, BONE_LEFT_UPPER_LEG, BONE_NECK, BONE_RIGHT_FOOT,
@@ -169,13 +155,7 @@ pub use reactions::{
     play_remote_vocal_on_clone, refresh_clone_audio_muffling, set_character_voices_muted,
     should_block_remote_speech_for_voice_mute, sync_character_voice_audio_mute,
 };
-pub use sit_pose::{
-    OFFSET_SIT_TEMPLATE_SITTING_ID, OFFSET_SITTABLE_CONFIG_MIRROR, OFFSET_SITTABLE_CONFIG_SPEED,
-    OFFSET_SITTABLE_CONFIG_TEMPLATE, OFFSET_SITTABLE_SPEED_FACTOR, OFFSET_SITTABLE_VARIATIONS,
-    RVA_ANIMATOR_SET_BOOL_ID, RVA_ANIMATOR_SET_TRIGGER_ID, RVA_SITTABLE_GET_CURRENT_CONFIG,
-    RVA_SITTABLE_GET_CURRENT_TEMPLATE, RemoteSitPoseState, SitLayerStep, TYPE_PROTO_SITTABLE,
-    compute_sit_layer_step, read_local_character_sit_state,
-};
+pub use sit_pose::*;
 pub use skin::{
     is_cloned_template_name, is_compatible_template_sex, pad_skin_materials_len, strip_clone_suffix,
 };
@@ -239,6 +219,16 @@ pub fn peer_id_for_avatar_ptr(character: *mut Il2CppObject) -> Option<u32> {
         .unwrap_or_else(|e| e.into_inner())
         .get(&(character as usize))
         .copied()
+}
+
+pub(crate) fn snapshot_protected_avatar_ptrs() -> Vec<*mut Il2CppObject> {
+    protected_ptrs()
+        .read()
+        .unwrap_or_else(|e| e.into_inner())
+        .iter()
+        .copied()
+        .map(|addr| addr as *mut Il2CppObject)
+        .collect()
 }
 
 pub(crate) fn register_avatar_peer_id(ptr: usize, peer_id: u32) {
@@ -1061,6 +1051,9 @@ impl RemoteAvatarRegistry {
     pub unsafe fn preserve_avatars_for_additive_deck_stream(&self) -> usize {
         unsafe {
             let local_char = read_local_character().unwrap_or(core::ptr::null_mut());
+            if is_unity_object_alive(local_char) {
+                let _ = stabilize_hair_cloth_under_character(local_char, local_char, false);
+            }
             let mut marked = 0usize;
             for slot in self.bound.values() {
                 let ptr = slot.char_ptr();
