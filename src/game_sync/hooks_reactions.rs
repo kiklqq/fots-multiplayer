@@ -22,11 +22,11 @@ use crate::game_sync::{LocalGameEvent, read_local_character};
 use crate::protocol::{CharacterSpeechData, CharacterVocalEvent, ExpressionAction, audio_slot};
 use crate::suppress::{SuppressCategory, is_suppressed};
 use core::ffi::c_void;
-use fots_modloader_il2cpp::{Il2CppObject, Il2CppString as RawIl2CppString, MethodInfo, Vector3};
-use fots_modloader_sdk::generated::{MethodRva, offsets, rvas, types};
-use fots_modloader_sdk::il2cpp::invoke::CachedRvaMethod;
-use fots_modloader_sdk::il2cpp::{Il2CppString, read_field};
-use fots_modloader_sdk::unity::read_unity_object_name;
+use fots_sdk::generated::{MethodRva, offsets, rvas, types};
+use fots_sdk::il2cpp::invoke::CachedRvaMethod;
+use fots_sdk::il2cpp::{Il2CppString, read_field};
+use fots_sdk::unity::read_unity_object_name;
+use il2cpp_sys::{Il2CppObject, Il2CppString as RawIl2CppString, MethodInfo, Vector3};
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Mutex, OnceLock};
@@ -282,9 +282,9 @@ unsafe fn is_local_player_ptr(actor: *mut Il2CppObject) -> bool {
 }
 
 #[inline]
-unsafe fn should_mute_actor_voice(actor: *mut Il2CppObject) -> bool {
+unsafe fn should_block_story_voiceover_subtitle(actor: *mut Il2CppObject) -> bool {
     unsafe {
-        are_character_voices_muted()
+        (are_character_voices_muted() || is_outbound_sync_enabled())
             && !actor.is_null()
             && (is_local_player_ptr(actor) || is_protected_avatar_ptr(actor))
     }
@@ -304,7 +304,10 @@ unsafe extern "C-unwind" fn detour_gm_subtitle(
     method: *const MethodInfo,
 ) -> *mut Il2CppObject {
     unsafe {
-        if should_mute_actor_voice(actor) {
+        // Keep Sandy's spoken dialogue / story voice-over (`GameManager::Subtitle`) suppressed in MP
+        // while keeping `audioSourceConversation` unmuted for non-verbal `DetectableSoundTemplate::Play`
+        // vocalizations (breathing, moaning, orgasming, vomiting, choking, impacts, restraints).
+        if should_block_story_voiceover_subtitle(actor) {
             return core::ptr::null_mut();
         }
         let orig_addr = ORIG_GM_SUBTITLE.load(Ordering::Acquire);
