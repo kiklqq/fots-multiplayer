@@ -1,13 +1,29 @@
-//! Phase C: 3D positional vocalizations, damage cries/impact SFX, speech voice audio, floating
-//! world-space subtitles (`UIManager::DisplaySubtitle`), and gag `AudioMixerGroup` muffling.
+//! Phase C: 3D positional vocalizations, universal `DetectableSoundTemplate::Play` replay,
+//! speech voice audio, floating world-space subtitles (`UIManager::DisplaySubtitle`), and gag
+//! `AudioMixerGroup` muffling.
 //!
 //! Safety invariants:
-//! - Never invokes `DetectableSoundTemplate::Play` (avoids phantom AI guard noise alerts).
+//! - Replays remote `DetectableSoundTemplate::Play` (`0x7A2820`) with `spl = -1000.0` +
+//!   `lastTimePlayed = 0.0` (saved & restored immediately) so clones use 100% vanilla clip/pitch/
+//!   volume/mixer logic without phantom AI guard noise alerts or inhibit collisions.
 //! - Never touches `CameraController`, `DialogueViewer`, or `UIManager::DisplayPersonalSubtitle`.
 //! - Always rejects `AudioSource` pointer aliasing against `local_char`.
 //! - Defensively drops `Util.SpeechType.Thought (2)`.
 
-use crate::protocol::{CharacterSpeechData, CharacterVocalEvent};
+mod sound_templates;
+
+pub use sound_templates::{
+    OFFSET_ACTOR_AUDIO_SOURCE_CONVERSATION, OFFSET_ACTOR_AUDIO_SOURCE_CONVERSATION_SECONDARY,
+    OFFSET_CHARACTER_AUDIO_SOURCE_ARMS, OFFSET_CHARACTER_AUDIO_SOURCE_BODY,
+    OFFSET_CHARACTER_AUDIO_SOURCE_BREATHING, OFFSET_CHARACTER_AUDIO_SOURCE_FOOT_LEFT,
+    OFFSET_CHARACTER_AUDIO_SOURCE_FOOT_RIGHT, OFFSET_CHARACTER_AUDIO_SOURCE_HAND_LEFT,
+    OFFSET_CHARACTER_AUDIO_SOURCE_HAND_RIGHT, OFFSET_CHARACTER_AUDIO_SOURCE_LEGS,
+    OFFSET_SOUND_TEMPLATE_LAST_TIME_PLAYED, OFFSET_SOUND_TEMPLATE_SPL, RVA_CHARACTER_IS_BOUND_ARMS,
+    RVA_SOUND_TEMPLATE_PLAY_5ARG, audio_slot_field_offset, clear_sound_template_cache,
+    play_sound_template_on_source, read_local_arms_bound,
+};
+
+use crate::protocol::{CharacterSpeechData, CharacterVocalEvent, audio_slot};
 use crate::suppress::{SuppressCategory, SuppressGuard};
 use fots_modloader_il2cpp::{Il2CppApi, Il2CppArrayHeader, Il2CppObject};
 use fots_modloader_sdk::generated::{TypeMeta, types};
@@ -18,14 +34,12 @@ use fots_modloader_sdk::il2cpp::{
 use fots_modloader_sdk::unity::{
     Component, Transform, get_game_manager_instance, is_unity_object_alive, read_repository,
 };
+use sound_templates::find_sound_template_by_name;
 use std::collections::VecDeque;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
-/// Verified `Proto.Actor` / `Proto.Character` audio & subtitle offsets (`dump.cs`).
+/// Verified `Proto.Actor` subtitle & `GameManager` UI offsets (`dump.cs`).
 pub const OFFSET_ACTOR_SUBTITLE: usize = 0x1A0;
-pub const OFFSET_ACTOR_AUDIO_SOURCE_CONVERSATION: usize = 0x1A8;
-pub const OFFSET_CHARACTER_AUDIO_SOURCE_BODY: usize = 0x930;
-pub const OFFSET_CHARACTER_AUDIO_SOURCE_BREATHING: usize = 0x938;
 pub const OFFSET_GAME_MANAGER_DEFAULT_UI_MANAGER: usize = 0x400;
 /// Verified `Proto.GameManager.subtitlesActive` (`bool`) offset (`dump.cs`, `#470`/`#471`).
 pub const OFFSET_GAME_MANAGER_SUBTITLES_ACTIVE: usize = 0x470;
@@ -229,7 +243,7 @@ static METHOD_AUDIO_SET_CLIP: CachedRvaMethod = CachedRvaMethod::new(
     RVA_AUDIO_SOURCE_SET_CLIP,
     "UnityEngine.AudioSource::set_clip",
 );
-static METHOD_AUDIO_SET_MUTE: CachedRvaMethod = CachedRvaMethod::new(
+pub(super) static METHOD_AUDIO_SET_MUTE: CachedRvaMethod = CachedRvaMethod::new(
     TYPE_UNITY_AUDIO_SOURCE,
     b"set_mute\0",
     1,
@@ -257,7 +271,7 @@ static METHOD_AUDIO_STOP: CachedRvaMethod = CachedRvaMethod::new(
     RVA_AUDIO_SOURCE_STOP,
     "UnityEngine.AudioSource::Stop",
 );
-static METHOD_AUDIO_SET_SPATIAL_BLEND: CachedRvaMethod = CachedRvaMethod::new(
+pub(super) static METHOD_AUDIO_SET_SPATIAL_BLEND: CachedRvaMethod = CachedRvaMethod::new(
     TYPE_UNITY_AUDIO_SOURCE,
     b"set_spatialBlend\0",
     1,
@@ -447,14 +461,17 @@ pub unsafe fn refresh_clone_audio_muffling(clone_char: *mut Il2CppObject) {
         let _ = METHOD_RECALC_MIXER_GROUPS.call0(clone_char);
 
         let mut spatial_3d: f32 = 1.0;
-        for off in [
-            OFFSET_ACTOR_AUDIO_SOURCE_CONVERSATION,
-            OFFSET_CHARACTER_AUDIO_SOURCE_BODY,
-            OFFSET_CHARACTER_AUDIO_SOURCE_BREATHING,
-        ] {
+        let mut unmuted: u8 = 0;
+        for slot in audio_slot::ALL {
+            let Some(off) = audio_slot_field_offset(slot) else {
+                continue;
+            };
             let src: *mut Il2CppObject = read_field(clone_char, off);
             if is_unity_object_alive(src) {
                 let _ = METHOD_AUDIO_SET_SPATIAL_BLEND.call1(src, &mut spatial_3d);
+                if !are_character_voices_muted() {
+                    let _ = METHOD_AUDIO_SET_MUTE.call1(src, &mut unmuted);
+                }
             }
         }
     }
@@ -564,6 +581,36 @@ pub unsafe fn play_remote_vocal_on_clone(
             return false;
         }
         let _guard = SuppressGuard::enter(SuppressCategory::Speech);
+
+        if let CharacterVocalEvent::TemplateSound {
+            template_name,
+            audio_slot,
+            volume_factor,
+            pitch_factor,
+        } = event
+        {
+            let Some(tmpl) = find_sound_template_by_name(template_name) else {
+                return false;
+            };
+            let target_off = audio_slot_field_offset(*audio_slot)
+                .unwrap_or(OFFSET_ACTOR_AUDIO_SOURCE_CONVERSATION);
+            let clone_src: *mut Il2CppObject = read_field(clone_char, target_off);
+            let local_src: *mut Il2CppObject = if is_unity_object_alive(local_char) {
+                read_field(local_char, target_off)
+            } else {
+                core::ptr::null_mut()
+            };
+            return play_sound_template_on_source(
+                tmpl,
+                core::ptr::null_mut(),
+                clone_src,
+                local_src,
+                *volume_factor,
+                *pitch_factor,
+                true,
+            );
+        }
+
         let Some(repo) = read_repository() else {
             return false;
         };
@@ -631,6 +678,7 @@ pub unsafe fn play_remote_vocal_on_clone(
                     false,
                 )
             }
+            CharacterVocalEvent::TemplateSound { .. } => unreachable!(),
         };
 
         let entries_arr: *mut Il2CppObject = read_field(repo, entries_off);
@@ -946,6 +994,32 @@ pub unsafe fn play_remote_speech_on_clone(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    #[allow(clippy::assertions_on_constants)]
+    fn audio_slot_offsets_and_sound_template_constants_match_dump() {
+        assert_eq!(
+            audio_slot_field_offset(audio_slot::CONVERSATION),
+            Some(0x1A8)
+        );
+        assert_eq!(
+            audio_slot_field_offset(audio_slot::CONVERSATION_SECONDARY),
+            Some(0x1B0)
+        );
+        assert_eq!(audio_slot_field_offset(audio_slot::HAND_LEFT), Some(0x910));
+        assert_eq!(audio_slot_field_offset(audio_slot::HAND_RIGHT), Some(0x918));
+        assert_eq!(audio_slot_field_offset(audio_slot::FOOT_LEFT), Some(0x920));
+        assert_eq!(audio_slot_field_offset(audio_slot::FOOT_RIGHT), Some(0x928));
+        assert_eq!(audio_slot_field_offset(audio_slot::BODY), Some(0x930));
+        assert_eq!(audio_slot_field_offset(audio_slot::BREATHING), Some(0x938));
+        assert_eq!(audio_slot_field_offset(audio_slot::ARMS), Some(0x940));
+        assert_eq!(audio_slot_field_offset(audio_slot::LEGS), Some(0x948));
+        assert_eq!(audio_slot_field_offset(99), None);
+        assert_eq!(OFFSET_SOUND_TEMPLATE_SPL, 0x20);
+        assert_eq!(OFFSET_SOUND_TEMPLATE_LAST_TIME_PLAYED, 0x6C);
+        assert_eq!(RVA_SOUND_TEMPLATE_PLAY_5ARG, 0x7A2820);
+        assert_eq!(RVA_CHARACTER_IS_BOUND_ARMS, 0x7381F0);
+    }
 
     #[test]
     #[allow(clippy::assertions_on_constants)]

@@ -100,7 +100,7 @@ fn phase2_rvas_and_offsets_are_non_icf_and_verified() {
     assert_eq!(p2.len(), 13);
     assert!(p2.iter().all(|(_, rva, _, _)| !rva.icf_shared));
     let all = all_gameplay_hook_targets();
-    assert_eq!(all.len(), 54);
+    assert_eq!(all.len(), 53);
     assert_eq!(
         rvas::proto::action_manager::GET_STANDING_MOVEMENT.rva,
         0x82B300
@@ -197,11 +197,16 @@ fn phase2_rvas_and_offsets_are_non_icf_and_verified() {
 
     // Phase B & C reaction hook RVAs (all verified non-ICF) + RagdollController/Conversation offsets
     let reactions = super::hooks_reactions::reaction_hook_targets();
-    assert_eq!(reactions.len(), 6);
+    assert_eq!(reactions.len(), 5);
     assert!(reactions.iter().all(|(_, rva, _, _)| !rva.icf_shared));
-    assert_eq!(RVA_CHAR_EXEC_BREATHING.rva, 0x72A7A0);
-    assert_eq!(RVA_CHAR_EXEC_BREATHING.arity, 3);
-    assert!(!RVA_CHAR_EXEC_BREATHING.icf_shared);
+    assert_eq!(RVA_SOUND_TEMPLATE_PLAY_CORE.rva, 0x7A28E0);
+    assert_eq!(RVA_SOUND_TEMPLATE_PLAY_CORE.arity, 8);
+    assert!(!RVA_SOUND_TEMPLATE_PLAY_CORE.icf_shared);
+    assert_eq!(
+        super::hooks_reactions::RVA_CHAR_EXEC_BREATHING.rva,
+        0x72A7A0
+    );
+    assert!(!super::hooks_reactions::RVA_CHAR_EXEC_BREATHING.icf_shared);
     assert_eq!(OFFSET_ITEM_ATTACHMENT, 0x440);
     assert_eq!(OFFSET_ATTACHMENT_FORMS, 0x38);
     assert_eq!(OFFSET_ITEM_LOCK_OBJECTS_WHEN_LOCKED, 0x60);
@@ -811,20 +816,20 @@ fn pending_peer_bucket_holds_full_wardrobe_and_survives_load_game_duration() {
 }
 
 #[test]
-fn vocal_cooldown_limiter_enforces_150ms_per_type_rate_limit() {
+fn vocal_cooldown_limiter_enforces_60ms_per_type_rate_limit() {
     use std::time::{Duration, Instant};
 
     let mut limiter = VocalCooldownLimiter::new();
-    let cd = Duration::from_millis(VOCAL_COOLDOWN_MS);
+    let cd = Duration::from_millis(TEMPLATE_SOUND_COOLDOWN_MS);
     let t0 = Instant::now();
 
-    assert!(limiter.allow_at("comment:blunt", t0, cd));
-    assert!(!limiter.allow_at("comment:blunt", t0 + Duration::from_millis(50), cd));
-    assert!(!limiter.allow_at("comment:blunt", t0 + Duration::from_millis(149), cd));
-    assert!(limiter.allow_at("sound:blunt", t0 + Duration::from_millis(50), cd));
-    assert!(limiter.allow_at("comment:blunt", t0 + Duration::from_millis(150), cd));
+    assert!(limiter.allow_at("7:BreathPleasureHigh", t0, cd));
+    assert!(!limiter.allow_at("7:BreathPleasureHigh", t0 + Duration::from_millis(30), cd));
+    assert!(!limiter.allow_at("7:BreathPleasureHigh", t0 + Duration::from_millis(59), cd));
+    assert!(limiter.allow_at("6:SpankSound", t0 + Duration::from_millis(30), cd));
+    assert!(limiter.allow_at("7:BreathPleasureHigh", t0 + Duration::from_millis(60), cd));
     limiter.clear();
-    assert!(limiter.allow_at("comment:blunt", t0 + Duration::from_millis(151), cd));
+    assert!(limiter.allow_at("7:BreathPleasureHigh", t0 + Duration::from_millis(61), cd));
 }
 
 #[test]

@@ -333,7 +333,36 @@ pub struct CharacterSplatsData {
     pub serialized_splats: String,
 }
 
-/// Non-dialogue vocalizations, damage cries, impact SFX, and optional breathing cues (`Ch2`).
+/// Verified `Proto.Actor` / `Proto.Character` `AudioSource` slot identifiers for universal
+/// `DetectableSoundTemplate::Play` replication (`#593`/`#597`).
+pub mod audio_slot {
+    pub const CONVERSATION: u8 = 0;
+    pub const CONVERSATION_SECONDARY: u8 = 1;
+    pub const HAND_LEFT: u8 = 2;
+    pub const HAND_RIGHT: u8 = 3;
+    pub const FOOT_LEFT: u8 = 4;
+    pub const FOOT_RIGHT: u8 = 5;
+    pub const BODY: u8 = 6;
+    pub const BREATHING: u8 = 7;
+    pub const ARMS: u8 = 8;
+    pub const LEGS: u8 = 9;
+
+    pub const ALL: [u8; 10] = [
+        CONVERSATION,
+        CONVERSATION_SECONDARY,
+        HAND_LEFT,
+        HAND_RIGHT,
+        FOOT_LEFT,
+        FOOT_RIGHT,
+        BODY,
+        BREATHING,
+        ARMS,
+        LEGS,
+    ];
+}
+
+/// Non-dialogue vocalizations, damage cries, impact SFX, breathing cues, and universal
+/// `DetectableSoundTemplate::Play` events (`Ch2`).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub enum CharacterVocalEvent {
     DamageComment {
@@ -351,6 +380,13 @@ pub enum CharacterVocalEvent {
     Breathing {
         type_str: String,
         direction_str: String,
+    },
+    /// Universal original-logic sound captured from `Proto.DetectableSoundTemplate::Play` (`0x7A28E0`).
+    TemplateSound {
+        template_name: String,
+        audio_slot: u8,
+        volume_factor: f32,
+        pitch_factor: f32,
     },
 }
 

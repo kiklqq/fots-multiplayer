@@ -1126,6 +1126,20 @@ fn devices_prefabs_rvas_vibe_clamping_and_injector_ramps() {
     );
     let fin = shock.step(0.2);
     assert!(fin.finished && shock.remaining_secs == 0.0);
+
+    // `#598`: ItemEgg shock deltas, health floor (0.15), face expression tier, and verified RVAs.
+    assert_eq!(RVA_CHARACTER_START_BODY_EXPRESSION, 0x75BE90);
+    assert_eq!(RVA_CHARACTER_STOP_BODY_EXPRESSION, 0x75DFD0);
+    assert_eq!(RVA_CHARACTER_PLAY_DAMAGE_SOUND, 0x745890);
+    assert_eq!(RVA_CHARACTER_PLAY_DAMAGE_COMMENT, 0x745430);
+    let low_egg = compute_egg_shock_deltas(0.35, 0.8);
+    assert_eq!(low_egg.face_expression, "pain");
+    assert!((low_egg.comfort_delta + 0.042).abs() < 1e-5);
+    assert!((low_egg.health_min_limit - 0.15).abs() < 1e-5);
+    let high_egg = compute_egg_shock_deltas(0.85, 2.0);
+    assert_eq!(high_egg.face_expression, "scream");
+    assert!((high_egg.stamina_delta + 0.085).abs() < 1e-5);
+    assert!((high_egg.health_delta + 0.0255).abs() < 1e-5);
     assert_eq!(RVA_ITEM_GET_CONTENTS, 0x7E5740);
     assert_eq!(RVA_ITEM_EGG_SET_VIBRATION_PATTERN, 0x8105F0);
     assert_eq!(RVA_ITEM_EGG_INFLATE, 0x80F8D0);

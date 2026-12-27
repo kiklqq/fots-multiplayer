@@ -165,12 +165,13 @@ impl SpeechState {
     }
 
     /// Compute SS13 / Bondage Club stutter severity (`0..=3`) from arousal, cold, and pain.
+    /// Triggers arousal modifiers starting from half the pleasure bar (`pleasure >= 0.50`).
     pub fn stutter_severity(&self) -> u8 {
-        let arousal = if self.cumming || self.orgasm > 0.55 {
+        let arousal = if self.cumming || self.orgasm > 0.35 || self.pleasure >= 0.90 {
             3u8
-        } else if self.orgasm > 0.30 || self.pleasure > 0.75 {
+        } else if self.orgasm > 0.15 || self.pleasure >= 0.70 {
             2u8
-        } else if self.pleasure > 0.55 {
+        } else if self.pleasure >= 0.50 {
             1u8
         } else {
             0u8
@@ -370,9 +371,9 @@ fn apply_stutter_pass(text: &str, state: &SpeechState, rng: &mut DeterministicRn
     let severity = state.stutter_severity();
     let prob = match severity {
         0 => 0.0,
-        1 => 0.25,
-        2 => 0.45,
-        _ => 0.65,
+        1 => 0.35,
+        2 => 0.50,
+        _ => 0.70,
     };
 
     let mut out = String::with_capacity(text.len() + 24);
@@ -383,6 +384,11 @@ fn apply_stutter_pass(text: &str, state: &SpeechState, rng: &mut DeterministicRn
     let chars: Vec<char> = text.chars().collect();
     let mut i = 0usize;
     let mut word_count = 0usize;
+    let mut stuttered_any = false;
+    let mut eligible_remaining = text
+        .split_whitespace()
+        .filter(|w| w.chars().filter(|c| c.is_alphabetic()).count() >= 2 && !w.contains('-'))
+        .count();
     let total_words = text.split_whitespace().count();
     let huff_after_word = if state.stamina < 0.25 && total_words >= 4 {
         Some(total_words / 2)
@@ -409,8 +415,11 @@ fn apply_stutter_pass(text: &str, state: &SpeechState, rng: &mut DeterministicRn
         let first_alpha_idx = word.iter().position(|c| c.is_alphabetic());
 
         if severity > 0 && alpha_count >= 2 && !has_hyphen {
+            eligible_remaining = eligible_remaining.saturating_sub(1);
+            let force_last = !stuttered_any && eligible_remaining == 0;
             if let Some(a_idx) = first_alpha_idx {
-                if rng.next_f32() < prob {
+                if force_last || rng.next_f32() < prob {
+                    stuttered_any = true;
                     for &c in &word[..a_idx] {
                         out.push(c);
                     }
@@ -459,7 +468,7 @@ fn apply_stutter_pass(text: &str, state: &SpeechState, rng: &mut DeterministicRn
     if state.stamina < 0.25 && !inserted_huff && !out.is_empty() {
         out.push_str(" ... *huff*");
     }
-    if (state.cumming || state.orgasm > 0.50) && !out.is_empty() {
+    if (state.cumming || state.orgasm > 0.30 || state.pleasure >= 0.75) && !out.is_empty() {
         let gasp = if rng.next_u64() & 1 == 0 {
             " ...ngh..."
         } else {

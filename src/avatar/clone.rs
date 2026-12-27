@@ -70,6 +70,11 @@ use fots_modloader_sdk::unity::{
 };
 use std::collections::HashSet;
 
+/// Verified `Proto.Actor.visemeSequencer (+0x1C0)` and `VisemeSequencer.targetGameObject (+0x50)`
+/// field offsets (`#605`/`#606`).
+pub const OFFSET_ACTOR_VISEME_SEQUENCER: usize = 0x1C0;
+pub const OFFSET_VISEME_SEQUENCER_TARGET_GO: usize = 0x50;
+
 /// Verified RVAs for AI brain / behavior tree shutdown and safe AOC/hip initialization.
 pub const RVA_BRAIN_SHUTDOWN: usize = 0xBFBE20;
 pub const RVA_BRAIN_SET_UPDATE_MODE: usize = 0xBFBC30;
@@ -761,8 +766,12 @@ pub(crate) unsafe fn configure_cloned_dummy(
             0,
         );
 
-        // Clear aliased attitude/sub attachments & reset attitude to Casual before `SetDefaultAOC()`
-        // so `SetAttitude` never detaches `local_char`'s live `Attachment` (`#464`).
+        // Strip cloned virtual `item == null` attitude/sub attachments from `containedAttachments`
+        // BEFORE zeroing `+0xBF8`/`+0xC00` so a fresh clone never inherits the viewer's Submissive
+        // or kneeling posture (`#464`, `#591`/`#592`).
+        let _ = crate::avatar::attitude::strip_cloned_virtual_attitude_attachments(
+            clone_char, local_char,
+        );
         write_ref_or_raw(
             clone_char,
             OFFSET_CHARACTER_CURRENT_SUB_ATTACHMENT,
@@ -778,6 +787,26 @@ pub(crate) unsafe fn configure_cloned_dummy(
             OFFSET_CHARACTER_ATTITUDE,
             i32::from(character_attitude::CASUAL),
         );
+
+        // Decouple `clone_char.visemeSequencer (+0x1C0)` from `local_char` so cloned lip-sync
+        // sequencers never alias `local_char.gameObject` (`#605`/`#606`).
+        let clone_viseme: *mut Il2CppObject = read_field(clone_char, OFFSET_ACTOR_VISEME_SEQUENCER);
+        let local_viseme: *mut Il2CppObject = if is_unity_object_alive(local_char) {
+            read_field(local_char, OFFSET_ACTOR_VISEME_SEQUENCER)
+        } else {
+            core::ptr::null_mut()
+        };
+        if !clone_viseme.is_null() && clone_viseme == local_viseme {
+            write_ref_or_raw(
+                clone_char,
+                OFFSET_ACTOR_VISEME_SEQUENCER,
+                core::ptr::null_mut(),
+            );
+        } else if is_unity_object_alive(clone_viseme)
+            && let Some(clone_go) = Component::game_object(clone_char)
+        {
+            write_ref_or_raw(clone_viseme, OFFSET_VISEME_SEQUENCER_TARGET_GO, clone_go);
+        }
 
         // CRITICAL T-Pose fix: clear `animatorControllerIsInstantiated` & `aoc` BEFORE invoking
         // `SetDefaultAOC()` so `clone_char` instantiates its OWN independent `AnimatorOverrideController`

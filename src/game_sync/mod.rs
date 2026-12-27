@@ -51,8 +51,9 @@ pub use hooks::{
 };
 pub use hooks_items::clear_security_throttle_cache;
 pub use hooks_reactions::{
-    BODY_EXPRESSION_TYPE_VISEME, RVA_CHAR_EXEC_BREATHING, SPEECH_TYPE_THOUGHT, VOCAL_COOLDOWN_MS,
-    VocalCooldownLimiter, clear_vocal_cooldown_cache,
+    BODY_EXPRESSION_TYPE_VISEME, RVA_SOUND_TEMPLATE_PLAY_CORE, SPEECH_TYPE_THOUGHT,
+    TEMPLATE_SOUND_COOLDOWN_MS, VocalCooldownLimiter, clear_vocal_cooldown_cache,
+    match_local_audio_slot,
 };
 pub use il2cpp_ops::{
     HEAD_LOOK_CAM_FORWARD_MIN_DOT, OFFSET_CHARACTER_EYE_AND_HEAD_ANIMATOR,

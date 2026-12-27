@@ -132,10 +132,10 @@ fn gameplay_hooks_install_toggle_and_remove_via_host_api() {
 
     let mut hooks = unsafe { GameplayHooks::install_via_host(HookManager::from_host(api)) }
         .expect("install_via_host should succeed with mock HookApi");
-    assert_eq!(hooks.len(), 54);
+    assert_eq!(hooks.len(), 53);
     assert!(hooks.is_enabled());
-    assert_eq!(MOCK_CREATED.load(Ordering::Acquire), 54);
-    assert_eq!(MOCK_ENABLED.load(Ordering::Acquire), 54);
+    assert_eq!(MOCK_CREATED.load(Ordering::Acquire), 53);
+    assert_eq!(MOCK_ENABLED.load(Ordering::Acquire), 53);
 
     let recorded = mock_rvas()
         .lock()
@@ -174,12 +174,12 @@ fn gameplay_hooks_install_toggle_and_remove_via_host_api() {
         "GameManager::Subtitle missing"
     );
     assert!(
-        recorded.contains(&0x745430),
-        "Character::PlayDamageComment missing"
+        recorded.contains(&0x7A28E0),
+        "DetectableSoundTemplate::Play missing"
     );
     assert!(
-        recorded.contains(&0x745890),
-        "Character::PlayDamageSound missing"
+        recorded.contains(&0x72A7A0),
+        "Character::ExecBreathing missing"
     );
     assert!(
         recorded.contains(&0x75BE90),
@@ -248,10 +248,6 @@ fn gameplay_hooks_install_toggle_and_remove_via_host_api() {
         "Character::CalculateListOfOperations missing"
     );
     assert!(
-        recorded.contains(&0x72A7A0),
-        "Character::ExecBreathing missing"
-    );
-    assert!(
         !recorded.contains(&0x6D4760),
         "Actor::get_Name must NOT be hooked"
     );
@@ -262,14 +258,14 @@ fn gameplay_hooks_install_toggle_and_remove_via_host_api() {
 
     hooks.set_enabled(false).expect("disable via host");
     assert!(!hooks.is_enabled());
-    assert_eq!(MOCK_DISABLED.load(Ordering::Acquire), 54);
+    assert_eq!(MOCK_DISABLED.load(Ordering::Acquire), 53);
 
     hooks.set_enabled(true).expect("re-enable via host");
     assert!(hooks.is_enabled());
-    assert_eq!(MOCK_ENABLED.load(Ordering::Acquire), 108);
+    assert_eq!(MOCK_ENABLED.load(Ordering::Acquire), 106);
 
     drop(hooks);
-    assert_eq!(MOCK_REMOVED.load(Ordering::Acquire), 54);
+    assert_eq!(MOCK_REMOVED.load(Ordering::Acquire), 53);
 }
 
 #[derive(Default)]
@@ -755,6 +751,50 @@ fn draw_multiplayer_tab_renders_all_four_subtabs_via_ui_api() {
     assert!(!rec1_self.buttons.iter().any(|b| b == "Zap Low"));
     assert!(!rec1_self.buttons.iter().any(|b| b == "Pat 1"));
     assert!(!rec1_self.buttons.iter().any(|b| b == "Pair Host"));
+
+    // Client also sees Pair buttons for Host on both Remote Control & Connected Peers rows (#597).
+    let mut client_snap = snap.clone();
+    client_snap.mode = NetMode::Client;
+    client_snap.local_peer_id = 2;
+    client_snap.local_name = "Guest".to_string();
+    client_snap.peers = vec![PeerSnapshot {
+        peer_id: 1,
+        player_uid: "0123456789abcdef0123456789abcdef".to_string(),
+        name: "Host".to_string(),
+        preset: "Isabelle".to_string(),
+        rtt_ms: 18.0,
+        pos: NetVec3::new(0.0, 0.0, 0.0),
+        scene_handle: 5,
+        proxy_bound: true,
+        bound_avatar_name: Some("Isabelle".to_string()),
+        appearance: CharacterAppearance::default(),
+    }];
+    let mut rec1_client = MockUiRecorder::default();
+    rec1_client.render(|ui| draw_multiplayer_tab_inner(ui, &client_snap, &mut state));
+    assert!(rec1_client.buttons.iter().any(|b| b == "Pair Host"));
+    assert!(rec1_client.buttons.iter().any(|b| b == "Pair##peer_pair_1"));
+
+    // Bound hands hide all Remote Control Pair/Vibe/Shock controls and show muted hint (#597).
+    let mut bound_snap = paired_snap.clone();
+    bound_snap.local_arms_bound = true;
+    let mut rec1_bound = MockUiRecorder::default();
+    rec1_bound.render(|ui| draw_multiplayer_tab_inner(ui, &bound_snap, &mut state));
+    assert!(
+        rec1_bound
+            .labels
+            .iter()
+            .any(|l| l == "Hands are bound — cannot use Remote Control")
+    );
+    assert!(!rec1_bound.sliders.iter().any(|s| s == "Vibe"));
+    assert!(!rec1_bound.buttons.iter().any(|b| b == "Zap Low"));
+    assert!(!rec1_bound.buttons.iter().any(|b| b == "Pair Guest"));
+    assert!(!rec1_bound.buttons.iter().any(|b| b == "Pair##peer_pair_2"));
+    assert!(
+        !rec1_bound
+            .buttons
+            .iter()
+            .any(|b| b == "Unpair##peer_unpair_2")
+    );
 
     // In-world Character subtab locks preset selection to read-only (#407).
     let mut rec2_world = MockUiRecorder::default();

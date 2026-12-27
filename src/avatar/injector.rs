@@ -4,20 +4,21 @@
 use crate::avatar::clone_traits::OFFSET_TRAIT_VALUE;
 use crate::avatar::devices::{
     METHOD_ITEM_ZAPPER_DAMAGE, METHOD_ITEM_ZAPPER_GET_EFFECT, OFFSET_ITEM_ZAPPER_LONG_EFFECTS,
-    force_stop_item_zapper,
+    TYPE_ITEM_ZAPPER, force_stop_item_zapper, play_zapper_sfx_on_character,
 };
+use crate::avatar::expressions::{TYPE_BODY_FULL, TYPE_FACIAL_FULL};
 use crate::avatar::vitals::{
-    OFFSET_CHARACTER_MODEL_COMFORT, OFFSET_CHARACTER_MODEL_FOCUS, OFFSET_CHARACTER_MODEL_STAMINA,
-    OFFSET_CHARACTER_MODEL_SWEAT, RVA_CHARACTER_UPDATE_SKIN_SHINE,
+    OFFSET_CHARACTER_MODEL_COMFORT, OFFSET_CHARACTER_MODEL_FOCUS, OFFSET_CHARACTER_MODEL_HEALTH,
+    OFFSET_CHARACTER_MODEL_STAMINA, OFFSET_CHARACTER_MODEL_SWEAT, RVA_CHARACTER_UPDATE_SKIN_SHINE,
 };
 use crate::plugin::log_info_host;
-use crate::protocol::InjectorMode;
+use crate::protocol::{InjectorMode, ShockCommand};
 use core::ffi::c_void;
 use fots_modloader_il2cpp::Il2CppObject;
 use fots_modloader_sdk::generated::{TypeMeta, offsets, types};
 use fots_modloader_sdk::il2cpp::{CachedRvaMethod, GcHandle, read_field};
 use fots_modloader_sdk::il2cpp_args;
-use fots_modloader_sdk::unity::is_unity_object_alive;
+use fots_modloader_sdk::unity::{Resources, create_il2cpp_string, is_unity_object_alive};
 use std::sync::{Mutex, OnceLock};
 
 /// Verified `Proto.Trait` metadata (`dump.cs`).
@@ -28,10 +29,14 @@ pub const TYPE_PROTO_TRAIT: TypeMeta = TypeMeta {
     typedef_index: 2783,
 };
 
-/// Verified non-ICF (`count=1`) RVAs for Bio-Injector physiological ramps (`#438`).
+/// Verified non-ICF (`count=1`) RVAs for Bio-Injector & egg-shock reactions (`#438`, `#598`).
 pub const RVA_TRAIT_MODIFY: usize = 0x8F8780;
 pub const RVA_TRAIT_SET_VALUE: usize = 0x8F8E80;
 pub const RVA_CHARACTER_MODEL_STIMULATE: usize = 0x77CB70;
+pub const RVA_CHARACTER_START_BODY_EXPRESSION: usize = 0x75BE90;
+pub const RVA_CHARACTER_STOP_BODY_EXPRESSION: usize = 0x75DFD0;
+pub const RVA_CHARACTER_PLAY_DAMAGE_SOUND: usize = 0x745890;
+pub const RVA_CHARACTER_PLAY_DAMAGE_COMMENT: usize = 0x745430;
 
 /// Bio-Injector effect durations & per-second rates (`#447`).
 pub const SEDATIVE_DURATION_SECS: f32 = 18.0;
@@ -72,6 +77,34 @@ static METHOD_CHAR_UPDATE_SKIN_SHINE_DEV: CachedRvaMethod = CachedRvaMethod::new
     0,
     RVA_CHARACTER_UPDATE_SKIN_SHINE,
     "Proto.Character::UpdateSkinShine",
+);
+static METHOD_CHAR_START_BODY_EXPRESSION_DEV: CachedRvaMethod = CachedRvaMethod::new(
+    types::proto::CHARACTER,
+    b"StartBodyExpression\0",
+    8,
+    RVA_CHARACTER_START_BODY_EXPRESSION,
+    "Proto.Character::StartBodyExpression(8)",
+);
+static METHOD_CHAR_STOP_BODY_EXPRESSION_DEV: CachedRvaMethod = CachedRvaMethod::new(
+    types::proto::CHARACTER,
+    b"StopBodyExpression\0",
+    2,
+    RVA_CHARACTER_STOP_BODY_EXPRESSION,
+    "Proto.Character::StopBodyExpression(2)",
+);
+static METHOD_CHAR_PLAY_DAMAGE_SOUND_DEV: CachedRvaMethod = CachedRvaMethod::new(
+    types::proto::CHARACTER,
+    b"PlayDamageSound\0",
+    3,
+    RVA_CHARACTER_PLAY_DAMAGE_SOUND,
+    "Proto.Character::PlayDamageSound",
+);
+static METHOD_CHAR_PLAY_DAMAGE_COMMENT_DEV: CachedRvaMethod = CachedRvaMethod::new(
+    types::proto::CHARACTER,
+    b"PlayDamageComment\0",
+    5,
+    RVA_CHARACTER_PLAY_DAMAGE_COMMENT,
+    "Proto.Character::PlayDamageComment",
 );
 
 /// Active timed Bio-Injector effect timers on `localChar` (`#447`).
@@ -505,5 +538,233 @@ pub unsafe fn clear_local_shock_effects() {
                 }
             }
         }
+    }
+}
+
+/// Returns `true` if `name` identifies a passive shockable electro-wearable (such as
+/// `electro_nipple_clamps` / `ElectroNippleClamps1(Clone)`) that has no native `ItemZapper`
+/// component in vanilla and therefore uses [`apply_egg_shock_on_local_char`] (`#600`).
+pub fn is_shockable_electro_item_name(name: &str) -> bool {
+    let clean = crate::avatar::skin::strip_clone_suffix(name)
+        .trim()
+        .to_ascii_lowercase();
+    if clean.is_empty() {
+        return false;
+    }
+    let compact: String = clean
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric())
+        .collect();
+    compact.contains("electronippleclamp") || compact.contains("electrotongueclamp")
+}
+
+/// Pure proportional shock parameters when zapping a worn `ItemEgg` or `electro_nipple_clamps` (`#598`/`#600`).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct EggShockDeltas {
+    pub clamped_power: f32,
+    pub clamped_duration: f32,
+    pub face_expression: &'static str,
+    pub comfort_delta: f32,
+    pub stamina_delta: f32,
+    pub focus_delta: f32,
+    pub health_delta: f32,
+    pub health_min_limit: f32,
+}
+
+/// Compute proportional trait deltas & facial expression for an `ItemEgg` shock (`#598`).
+pub fn compute_egg_shock_deltas(power: f32, duration: f32) -> EggShockDeltas {
+    let p = if power.is_finite() {
+        power.clamp(0.1, 1.0)
+    } else {
+        0.5
+    };
+    let dur = if duration.is_finite() && duration > 0.0 {
+        duration.clamp(0.35, 3.0)
+    } else {
+        0.6
+    };
+    EggShockDeltas {
+        clamped_power: p,
+        clamped_duration: dur,
+        face_expression: if p >= 0.6 { "scream" } else { "pain" },
+        comfort_delta: -0.12 * p,
+        stamina_delta: -0.10 * p,
+        focus_delta: -0.10 * p,
+        health_delta: -0.03 * p,
+        health_min_limit: 0.15,
+    }
+}
+
+/// Locate any loaded `Proto.ItemZapper` instance in `Resources` so `ItemEgg` shocks can borrow
+/// the game's real electric zap `AudioClip` (`#598`).
+pub(crate) unsafe fn find_any_loaded_zapper_for_sfx() -> Option<*mut Il2CppObject> {
+    unsafe {
+        let all = Resources::find_objects_of_type_all(TYPE_ITEM_ZAPPER).ok()?;
+        all.into_iter().find(|&z| is_unity_object_alive(z))
+    }
+}
+
+unsafe fn invoke_start_body_expr(
+    character: *mut Il2CppObject,
+    expr_type: u8,
+    name: &str,
+    mut exec_dur: f32,
+    mut fade_out: f32,
+) {
+    unsafe {
+        let Ok(name_il) = create_il2cpp_string(name) else {
+            return;
+        };
+        let mut ty: i32 = i32::from(expr_type);
+        let mut priority: i32 = 10;
+        let mut weight: f32 = 1.0;
+        let mut fade_in: f32 = 0.05;
+        let mut unscaled: u8 = 0;
+        let mut args: [*mut c_void; 8] = [
+            (&mut ty as *mut i32).cast::<c_void>(),
+            name_il as *mut c_void,
+            (&mut priority as *mut i32).cast::<c_void>(),
+            (&mut weight as *mut f32).cast::<c_void>(),
+            (&mut fade_in as *mut f32).cast::<c_void>(),
+            (&mut exec_dur as *mut f32).cast::<c_void>(),
+            (&mut fade_out as *mut f32).cast::<c_void>(),
+            (&mut unscaled as *mut u8).cast::<c_void>(),
+        ];
+        let _ = METHOD_CHAR_START_BODY_EXPRESSION_DEV.invoke_instance(character, &mut args);
+    }
+}
+
+unsafe fn invoke_stop_body_expr(character: *mut Il2CppObject, expr_type: u8, mut duration: f32) {
+    unsafe {
+        let mut ty: i32 = i32::from(expr_type);
+        let mut args: [*mut c_void; 2] = [
+            (&mut ty as *mut i32).cast::<c_void>(),
+            (&mut duration as *mut f32).cast::<c_void>(),
+        ];
+        let _ = METHOD_CHAR_STOP_BODY_EXPRESSION_DEV.invoke_instance(character, &mut args);
+    }
+}
+
+/// Apply a [`ShockCommand`] on `local_char` via a worn `ItemEgg` (`#598`): triggers `"zapped"` +
+/// `"scream"`/`"pain"` body expressions, proportional trait deltas (health floored at `0.15`),
+/// electric zap + pain SFX, and electric-cyan floating `"zap!"`/`"ZAP!!"` world text.
+///
+/// # Safety
+/// Unity main thread only.
+pub(crate) unsafe fn apply_egg_shock_on_local_char(
+    local_char: *mut Il2CppObject,
+    cmd: ShockCommand,
+) -> bool {
+    unsafe {
+        if !is_unity_object_alive(local_char) {
+            return false;
+        }
+        match cmd {
+            ShockCommand::Zap { power, duration } => {
+                let d = compute_egg_shock_deltas(power, duration);
+                invoke_start_body_expr(
+                    local_char,
+                    TYPE_BODY_FULL,
+                    "zapped",
+                    d.clamped_duration,
+                    0.20,
+                );
+                invoke_start_body_expr(
+                    local_char,
+                    TYPE_FACIAL_FULL,
+                    d.face_expression,
+                    d.clamped_duration,
+                    0.25,
+                );
+
+                let model: *mut Il2CppObject =
+                    read_field(local_char, offsets::proto::character::instance::MODEL);
+                if is_unity_object_alive(model) {
+                    let comfort: *mut Il2CppObject =
+                        read_field(model, OFFSET_CHARACTER_MODEL_COMFORT);
+                    invoke_trait_modify(comfort, d.comfort_delta, 0.0);
+                    let stamina: *mut Il2CppObject =
+                        read_field(model, OFFSET_CHARACTER_MODEL_STAMINA);
+                    invoke_trait_modify(stamina, d.stamina_delta, 0.0);
+                    let focus: *mut Il2CppObject = read_field(model, OFFSET_CHARACTER_MODEL_FOCUS);
+                    invoke_trait_modify(focus, d.focus_delta, 0.0);
+                    let health: *mut Il2CppObject =
+                        read_field(model, OFFSET_CHARACTER_MODEL_HEALTH);
+                    invoke_trait_modify(health, d.health_delta, d.health_min_limit);
+                }
+
+                let played_zap = find_any_loaded_zapper_for_sfx().is_some_and(|z| {
+                    play_zapper_sfx_on_character(
+                        local_char,
+                        core::ptr::null_mut(),
+                        z,
+                        d.clamped_power,
+                    )
+                });
+                if !played_zap && let Ok(elec_il) = create_il2cpp_string("electric") {
+                    let mut part: i32 = 0;
+                    let mut intensity = d.clamped_power;
+                    let mut args: [*mut c_void; 3] = [
+                        elec_il as *mut c_void,
+                        (&mut part as *mut i32).cast::<c_void>(),
+                        (&mut intensity as *mut f32).cast::<c_void>(),
+                    ];
+                    let _ =
+                        METHOD_CHAR_PLAY_DAMAGE_SOUND_DEV.invoke_instance(local_char, &mut args);
+                }
+                if let Ok(pain_il) = create_il2cpp_string("pain") {
+                    let mut part: i32 = 0;
+                    let mut intensity = d.clamped_power;
+                    let mut delay: f32 = 0.0;
+                    let mut interrupt: u8 = 0;
+                    let mut args: [*mut c_void; 5] = [
+                        pain_il as *mut c_void,
+                        (&mut part as *mut i32).cast::<c_void>(),
+                        (&mut intensity as *mut f32).cast::<c_void>(),
+                        (&mut delay as *mut f32).cast::<c_void>(),
+                        (&mut interrupt as *mut u8).cast::<c_void>(),
+                    ];
+                    let _ =
+                        METHOD_CHAR_PLAY_DAMAGE_COMMENT_DEV.invoke_instance(local_char, &mut args);
+                }
+
+                let _ = crate::avatar::buzz_fx::spawn_zap_fx_for_character(
+                    local_char,
+                    true,
+                    d.clamped_power,
+                );
+                log_info_host(
+                    "mp-avatar",
+                    format!(
+                        "applied ItemEgg shock ShockCommand::{cmd:?} on localChar=0x{:X}",
+                        local_char as usize
+                    ),
+                );
+                true
+            }
+            ShockCommand::Stop => {
+                invoke_stop_body_expr(local_char, TYPE_BODY_FULL, 0.15);
+                invoke_stop_body_expr(local_char, TYPE_FACIAL_FULL, 0.15);
+                true
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn shockable_electro_item_name_matches_nipple_clamps_variants_and_rejects_others() {
+        assert!(is_shockable_electro_item_name("electro_nipple_clamps"));
+        assert!(is_shockable_electro_item_name("ElectroNippleClamps1"));
+        assert!(is_shockable_electro_item_name(
+            "ElectroNippleClamps1(Clone)"
+        ));
+        assert!(is_shockable_electro_item_name("electro nipple clamps"));
+        assert!(!is_shockable_electro_item_name("chaincollar"));
+        assert!(!is_shockable_electro_item_name("armbinder"));
+        assert!(!is_shockable_electro_item_name(""));
     }
 }

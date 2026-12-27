@@ -11,6 +11,7 @@
 //!   `UnityEngine.Object::Destroy` on unbind, scene reload, or disconnect.
 
 pub mod action_anim;
+pub mod attitude;
 pub mod buzz_fx;
 pub mod carry;
 pub mod carry_math;
@@ -86,14 +87,15 @@ pub use crop_hit::{
     trigger_local_melee_weapon_animate,
 };
 pub use devices::{
-    ActiveInjectorEffects, ActiveLocalShockTimer, InjectorTickOutput, MP_CMD_INJECT_APHRODISIAC,
-    MP_CMD_INJECT_SEDATIVE, MP_CMD_INJECT_STIMULANT, ShockTickOutput, WornDevicePresence,
-    apply_local_injector_effect, apply_local_shock_command, apply_local_vibe_command,
-    apply_remote_device_command_on_clone, clamp_vibe_pattern_index, clear_local_injector_effects,
-    clear_local_shock_effects, clear_tracked_worn_devices, clear_tracked_worn_devices_for_peer,
-    find_held_bio_injector, has_worn_item_egg, is_bio_injector_prefab,
-    reconcile_character_worn_devices, resolve_vibe_strength_action, tick_local_injector_effects,
-    tick_local_shock_effects,
+    ActiveInjectorEffects, ActiveLocalShockTimer, EggShockDeltas, InjectorTickOutput,
+    MP_CMD_INJECT_APHRODISIAC, MP_CMD_INJECT_SEDATIVE, MP_CMD_INJECT_STIMULANT, ShockTickOutput,
+    WornDevicePresence, apply_local_injector_effect, apply_local_shock_command,
+    apply_local_vibe_command, apply_remote_device_command_on_clone, clamp_vibe_pattern_index,
+    clear_local_injector_effects, clear_local_shock_effects, clear_tracked_worn_devices,
+    clear_tracked_worn_devices_for_peer, compute_egg_shock_deltas, find_held_bio_injector,
+    has_worn_item_egg, has_worn_zapper_or_egg, is_bio_injector_prefab,
+    is_shockable_electro_item_name, reconcile_character_worn_devices, resolve_vibe_strength_action,
+    tick_local_injector_effects, tick_local_shock_effects,
 };
 pub use equip_submenu::*;
 pub use expressions::*;

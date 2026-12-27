@@ -110,7 +110,13 @@ impl VibeSliderState {
     }
 }
 
-fn draw_peer_row(ui: &mut Ui<'_>, peer: &PeerSnapshot, holding_leash: bool) {
+fn draw_peer_row(
+    ui: &mut Ui<'_>,
+    peer: &PeerSnapshot,
+    holding_leash: bool,
+    can_pair_remote: bool,
+    is_paired: bool,
+) {
     let avatar_status = match &peer.bound_avatar_name {
         Some(bound) => format!("Avatar bound: {bound}"),
         None if peer.proxy_bound => format!("Avatar bound: {}", peer.preset),
@@ -121,24 +127,36 @@ fn draw_peer_row(ui: &mut Ui<'_>, peer: &PeerSnapshot, holding_leash: bool) {
         peer.peer_id, peer.name, avatar_status, peer.rtt_ms, peer.pos.x, peer.pos.y, peer.pos.z,
     );
     ui.label(&summary);
-    if ui.button("TP to") {
-        crate::send_command(MpCommand::TeleportToPeer(peer.peer_id));
-    }
-    if holding_leash {
-        if ui.button("Unleash") {
+    ui.horizontal(|ui| {
+        if ui.button("TP to") {
+            crate::send_command(MpCommand::TeleportToPeer(peer.peer_id));
+        }
+        if holding_leash {
+            if ui.button("Unleash") {
+                crate::send_command(MpCommand::LeashAction {
+                    target_peer_id: peer.peer_id,
+                    action: PeerActionKind::LeashStop,
+                });
+            }
+        } else if ui.button("Leash") {
             crate::send_command(MpCommand::LeashAction {
                 target_peer_id: peer.peer_id,
-                action: PeerActionKind::LeashStop,
+                action: PeerActionKind::LeashStart {
+                    max_length_m: DEFAULT_LEASH_LENGTH_M,
+                },
             });
         }
-    } else if ui.button("Leash") {
-        crate::send_command(MpCommand::LeashAction {
-            target_peer_id: peer.peer_id,
-            action: PeerActionKind::LeashStart {
-                max_length_m: DEFAULT_LEASH_LENGTH_M,
-            },
-        });
-    }
+        if can_pair_remote {
+            let pid_str = peer.peer_id.to_string();
+            if is_paired {
+                if ui.button_id("Unpair", &format!("peer_unpair_{pid_str}")) {
+                    crate::send_command(MpCommand::PairRemotePeer(None));
+                }
+            } else if ui.button_id("Pair", &format!("peer_pair_{pid_str}")) {
+                crate::send_command(MpCommand::PairRemotePeer(Some(peer.peer_id)));
+            }
+        }
+    });
 }
 
 fn draw_host_gravity_row(ui: &mut Ui<'_>) {
@@ -165,7 +183,7 @@ fn draw_host_gravity_row(ui: &mut Ui<'_>) {
     }
 }
 
-fn draw_remote_pair_row(ui: &mut Ui<'_>, snap: &MpUiSnapshot, valid_paired_pid: Option<u32>) {
+fn draw_remote_status_row(ui: &mut Ui<'_>, snap: &MpUiSnapshot, valid_paired_pid: Option<u32>) {
     let label = match (&snap.paired_remote_peer_name, valid_paired_pid) {
         (Some(name), Some(pid)) => format!("Paired: {name} (#{pid})"),
         (None, Some(pid)) => format!("Paired: Peer #{pid}"),
@@ -175,11 +193,18 @@ fn draw_remote_pair_row(ui: &mut Ui<'_>, snap: &MpUiSnapshot, valid_paired_pid: 
     if valid_paired_pid.is_some() && ui.button("Unpair") {
         crate::send_command(MpCommand::PairRemotePeer(None));
     }
+}
+
+fn draw_remote_pair_buttons_row(
+    ui: &mut Ui<'_>,
+    snap: &MpUiSnapshot,
+    valid_paired_pid: Option<u32>,
+) {
     for peer in &snap.peers {
-        if peer.peer_id == snap.local_peer_id {
+        if peer.peer_id == snap.local_peer_id || valid_paired_pid == Some(peer.peer_id) {
             continue;
         }
-        if valid_paired_pid != Some(peer.peer_id) && ui.button(&format!("Pair {}", peer.name)) {
+        if ui.button(&format!("Pair {}", peer.name)) {
             crate::send_command(MpCommand::PairRemotePeer(Some(peer.peer_id)));
         }
     }
@@ -342,14 +367,29 @@ pub(crate) fn draw_players_subtab(
         .filter(|&pid| pid != snap.local_peer_id);
     if snap.mode != NetMode::Offline && (has_other_peers || valid_paired_pid.is_some()) {
         ui.heading("Remote Control (Vibe / Shock)");
-        ui.horizontal(|ui| draw_remote_pair_row(ui, snap, valid_paired_pid));
-        if let Some(target_pid) = valid_paired_pid {
-            vibe_slider.sync_target(target_pid);
-            ui.horizontal(|ui| draw_vibe_row(ui, target_pid, vibe_slider));
-            ui.horizontal(|ui| draw_vibe_intensity_row(ui, target_pid, vibe_slider));
-            ui.horizontal(|ui| draw_shock_row(ui, target_pid));
-        } else {
+        if snap.local_arms_bound {
             vibe_slider.clear_target();
+            ui.colored_label(
+                Color32::rgb(180, 165, 165),
+                "Hands are bound — cannot use Remote Control",
+            );
+        } else {
+            ui.horizontal(|ui| draw_remote_status_row(ui, snap, valid_paired_pid));
+            let has_unpaired_remote = snap
+                .peers
+                .iter()
+                .any(|p| p.peer_id != snap.local_peer_id && valid_paired_pid != Some(p.peer_id));
+            if has_unpaired_remote {
+                ui.horizontal(|ui| draw_remote_pair_buttons_row(ui, snap, valid_paired_pid));
+            }
+            if let Some(target_pid) = valid_paired_pid {
+                vibe_slider.sync_target(target_pid);
+                ui.horizontal(|ui| draw_vibe_row(ui, target_pid, vibe_slider));
+                ui.horizontal(|ui| draw_vibe_intensity_row(ui, target_pid, vibe_slider));
+                ui.horizontal(|ui| draw_shock_row(ui, target_pid));
+            } else {
+                vibe_slider.clear_target();
+            }
         }
         ui.separator();
     } else {
@@ -391,7 +431,11 @@ pub(crate) fn draw_players_subtab(
                 e.leashed_peer_id == peer.peer_id
                     && e.anchor == LeashAnchor::Peer(snap.local_peer_id)
             });
-            ui.horizontal(|ui| draw_peer_row(ui, peer, holding_leash));
+            let can_pair_remote = snap.mode != NetMode::Offline
+                && !snap.local_arms_bound
+                && peer.peer_id != snap.local_peer_id;
+            let is_paired = valid_paired_pid == Some(peer.peer_id);
+            draw_peer_row(ui, peer, holding_leash, can_pair_remote, is_paired);
         }
         if snap.mode != NetMode::Offline && ui.button("Reset Physics") {
             crate::send_command(MpCommand::ResetAvatarPhysics);

@@ -177,7 +177,7 @@ pub struct MultiplayerController {
     pub(crate) chat_rp_seq: u64,
     pub(crate) local_appearance: CharacterAppearance,
     pub(crate) local_nickname_char_ptr: usize,
-    pub(crate) local_voice_muted_char_ptr: usize,
+    pub(crate) local_arms_bound: bool,
 
     pub(crate) suppress_client_ai: bool,
     pub(crate) loading_barrier_active: bool,
@@ -287,7 +287,7 @@ impl MultiplayerController {
             chat_rp_seq: 1,
             local_appearance,
             local_nickname_char_ptr: 0,
-            local_voice_muted_char_ptr: 0,
+            local_arms_bound: false,
             suppress_client_ai: false,
             loading_barrier_active: false,
             loading_pending_peers: Vec::new(),
@@ -370,23 +370,19 @@ impl MultiplayerController {
         SUPPRESS_CLIENT_AI.store(self.suppress_client_ai, Ordering::Release);
         let connected = mode != NetMode::Offline;
         MP_CONNECTED.store(connected, Ordering::Release);
-        set_character_voices_muted(connected);
+        // Never mute original game voices/subtitles by default (`#591`/`#593`/`#597`).
+        set_character_voices_muted(false);
         if Il2CppApi::get().is_some() {
             if let Some(lc) =
                 unsafe { read_local_character() }.filter(|&ch| unsafe { is_unity_object_alive(ch) })
             {
-                unsafe { sync_character_voice_audio_mute(lc, connected) };
-                self.local_voice_muted_char_ptr = if connected { lc as usize } else { 0 };
-            } else {
-                self.local_voice_muted_char_ptr = 0;
+                unsafe { sync_character_voice_audio_mute(lc, false) };
             }
             unsafe {
                 self.scene_bridge
                     .avatars()
-                    .sync_all_avatars_voice_mute(connected);
+                    .sync_all_avatars_voice_mute(false);
             }
-        } else if !connected {
-            self.local_voice_muted_char_ptr = 0;
         }
     }
 
@@ -663,9 +659,10 @@ impl MultiplayerController {
         self.autotest_anim_event_received = false;
         clear_security_throttle_cache();
         clear_vocal_cooldown_cache();
+        crate::avatar::reactions::clear_sound_template_cache();
         self.scene_bridge.clear();
         self.local_nickname_char_ptr = 0;
-        self.local_voice_muted_char_ptr = 0;
+        self.local_arms_bound = false;
         NicknameOverrides::global().clear();
     }
 
@@ -771,7 +768,8 @@ impl MultiplayerController {
             }
         }
         self.prev_local_pos = None;
-        self.local_voice_muted_char_ptr = 0;
+        self.local_arms_bound = false;
+        crate::avatar::reactions::clear_sound_template_cache();
         self.sit_poll_accum_secs = 0.0;
         self.last_sent_sit = None;
         self.leash_table.clear();
@@ -816,9 +814,10 @@ impl MultiplayerController {
         self.last_sent_splats = None;
         clear_security_throttle_cache();
         clear_vocal_cooldown_cache();
+        crate::avatar::reactions::clear_sound_template_cache();
         self.scene_bridge.clear();
         self.local_nickname_char_ptr = 0;
-        self.local_voice_muted_char_ptr = 0;
+        self.local_arms_bound = false;
         NicknameOverrides::global().clear();
         if Il2CppApi::get().is_some() {
             unsafe {
@@ -1157,6 +1156,7 @@ impl MultiplayerController {
             snapshot_status: self.snapshot_status.clone(),
             snapshot_progress: self.snapshot_progress,
             carrying_peer_name,
+            local_arms_bound: self.local_arms_bound,
             holding_remote_controller: self.holding_remote_controller,
             paired_remote_peer_id: self.paired_remote_peer_id,
             paired_remote_peer_name,

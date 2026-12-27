@@ -185,6 +185,8 @@ pub struct MpUiSnapshot {
     pub snapshot_progress: Option<(u32, u32)>,
     /// Display name of the remote peer the local player is currently carrying, if any (`#297`).
     pub carrying_peer_name: Option<String>,
+    /// `true` while the local player's arms are bound (`Proto.Character::IsBoundArms`, `#595`/`#597`).
+    pub local_arms_bound: bool,
     /// `true` while the local player is holding a handheld Remote Controller (`dru_larus_1` / `tape_player_robert_on_sirens`, `#448`).
     pub holding_remote_controller: bool,
     /// Currently paired peer ID for the Remote Controller, if any (`#448`).

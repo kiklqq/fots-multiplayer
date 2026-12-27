@@ -20,9 +20,9 @@ pub use vitals::{
     CharacterSpeechData, CharacterSplatsData, CharacterVitalsData, CharacterVocalData,
     CharacterVocalEvent, DEFAULT_PEER_PUSH_IMPULSE, DeviceControlKind, ExpressionAction,
     InjectorMode, LeashAnchor, LeashEntry, PeerActionKind, PlayerRagdollPoseData,
-    RAGDOLL_CHILD_BONE_COUNT, ShockCommand, VibeCommand, character_attitude, character_status,
-    dequantize_signed_i8, dequantize_unit_u8, pack_smallest_three_quat, quantize_signed_f32,
-    quantize_unit_f32, unpack_smallest_three_quat,
+    RAGDOLL_CHILD_BONE_COUNT, ShockCommand, VibeCommand, audio_slot, character_attitude,
+    character_status, dequantize_signed_i8, dequantize_unit_u8, pack_smallest_three_quat,
+    quantize_signed_f32, quantize_unit_f32, unpack_smallest_three_quat,
 };
 
 use core::fmt;

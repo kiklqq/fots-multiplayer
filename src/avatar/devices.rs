@@ -15,14 +15,18 @@ use crate::avatar::clone_traits::RVA_BEHAVIOUR_GET_IS_ACTIVE_AND_ENABLED;
 pub use crate::avatar::injector::{
     APHRODISIAC_DURATION_SECS, APHRODISIAC_MAX_PLEASURE, APHRODISIAC_STIMULATE_RATE,
     APHRODISIAC_SWEAT_LIMIT, APHRODISIAC_SWEAT_RATE, ActiveInjectorEffects, ActiveLocalShockTimer,
-    INJECTOR_SKIN_SHINE_INTERVAL_SECS, InjectorTickOutput, RVA_CHARACTER_MODEL_STIMULATE,
-    RVA_TRAIT_MODIFY, RVA_TRAIT_SET_VALUE, SEDATIVE_DURATION_SECS, SEDATIVE_FOCUS_LIMIT,
-    SEDATIVE_FOCUS_RATE, SEDATIVE_STAMINA_RATE, ShockTickOutput, TYPE_PROTO_TRAIT,
-    apply_local_injector_effect, clear_local_injector_effects, clear_local_shock_effects,
+    EggShockDeltas, INJECTOR_SKIN_SHINE_INTERVAL_SECS, InjectorTickOutput,
+    RVA_CHARACTER_MODEL_STIMULATE, RVA_CHARACTER_PLAY_DAMAGE_COMMENT,
+    RVA_CHARACTER_PLAY_DAMAGE_SOUND, RVA_CHARACTER_START_BODY_EXPRESSION,
+    RVA_CHARACTER_STOP_BODY_EXPRESSION, RVA_TRAIT_MODIFY, RVA_TRAIT_SET_VALUE,
+    SEDATIVE_DURATION_SECS, SEDATIVE_FOCUS_LIMIT, SEDATIVE_FOCUS_RATE, SEDATIVE_STAMINA_RATE,
+    ShockTickOutput, TYPE_PROTO_TRAIT, apply_local_injector_effect, clear_local_injector_effects,
+    clear_local_shock_effects, compute_egg_shock_deltas, is_shockable_electro_item_name,
     tick_local_injector_effects, tick_local_shock_effects,
 };
 use crate::avatar::injector::{
-    invoke_zapper_damage_tick, register_active_local_shock, remove_active_local_shock_ptr,
+    apply_egg_shock_on_local_char, find_any_loaded_zapper_for_sfx, invoke_zapper_damage_tick,
+    register_active_local_shock, remove_active_local_shock_ptr,
 };
 use crate::avatar::reactions::{
     OFFSET_CHARACTER_AUDIO_SOURCE_BODY, OFFSET_SOUND_TEMPLATE_CLIPS,
@@ -644,9 +648,12 @@ pub unsafe fn reconcile_character_worn_devices(
             }
         }
 
+        let has_shockable = !cur_zappers.is_empty()
+            || !cur_eggs.is_empty()
+            || has_worn_shockable_electro_item(character);
         WornDevicePresence {
             has_worn_egg: !cur_eggs.is_empty(),
-            has_worn_zapper: !cur_zappers.is_empty(),
+            has_worn_zapper: has_shockable,
             egg_removed,
             zapper_removed,
         }
@@ -722,6 +729,61 @@ unsafe fn ensure_egg_active_stimulation_fields(egg: *mut Il2CppObject, mult_over
 /// Unity main thread only.
 pub unsafe fn has_worn_item_egg(character: *mut Il2CppObject) -> bool {
     unsafe { !collect_worn_item_extensions(character, TYPE_ITEM_EGG).is_empty() }
+}
+
+/// Returns `true` iff `character` is wearing a passive shockable electro item
+/// (`electro_nipple_clamps` / `ElectroNippleClamps1`, `#600`).
+unsafe fn has_worn_shockable_electro_item(character: *mut Il2CppObject) -> bool {
+    unsafe {
+        collect_worn_item_names(character)
+            .iter()
+            .any(|n| is_shockable_electro_item_name(n))
+    }
+}
+
+/// Returns `true` iff `character` is currently wearing at least one `Proto.ItemZapper`,
+/// `electro_nipple_clamps`, or `Proto.ItemEgg` (`#598`/`#600`).
+///
+/// # Safety
+/// Unity main thread only.
+pub unsafe fn has_worn_zapper_or_egg(character: *mut Il2CppObject) -> bool {
+    unsafe {
+        !collect_worn_item_extensions(character, TYPE_ITEM_ZAPPER).is_empty()
+            || has_worn_shockable_electro_item(character)
+            || !collect_worn_item_extensions(character, TYPE_ITEM_EGG).is_empty()
+    }
+}
+
+unsafe fn collect_worn_item_names(character: *mut Il2CppObject) -> Vec<String> {
+    unsafe {
+        if !is_unity_object_alive(character) {
+            return Vec::new();
+        }
+        let mut recursive: u8 = 1;
+        let Ok(list_ptr) = METHOD_ITEM_GET_CONTENTS.call1(character, &mut recursive) else {
+            return Vec::new();
+        };
+        let Some(list) = Il2CppList::<*mut Il2CppObject>::from_raw(list_ptr) else {
+            return Vec::new();
+        };
+        let mut names = Vec::new();
+        for &item in list.as_slice() {
+            if !is_item_worn_on_character(item, character) {
+                continue;
+            }
+            let prefab = read_string_field(item, offsets::proto::persistent::instance::PREFAB_NAME)
+                .unwrap_or_default();
+            let label = if !prefab.trim().is_empty() {
+                prefab
+            } else {
+                read_unity_object_name(item).unwrap_or_default()
+            };
+            if !label.trim().is_empty() {
+                names.push(label);
+            }
+        }
+        names
+    }
 }
 
 unsafe fn apply_vibe_command_on_character(
@@ -895,7 +957,7 @@ unsafe fn extract_zapper_audio_clip(
     }
 }
 
-unsafe fn play_zapper_sfx_on_character(
+pub(crate) unsafe fn play_zapper_sfx_on_character(
     target_char: *mut Il2CppObject,
     local_char_for_alias_guard: *mut Il2CppObject,
     zapper: *mut Il2CppObject,
@@ -930,12 +992,18 @@ pub unsafe fn apply_local_shock_command(local_char: *mut Il2CppObject, cmd: Shoc
         if zappers.is_empty() {
             if matches!(cmd, ShockCommand::Stop) {
                 clear_local_shock_effects();
-            } else {
+            }
+            if has_worn_shockable_electro_item(local_char) || has_worn_item_egg(local_char) {
+                return apply_egg_shock_on_local_char(local_char, cmd);
+            }
+            if !matches!(cmd, ShockCommand::Stop) {
+                let worn = collect_worn_item_names(local_char);
                 log_warn_host(
                     "mp-avatar",
                     format!(
-                        "apply_local_shock_command: no worn ItemZapper found on char=0x{:X} for {cmd:?}",
-                        local_char as usize
+                        "apply_local_shock_command: no worn ItemZapper, electro_nipple_clamps, or ItemEgg found on char=0x{:X} for {cmd:?} (worn=[{}])",
+                        local_char as usize,
+                        worn.join(", ")
                     ),
                 );
             }
@@ -1081,6 +1149,15 @@ pub unsafe fn apply_remote_device_command_on_clone(
                     if play_zapper_sfx_on_character(clone_char, local_char, zapper, p) {
                         played = true;
                     }
+                }
+                if !played
+                    && (has_worn_shockable_electro_item(clone_char)
+                        || has_worn_item_egg(clone_char))
+                {
+                    if let Some(any_zapper) = find_any_loaded_zapper_for_sfx() {
+                        let _ = play_zapper_sfx_on_character(clone_char, local_char, any_zapper, p);
+                    }
+                    played = true;
                 }
                 if played {
                     let _ =

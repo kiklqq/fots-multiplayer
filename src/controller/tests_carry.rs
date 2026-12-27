@@ -428,8 +428,8 @@ fn voice_mute_tracks_mode_and_auto_rp_emits_remote_interactions_only() {
         name: "Alice".to_string(),
     });
     assert!(
-        are_character_voices_muted(),
-        "Hosting multiplayer must mute character voices/subtitles/breathing"
+        !are_character_voices_muted(),
+        "Hosting multiplayer must keep original character voices/subtitles unmuted by default"
     );
     let host_port = host.snapshot().bound_addr.expect("host bound_addr").port();
     let host_addr = SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), host_port);
@@ -615,8 +615,67 @@ fn voice_mute_tracks_mode_and_auto_rp_emits_remote_interactions_only() {
     host.shutdown();
     assert!(
         !are_character_voices_muted(),
-        "Disconnecting back to Offline must restore unmuted character voices"
+        "Disconnecting back to Offline must keep character voices unmuted"
     );
+}
+
+#[test]
+fn local_arms_bound_blocks_remote_pair_and_device_control() {
+    use crate::protocol::{DeviceControlKind, VibeCommand};
+
+    let mut host = MultiplayerController::new();
+    let mut client = MultiplayerController::new();
+    host.on_scene_loaded(2);
+    host.handle_command(MpCommand::StartHost {
+        port: 0,
+        name: "Alice".to_string(),
+    });
+    let host_port = host.snapshot().bound_addr.expect("host bound_addr").port();
+    let host_addr = SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), host_port);
+    client.handle_command(MpCommand::Connect {
+        addr: host_addr,
+        name: "Bob".to_string(),
+    });
+    for _ in 0..160 {
+        host.tick(0.016);
+        client.tick(0.016);
+        if client.snapshot().local_peer_id != 0 && host.peers.contains_key(&2) {
+            break;
+        }
+        thread::sleep(Duration::from_millis(10));
+    }
+    assert_eq!(client.snapshot().local_peer_id, 2);
+
+    // Hands bound -> pairing and sending Vibe/Shock commands are rejected.
+    host.local_arms_bound = true;
+    assert!(host.snapshot().local_arms_bound);
+    host.handle_command(MpCommand::PairRemotePeer(Some(2)));
+    assert_eq!(host.paired_remote_peer_id, None);
+    host.handle_command(MpCommand::SendDeviceControl {
+        target_peer_id: 2,
+        command: DeviceControlKind::Vibe(VibeCommand::Pattern(0)),
+    });
+    assert!(
+        host.device_table.get(2).is_none(),
+        "bound arms must reject SendDeviceControl"
+    );
+
+    // Hands free -> pairing and device control succeed, and unpair still works even if re-bound.
+    host.local_arms_bound = false;
+    host.handle_command(MpCommand::PairRemotePeer(Some(2)));
+    assert_eq!(host.paired_remote_peer_id, Some(2));
+    host.handle_command(MpCommand::SendDeviceControl {
+        target_peer_id: 2,
+        command: DeviceControlKind::Vibe(VibeCommand::Pattern(1)),
+    });
+    assert!(host.device_table.get(2).is_some());
+
+    host.local_arms_bound = true;
+    host.handle_command(MpCommand::PairRemotePeer(None));
+    assert_eq!(host.paired_remote_peer_id, None);
+
+    client.shutdown();
+    host.shutdown();
 }
 
 #[test]

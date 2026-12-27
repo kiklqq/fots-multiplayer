@@ -249,6 +249,30 @@ fn stutter_winded_cold_pain_and_gagged_stutter_pipeline_is_deterministic_and_utf
         let out = transform_ic_speech("Привет, помоги мне! 🙂", &st, 7);
         assert!(!out.text.is_empty());
     }
+
+    // Half pleasure bar (`>= 0.50`) must reliably stutter even on short 2-word messages,
+    // and full pleasure bar (`>= 0.90`) must reach max severity + breathless gasp.
+    let half_pleasure = SpeechState {
+        pleasure: 0.50,
+        ..SpeechState::default()
+    };
+    assert_eq!(half_pleasure.stutter_severity(), 1);
+    for seed in 0..16u64 {
+        let t = transform_ic_speech("hi there", &half_pleasure, seed);
+        assert!(
+            t.text.contains('-'),
+            "half pleasure bar must stutter short message (seed={seed}, text={:?})",
+            t.text
+        );
+    }
+    let full_pleasure = SpeechState {
+        pleasure: 1.0,
+        ..SpeechState::default()
+    };
+    assert_eq!(full_pleasure.stutter_severity(), 3);
+    let tf = transform_ic_speech("okay", &full_pleasure, 3);
+    assert!(tf.text.contains('-'));
+    assert!(tf.text.ends_with("...ngh...") || tf.text.ends_with("...ah..."));
 }
 
 #[test]

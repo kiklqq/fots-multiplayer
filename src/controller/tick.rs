@@ -5,8 +5,8 @@ use crate::avatar::{
     enumerate_available_character_names, find_held_melee_weapon, peer_id_for_avatar_ptr,
     read_local_character_sit_state, read_local_character_splats, read_local_character_vitals,
     read_world_ready_flags, remove_local_carrier_attachment, resolve_character_carry_anchor,
-    set_remote_carrier_attachment, sync_character_voice_audio_mute, tick_local_carried_physics,
-    tick_local_injector_effects, tick_pending_peer_push,
+    set_remote_carrier_attachment, tick_local_carried_physics, tick_local_injector_effects,
+    tick_pending_peer_push,
 };
 use crate::chat_rp::AutoRpInteraction;
 use crate::controller::MultiplayerController;
@@ -178,6 +178,8 @@ impl MultiplayerController {
             if world_playing_ready && let Some(lc) = local_char_opt {
                 let _ = unsafe { tick_pending_peer_push(lc) };
                 self.holding_remote_controller = false;
+                self.local_arms_bound = local_char_alive
+                    && unsafe { crate::avatar::reactions::read_local_arms_bound(lc) };
                 if local_char_alive {
                     unsafe {
                         tick_local_injector_effects(lc, clamped_dt);
@@ -188,13 +190,8 @@ impl MultiplayerController {
                     }
                 }
                 unsafe { crate::avatar::tick_buzz_fx(clamped_dt) };
-                if self.mode != NetMode::Offline
-                    && local_char_alive
-                    && (lc as usize) != self.local_voice_muted_char_ptr
-                {
-                    unsafe { sync_character_voice_audio_mute(lc, true) };
-                    self.local_voice_muted_char_ptr = lc as usize;
-                }
+            } else {
+                self.local_arms_bound = false;
             }
         }
         self.prev_loading_scenes = loading_scenes;

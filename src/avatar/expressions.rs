@@ -154,6 +154,7 @@ pub struct ExpressionTrack {
     pub max_weight_under_viseme: f32,
     pub phase: ExpressionPhase,
     pub dirty_id: bool,
+    pub pulse_zero_before_id: bool,
     pub dirty_weight: bool,
 }
 
@@ -242,6 +243,14 @@ impl RemoteExpressionPlayer {
                 1.0
             };
 
+        let prev_id = track.expr_id;
+        let is_one_shot = (0.0..=1e-4).contains(&eff_exec);
+        // Match vanilla `BodyExpression.<Start>d__13::MoveNext` (`0x785920` lines 59-70):
+        // pulse `SetIntegerID(hash, 0)` on the start frame and apply `desc.id` on the next frame
+        // when re-triggering the same ID or starting a one-shot (`eff_exec == 0.0`) so repeated
+        // breathing/moaning/viseme cycles transition cleanly in the Animator state machine (`#606`).
+        let needs_zero_pulse = desc.id != 0 && (prev_id == desc.id || is_one_shot);
+
         track.expr_id = desc.id;
         track.priority = priority;
         track.target_weight = eff_weight;
@@ -250,6 +259,7 @@ impl RemoteExpressionPlayer {
         track.fade_out = eff_fade_out;
         track.max_weight_under_viseme = max_under_viseme;
         track.dirty_id = true;
+        track.pulse_zero_before_id = needs_zero_pulse;
         track.dirty_weight = true;
 
         if eff_fade_in <= 1e-4 {
@@ -412,7 +422,10 @@ impl RemoteExpressionPlayer {
         for slot in ExpressionSlot::ALL {
             let idx = slot as usize;
             let track = &mut self.tracks[idx];
-            let set_expr_id = if track.dirty_id {
+            let set_expr_id = if track.pulse_zero_before_id {
+                track.pulse_zero_before_id = false;
+                Some(0)
+            } else if track.dirty_id {
                 track.dirty_id = false;
                 Some(track.expr_id)
             } else {
@@ -539,5 +552,80 @@ pub unsafe fn resolve_expression_descriptor(
             default_exec_duration: read_field(desc_ptr, OFFSET_EXPR_DESC_EXEC_DURATION),
             default_fade_out: read_field(desc_ptr, OFFSET_EXPR_DESC_FADE_OUT),
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn one_shot_and_same_id_retrigger_emit_one_frame_zero_pulse_before_expr_id() {
+        let mut player = RemoteExpressionPlayer::new();
+        let breath_desc = ResolvedExpressionDesc {
+            id: 42,
+            max_weight_under_viseme: 1.0,
+            default_fade_in: 0.5,
+            default_exec_duration: 0.0,
+            default_fade_out: 0.25,
+        };
+
+        // One-shot (`exec_duration == 0.0`) pulses 0 on frame 1 and sets id=42 on frame 2.
+        assert!(player.start_resolved(
+            ExpressionSlot::FacialPartial,
+            breath_desc,
+            1,
+            0.8,
+            0.5,
+            0.0,
+            0.25,
+        ));
+        let f1 = player.step(0.016);
+        assert_eq!(
+            f1[ExpressionSlot::FacialPartial as usize].set_expr_id,
+            Some(0)
+        );
+        let f2 = player.step(0.016);
+        assert_eq!(
+            f2[ExpressionSlot::FacialPartial as usize].set_expr_id,
+            Some(42)
+        );
+        let f3 = player.step(0.016);
+        assert_eq!(f3[ExpressionSlot::FacialPartial as usize].set_expr_id, None);
+
+        // Sustained viseme (`exec_duration < 0.0`): first start sets id immediately, same-ID
+        // re-trigger pulses 0 on frame 1 and id on frame 2.
+        let viseme_desc = ResolvedExpressionDesc {
+            id: 9,
+            max_weight_under_viseme: 1.0,
+            default_fade_in: 0.0,
+            default_exec_duration: -1.0,
+            default_fade_out: 0.05,
+        };
+        assert!(player.start_resolved(
+            ExpressionSlot::Viseme,
+            viseme_desc,
+            10,
+            1.0,
+            0.0,
+            -1.0,
+            0.05,
+        ));
+        let v1 = player.step(0.016);
+        assert_eq!(v1[ExpressionSlot::Viseme as usize].set_expr_id, Some(9));
+
+        assert!(player.start_resolved(
+            ExpressionSlot::Viseme,
+            viseme_desc,
+            10,
+            1.0,
+            0.0,
+            -1.0,
+            0.05,
+        ));
+        let v2 = player.step(0.016);
+        assert_eq!(v2[ExpressionSlot::Viseme as usize].set_expr_id, Some(0));
+        let v3 = player.step(0.016);
+        assert_eq!(v3[ExpressionSlot::Viseme as usize].set_expr_id, Some(9));
     }
 }

@@ -412,6 +412,18 @@ fn postcard_roundtrip_all_packet_variants() {
             }),
         ),
         (
+            Channel::ReliableUnordered,
+            Packet::CharacterVocalSync(CharacterVocalData {
+                peer_id: 2,
+                event: CharacterVocalEvent::TemplateSound {
+                    template_name: "BreathPleasureHigh".to_string(),
+                    audio_slot: audio_slot::BREATHING,
+                    volume_factor: 1.15,
+                    pitch_factor: 0.96,
+                },
+            }),
+        ),
+        (
             Channel::ReliableOrdered,
             Packet::CharacterSpeechSync(CharacterSpeechData {
                 peer_id: 2,

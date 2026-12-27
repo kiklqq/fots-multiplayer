@@ -9,11 +9,7 @@
 //!   or death.
 
 use crate::avatar::clone_traits::{OFFSET_TRAIT_PREVIOUS_VALUE, OFFSET_TRAIT_VALUE};
-use crate::avatar::reactions::{
-    OFFSET_CHARACTER_AUDIO_SOURCE_BODY, OFFSET_SOUND_TEMPLATE_CLIPS,
-    OFFSET_SOUND_TEMPLATE_PITCH_RANGE, OFFSET_SOUND_TEMPLATE_VOLUME_RANGE,
-    play_clip_on_audio_source,
-};
+use crate::avatar::reactions::{OFFSET_CHARACTER_AUDIO_SOURCE_BODY, play_sound_template_on_source};
 use crate::avatar::vitals::OFFSET_CHARACTER_MODEL_COMFORT;
 use crate::game_sync::hooks_anim::{
     OFFSET_CHARACTER_OP_LEFT_HAND, OFFSET_CHARACTER_OP_RIGHT_HAND,
@@ -168,38 +164,17 @@ pub unsafe fn apply_local_melee_hit_reaction(local_char: *mut Il2CppObject) -> b
         let mut played_sfx = false;
         if let Some(repo) = read_repository() {
             let spank_tmpl: *mut Il2CppObject = read_field(repo, OFFSET_REPOSITORY_SPANK_SOUND);
-            if is_unity_object_alive(spank_tmpl) {
-                let clips_ptr: *mut Il2CppObject =
-                    read_field(spank_tmpl, OFFSET_SOUND_TEMPLATE_CLIPS);
-                if let Some(clips) = Il2CppList::<*mut Il2CppObject>::from_raw(clips_ptr)
-                    && let Some(&clip) =
-                        clips.as_slice().iter().find(|&&c| is_unity_object_alive(c))
-                {
-                    let p_min: f32 = read_field(spank_tmpl, OFFSET_SOUND_TEMPLATE_PITCH_RANGE);
-                    let p_max: f32 = read_field(spank_tmpl, OFFSET_SOUND_TEMPLATE_PITCH_RANGE + 4);
-                    let v_min: f32 = read_field(spank_tmpl, OFFSET_SOUND_TEMPLATE_VOLUME_RANGE);
-                    let v_max: f32 = read_field(spank_tmpl, OFFSET_SOUND_TEMPLATE_VOLUME_RANGE + 4);
-                    let pitch = if p_min.is_finite() && p_max.is_finite() && p_max > 0.0 {
-                        (p_min + p_max) * 0.5
-                    } else {
-                        1.0
-                    };
-                    let vol = if v_min.is_finite() && v_max.is_finite() && v_max > 0.0 {
-                        (v_min + v_max) * 0.5
-                    } else {
-                        0.85
-                    };
-                    let body_src: *mut Il2CppObject =
-                        read_field(local_char, OFFSET_CHARACTER_AUDIO_SOURCE_BODY);
-                    played_sfx = play_clip_on_audio_source(
-                        body_src,
-                        core::ptr::null_mut(),
-                        clip,
-                        vol,
-                        pitch,
-                    );
-                }
-            }
+            let body_src: *mut Il2CppObject =
+                read_field(local_char, OFFSET_CHARACTER_AUDIO_SOURCE_BODY);
+            played_sfx = play_sound_template_on_source(
+                spank_tmpl,
+                local_char,
+                body_src,
+                core::ptr::null_mut(),
+                1.0,
+                1.0,
+                false,
+            );
         }
 
         // Gentle comfort sting on local_char's CharacterModel (clamped >= 0.15).

@@ -485,6 +485,14 @@ impl MultiplayerController {
                 self.apply_and_broadcast_host_gravity(&label, gravity, change_speed);
             }
             MpCommand::PairRemotePeer(target) => {
+                if target.is_some() && self.local_arms_bound {
+                    self.push_log(
+                        LogKind::System,
+                        None,
+                        "Hands are bound — cannot pair Remote Control.",
+                    );
+                    return;
+                }
                 self.paired_remote_peer_id = target.filter(|&pid| {
                     crate::controller::device_table::is_valid_remote_device_target(
                         pid,
@@ -584,6 +592,14 @@ impl MultiplayerController {
         command: crate::protocol::DeviceControlKind,
     ) {
         use crate::protocol::DeviceControlKind;
+        if self.local_arms_bound {
+            self.push_log(
+                LogKind::System,
+                None,
+                "Hands are bound — cannot use Remote Control.",
+            );
+            return;
+        }
         if self.mode == NetMode::Offline
             || !crate::controller::device_table::is_valid_remote_device_target(
                 target_peer_id,
