@@ -18,9 +18,13 @@ Online co-op multiplayer mod for **Flight of the Swallow**.
 
 ## Screenshots
 
-| Co-op avatars & cabin sync | Player interaction prompts | Proximity RP chat & bubbles |
+| Co-op sitting & ragdoll sync | Kneeling poses & Leash / Interact prompt | Proximity RP chat & bubbles |
 |---|---|---|
-| ![Co-op avatars in cabin](docs/images/coop-cabin.jpg) | ![Peer interaction prompt](docs/images/interact-prompt.jpg) | ![RP speech bubble](docs/images/rp-speech-bubble.jpg) |
+| ![Co-op sitting and ragdoll sync](docs/images/coop-ragdoll-sit.jpg) | ![Kneeling pose and player interaction prompt](docs/images/coop-kneel-interact.png) | ![RP speech bubble](docs/images/rp-speech-bubble.jpg) |
+
+| Room Browser & hosting in-game | Connect & Relay / LAN menu | Character preset selector |
+|---|---|---|
+| ![Hosting a co-op room in-game](docs/images/host-room-browser.png) | ![Connect and Relay settings](docs/images/connect-menu.png) | ![Character profile and preset selector](docs/images/character-presets.png) |
 
 ## What's Included
 
